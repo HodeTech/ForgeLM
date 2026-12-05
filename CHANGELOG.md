@@ -6,6 +6,13 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- **`--merge` now honours `model.revision`.** The merge path resolved no pin, so
+  `merge_peft_adapters` loaded the base model and tokenizer from the Hub repo's moving
+  default branch and merged adapters onto different base weights than the ones they were
+  trained against, without saying so. `_run_merge` now resolves the pin through
+  `prepare_revision_pin` (the training loader's path) and `merge_peft_adapters` passes
+  `revision=` to both `from_pretrained` calls; unset keeps today's unpinned behaviour
+  (#505, CR-A04-027).
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command
   before it. That holds on bash 5.2 only: bash 5.3, the shell on `ubuntu-26.04`, which `ubuntu-latest` now

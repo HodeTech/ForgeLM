@@ -288,3 +288,67 @@ class TestGenerateDataGate:
         assert not any("failure rate" in r.getMessage() for r in caplog.records), (
             "a 30% failure rate must not warn when sanity_failure_rate=0.5"
         )
+
+
+def _merge_config(minimal_config, tmp_path, model):
+    from forgelm.config import ForgeConfig
+
+    return ForgeConfig(
+        **minimal_config(
+            model=model,
+            merge={
+                "enabled": True,
+                "method": "linear",
+                "models": [{"path": "adapter-a", "weight": 1.0}, {"path": "adapter-b", "weight": 1.0}],
+                "output_dir": str(tmp_path / "merged"),
+            },
+        )
+    )
+
+
+def _merge_result():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(success=True, method="linear", num_models=2, output_dir="merged", error=None)
+
+
+class TestRunMergeRevisionPin:
+    """CR-A04-027: ``--merge`` must resolve ``model.revision`` through
+    ``prepare_revision_pin`` (the training loader's path) and hand the pin to
+    ``merge_peft_adapters``, instead of merging onto the Hub repo's moving
+    default branch."""
+
+    def test_pinned_revision_reaches_merge(self, tmp_path, minimal_config):
+        pin = "a" * 40
+        config = _merge_config(minimal_config, tmp_path, {"name_or_path": "org/base", "revision": pin, "offline": True})
+
+        with (
+            patch("forgelm.model.prepare_revision_pin", return_value=(pin, {})) as pin_mock,
+            patch("forgelm.merging.merge_peft_adapters", return_value=_merge_result()) as merge_mock,
+        ):
+            from forgelm.cli._no_train_modes import _run_merge
+            from forgelm.model import ROLE_BASE_MODEL
+
+            _run_merge(config, output_format="text")
+
+        pin_mock.assert_called_once_with("org/base", role=ROLE_BASE_MODEL, requested=pin, offline=True)
+        merge_mock.assert_called_once()
+        assert merge_mock.call_args.kwargs["revision"] == pin
+
+    def test_unset_revision_with_local_base_passes_none(self, tmp_path, minimal_config):
+        local_base = tmp_path / "base"
+        local_base.mkdir()
+        config = _merge_config(minimal_config, tmp_path, {"name_or_path": str(local_base)})
+
+        with (
+            patch("forgelm.model.prepare_revision_pin", return_value=(None, {})) as pin_mock,
+            patch("forgelm.merging.merge_peft_adapters", return_value=_merge_result()) as merge_mock,
+        ):
+            from forgelm.cli._no_train_modes import _run_merge
+            from forgelm.model import ROLE_BASE_MODEL
+
+            _run_merge(config, output_format="text")
+
+        pin_mock.assert_called_once_with(str(local_base), role=ROLE_BASE_MODEL, requested=None, offline=False)
+        merge_mock.assert_called_once()
+        assert merge_mock.call_args.kwargs["revision"] is None
