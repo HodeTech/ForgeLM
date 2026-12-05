@@ -45,6 +45,7 @@ def merge_peft_adapters(
     ties_trim_fraction: float = _TIES_TRIM_FRACTION,
     dare_drop_rate: float = _DARE_DROP_RATE,
     dare_seed: int = _DARE_SEED,
+    revision: Optional[str] = None,
 ) -> MergeResult:
     """Merge multiple LoRA/PEFT adapters into a single model.
 
@@ -57,6 +58,10 @@ def merge_peft_adapters(
         ties_trim_fraction: TIES trim fraction (only used when method == "ties").
         dare_drop_rate: DARE drop probability (only used when method == "dare").
         dare_seed: DARE RNG seed (only used when method == "dare").
+        revision: HF Hub commit SHA / branch / tag to pin the base model and
+            tokenizer loads to, so adapters merge onto the exact base weights
+            they were trained against. ``None`` keeps the unpinned behaviour
+            (the repo's moving default branch); ignored for a local path.
 
     Returns:
         MergeResult with status.
@@ -71,9 +76,11 @@ def merge_peft_adapters(
 
     try:
         # Load base model
-        tokenizer = AutoTokenizer.from_pretrained(base_model_path, trust_remote_code=trust_remote_code)
+        tokenizer = AutoTokenizer.from_pretrained(
+            base_model_path, trust_remote_code=trust_remote_code, revision=revision
+        )
         base_model = AutoModelForCausalLM.from_pretrained(
-            base_model_path, trust_remote_code=trust_remote_code, device_map="cpu"
+            base_model_path, trust_remote_code=trust_remote_code, device_map="cpu", revision=revision
         )
 
         if method == "linear":

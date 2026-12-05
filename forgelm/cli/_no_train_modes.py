@@ -133,6 +133,19 @@ def _run_merge(config: ForgeConfig, output_format: str) -> None:
         sys.exit(EXIT_CONFIG_ERROR)
 
     from ..merging import merge_peft_adapters
+    from ..model import ROLE_BASE_MODEL, prepare_revision_pin
+
+    # Resolve model.revision the same way the training loader does, so the
+    # adapters merge onto the pinned base weights instead of whatever the
+    # Hub repo's default branch holds today. No
+    # record_loaded_revision: --merge writes no manifest and the process
+    # exits right after the merge.
+    pin, _ = prepare_revision_pin(
+        config.model.name_or_path,
+        role=ROLE_BASE_MODEL,
+        requested=config.model.revision,
+        offline=config.model.offline,
+    )
 
     result = merge_peft_adapters(
         base_model_path=config.model.name_or_path,
@@ -148,6 +161,7 @@ def _run_merge(config: ForgeConfig, output_format: str) -> None:
         ties_trim_fraction=config.merge.ties_trim_fraction,
         dare_drop_rate=config.merge.dare_drop_rate,
         dare_seed=config.merge.dare_seed,
+        revision=pin,
     )
 
     if output_format == "json":

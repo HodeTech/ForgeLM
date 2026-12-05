@@ -750,6 +750,48 @@ class TestSlerpMergeExercisesRealFunction:
         assert result.success is True
         assert result.method == "slerp"
 
+    def test_merge_peft_adapters_passes_revision_to_both_loaders(self, monkeypatch, tmp_path):
+        """CR-A04-027: a pinned revision must reach BOTH from_pretrained calls,
+        so adapters merge onto the exact base weights they were trained
+        against instead of the Hub repo's moving default branch. The
+        default (revision=None) keeps today's unpinned behaviour."""
+        import sys
+        import types
+        from unittest.mock import MagicMock
+
+        fake_tf = types.ModuleType("transformers")
+        fake_tf.AutoModelForCausalLM = MagicMock()
+        fake_tf.AutoModelForCausalLM.from_pretrained = MagicMock(return_value=MagicMock())
+        fake_tf.AutoTokenizer = MagicMock()
+        fake_tf.AutoTokenizer.from_pretrained = MagicMock(return_value=MagicMock())
+        monkeypatch.setitem(sys.modules, "transformers", fake_tf)
+
+        import forgelm.merging as merging
+
+        monkeypatch.setattr(merging, "_slerp_merge", lambda base_model, adapters: base_model)
+
+        pin = "a" * 40
+        result = merging.merge_peft_adapters(
+            base_model_path="org/base",
+            adapters=[{"path": "a", "weight": 1.0}, {"path": "b", "weight": 1.0}],
+            method="slerp",
+            output_dir=str(tmp_path / "out"),
+            revision=pin,
+        )
+        assert result.success is True
+        assert fake_tf.AutoTokenizer.from_pretrained.call_args.kwargs["revision"] == pin
+        assert fake_tf.AutoModelForCausalLM.from_pretrained.call_args.kwargs["revision"] == pin
+
+        result = merging.merge_peft_adapters(
+            base_model_path="org/base",
+            adapters=[{"path": "a", "weight": 1.0}, {"path": "b", "weight": 1.0}],
+            method="slerp",
+            output_dir=str(tmp_path / "out2"),
+        )
+        assert result.success is True
+        assert fake_tf.AutoTokenizer.from_pretrained.call_args.kwargs["revision"] is None
+        assert fake_tf.AutoModelForCausalLM.from_pretrained.call_args.kwargs["revision"] is None
+
 
 class TestTiesTrimFractionEndpoints:
     """`trim_fraction` must mean what it reads as at both ends.
