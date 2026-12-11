@@ -48,6 +48,7 @@ With `rich` installed, the banner is drawn inside a panel. A new system prompt a
 | Setting | Flag | Default |
 |---|---|---|
 | Adapter to merge before chatting | `--adapter DIR` (not supported with `--backend unsloth`) | none |
+| Hub base model and tokenizer revision | `--revision REF` (the original 40-hex training commit SHA is recommended) | none |
 | Initial system prompt | `--system PROMPT` (change it later with `/system`) | none |
 | Sampling temperature | `--temperature` (change it later with `/temperature`) | `0.7` |
 | Maximum tokens per reply | `--max-new-tokens` | `512` |

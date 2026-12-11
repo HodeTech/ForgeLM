@@ -62,6 +62,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     """Run benchmark evaluation on an existing model without training."""
     from ..benchmark import run_benchmark
     from ..inference import load_model
+    from ..model import _RevisionPinError
 
     eval_cfg = config.evaluation
     if not eval_cfg or not eval_cfg.benchmark or not eval_cfg.benchmark.tasks:
@@ -78,13 +79,31 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     else:
         logger.info("Loading model from %s for benchmark evaluation...", base_path)
 
-    model, tokenizer = load_model(
-        base_path,
-        adapter=adapter_path,
-        backend=config.model.backend,
-        load_in_4bit=config.model.load_in_4bit,
-        trust_remote_code=config.model.trust_remote_code,
-    )
+    revision = config.model.revision
+    if revision is not None and base_path != config.model.name_or_path:
+        if not os.path.isdir(base_path):
+            logger.warning(
+                "model.revision applies to %r, not benchmark base %r. "
+                "Use a config with model.name_or_path and revision for the benchmark base to pin this load.",
+                config.model.name_or_path,
+                base_path,
+            )
+        revision = None
+
+    try:
+        model, tokenizer = load_model(
+            base_path,
+            adapter=adapter_path,
+            backend=config.model.backend,
+            load_in_4bit=config.model.load_in_4bit,
+            trust_remote_code=config.model.trust_remote_code,
+            revision=revision,
+        )
+    except _RevisionPinError as exc:
+        logger.error("Cannot pin benchmark base model: %s", exc)
+        if output_format == "json":
+            print(dumps_strict({"success": False, "model_path": model_path, "error": str(exc)}, indent=2))
+        sys.exit(EXIT_TRAINING_ERROR)
 
     output_dir = bench_cfg.output_dir or os.path.join(os.path.dirname(model_path), "benchmark")
 
@@ -135,11 +154,7 @@ def _run_merge(config: ForgeConfig, output_format: str) -> None:
     from ..merging import merge_peft_adapters
     from ..model import ROLE_BASE_MODEL, prepare_revision_pin
 
-    # Resolve model.revision the same way the training loader does, so the
-    # adapters merge onto the pinned base weights instead of whatever the
-    # Hub repo's default branch holds today. No
-    # record_loaded_revision: --merge writes no manifest and the process
-    # exits right after the merge.
+    # Standalone merging does not write a training manifest, so do not register provenance.
     pin, _ = prepare_revision_pin(
         config.model.name_or_path,
         role=ROLE_BASE_MODEL,

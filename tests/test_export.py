@@ -9,6 +9,8 @@ import os
 import sys
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from forgelm.export import (
     GGUF_SIDECAR_SUFFIX,
     SUPPORTED_FORMATS,
@@ -655,6 +657,57 @@ class TestExportModelAdapter:
         assert result.success is False
         # The finally-block cleanup must remove the merged dir even on failure.
         assert not os.path.isdir(merged_dir)
+
+    @pytest.mark.parametrize("revision", [None, "release-tag"])
+    def test_export_pins_both_base_loaders(self, tmp_path, monkeypatch, revision):
+        sha = "a" * 40
+        output = tmp_path / "out.gguf"
+        adapter = tmp_path / "adapter"
+        adapter.mkdir()
+        query = MagicMock(return_value=sha)
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+
+        staged = []
+
+        def fake_run(cmd, **kwargs):
+            assert os.path.isdir(cmd[2])
+            assert os.path.dirname(cmd[2]) == str(tmp_path)
+            staged.append(cmd[2])
+            output.write_bytes(b"gguf")
+            return MagicMock(returncode=0)
+
+        transformers = MagicMock()
+        peft = MagicMock()
+        mods = {
+            "llama_cpp": self._stub_llama_cpp(tmp_path),
+            "torch": MagicMock(),
+            "transformers": transformers,
+            "peft": peft,
+        }
+        with patch.dict(sys.modules, mods), patch("subprocess.run", side_effect=fake_run):
+            result = export_model("org/base", str(output), adapter=str(adapter), revision=revision, quant="q8_0")
+
+        assert result.success is True
+        assert len(staged) == 1
+        assert not os.path.exists(staged[0])
+        for loader in (transformers.AutoTokenizer, transformers.AutoModelForCausalLM):
+            assert loader.from_pretrained.call_args.args == ("org/base",)
+            assert loader.from_pretrained.call_args.kwargs["trust_remote_code"] is False
+            if revision:
+                assert loader.from_pretrained.call_args.kwargs["revision"] == sha
+            else:
+                assert "revision" not in loader.from_pretrained.call_args.kwargs
+        if revision:
+            query.assert_called_once_with("org/base", revision)
+        else:
+            query.assert_not_called()
+        assert "revision" not in peft.PeftModel.from_pretrained.call_args.kwargs
+
+    def test_revision_without_adapter_is_a_config_error(self, tmp_path):
+        result = export_model("org/base", str(tmp_path / "out.gguf"), revision="a" * 40)
+        assert result.success is False
+        assert result.error_kind == "config"
+        assert "Provide --adapter" in result.error
 
     def test_adapter_merge_failure_returns_actionable_error(self, tmp_path):
         model_dir = tmp_path / "model"

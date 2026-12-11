@@ -20,6 +20,8 @@ Export complete: model.gguf (quant=q8_0, sha256=3f2a91c0b4d7…)
 
 Sidecar bozulmayı ve kazara değişikliği yakalar. Dosyanın yanında durduğu için kurcalama kanıtı **değildir**: GGUF'u değiştirebilen sidecar'ı da değiştirebilir. Buna ihtiyacınız varsa dosyayı imzalayın ya da digest'i dosyanın yazarının erişemediği bir yerde tutun.
 
+Hub'daki bir temel modele adaptör birleştirerek export alırken depo kimliğini, `--adapter` ile adaptör dizinini ve `--revision` ile eğitimdeki 40 karakterli commit SHA'yı verin. Bu seçenek temel modeli ve tokenizer'ını sabitler; adaptörün kendisine uygulanmaz. `--revision` kullanmak için `--adapter` gerekir.
+
 ## Kuantizasyon seviyeleri
 
 | Seviye | Boyut (7B base) | Kalite | Kullanım |

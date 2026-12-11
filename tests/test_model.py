@@ -728,10 +728,10 @@ class TestUnslothRevisionSupport:
     """unsloth is an optional extra: whether it honours ``revision`` is decided
     against the installed package, never assumed."""
 
-    def test_named_revision_parameter_counts_as_support(self):
+    def test_named_revision_and_exact_repo_parameters_count_as_support(self):
         class _Loader:
             @staticmethod
-            def from_pretrained(model_name, revision=None):
+            def from_pretrained(model_name, revision=None, *, use_exact_model_name=False):
                 return None, None
 
         assert model_mod._unsloth_accepts_revision(_Loader) is True
@@ -783,7 +783,7 @@ class TestUnslothRevisionSupport:
 
         cfg = _cfg(model={"name_or_path": "org/model", "backend": "unsloth", "revision": SHA_A})
         with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
-            with pytest.raises(RuntimeError, match="no 'revision' parameter"):
+            with pytest.raises(RuntimeError, match="must expose both"):
                 model_mod._load_unsloth(cfg)
         assert model_mod.get_loaded_model_revision("org/model") is None
 
@@ -804,25 +804,54 @@ class TestUnslothRevisionSupport:
         assert "UNPINNED" in caplog.text
         assert model_mod.get_loaded_model_revision("org/model") is None
 
-    def test_supported_unsloth_pins_and_records(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "loaded_repo,loaded_sha,verified",
+        [
+            ("org/model", SHA_A, True),
+            ("org/mirror", SHA_A, False),
+            ("org/model", "b" * 40, False),
+            ("org/model", None, False),
+        ],
+    )
+    def test_supported_unsloth_records_only_verified_pin(self, monkeypatch, loaded_repo, loaded_sha, verified):
         _stub_resolver(monkeypatch, revision_resolved=SHA_A, resolution_source="pinned_resolved")
         captured = {}
 
         class _Loader:
             @staticmethod
-            def from_pretrained(model_name, revision=None, **kwargs):
-                captured["revision"] = revision
-                return MagicMock(), MagicMock()
+            def from_pretrained(model_name, revision=None, use_exact_model_name=False, **kwargs):
+                captured.update(revision=revision, use_exact_model_name=use_exact_model_name)
+                config = SimpleNamespace(name_or_path=loaded_repo, _commit_hash=loaded_sha)
+                return SimpleNamespace(config=config), MagicMock()
 
-            @staticmethod
-            def get_peft_model(model, **kwargs):
-                return model
+            get_peft_model = MagicMock(side_effect=lambda model, **kwargs: model)
 
         cfg = _cfg(model={"name_or_path": "org/model", "backend": "unsloth", "revision": SHA_A})
         with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
-            model_mod._load_unsloth(cfg)
-        assert captured["revision"] == SHA_A
-        assert model_mod.get_loaded_model_revision("org/model")["revision_resolved"] == SHA_A
+            if verified:
+                model_mod._load_unsloth(cfg)
+                assert model_mod.get_loaded_model_revision("org/model")["revision_resolved"] == SHA_A
+                _Loader.get_peft_model.assert_called_once()
+            else:
+                with pytest.raises(RuntimeError, match="did not verify the requested base model"):
+                    model_mod._load_unsloth(cfg)
+                assert model_mod.get_loaded_model_revision("org/model") is None
+                _Loader.get_peft_model.assert_not_called()
+        assert captured == {"revision": SHA_A, "use_exact_model_name": True}
+
+    def test_unresolved_unsloth_ref_fails_before_loading(self, monkeypatch):
+        _stub_resolver(monkeypatch, resolution_source="pinned_unverified")
+
+        class _Loader:
+            @staticmethod
+            def from_pretrained(model_name, revision=None, use_exact_model_name=False, **kwargs):
+                pytest.fail("Unsloth cannot prove a symbolic ref is immutable")
+
+        cfg = _cfg(model={"name_or_path": "org/model", "backend": "unsloth", "revision": "moving-tag"})
+        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
+            with pytest.raises(RuntimeError, match="could not be resolved to a commit SHA"):
+                model_mod._load_unsloth(cfg)
+        assert model_mod.get_loaded_model_revision("org/model") is None
 
 
 class TestGetModelAndTokenizerPinsEverything:

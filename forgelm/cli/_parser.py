@@ -64,7 +64,7 @@ def _add_chat_subcommand(subparsers) -> None:
         help="Model backend (default: transformers).",
     )
     # chat is interactive; --output-format doesn't apply.
-    _add_common_subparser_flags(p, include_output_format=False)
+    _add_common_subparser_flags(p, include_output_format=False, include_model_revision=True)
 
 
 def _add_export_subcommand(subparsers) -> None:
@@ -76,7 +76,7 @@ def _add_export_subcommand(subparsers) -> None:
             "and compatible runtimes.  Requires: pip install 'forgelm[export]'"
         ),
     )
-    p.add_argument("model_path", help="Path to a saved HuggingFace model directory.")
+    p.add_argument("model_path", help="Model directory or Hub base-model ID with --adapter.")
     p.add_argument("--output", type=str, required=True, metavar="FILE", help="Output .gguf file path.")
     p.add_argument(
         "--format",
@@ -98,7 +98,7 @@ def _add_export_subcommand(subparsers) -> None:
         action="store_true",
         help="Skip updating model_integrity.json with the exported artifact.",
     )
-    _add_common_subparser_flags(p, include_output_format=True)
+    _add_common_subparser_flags(p, include_output_format=True, include_model_revision=True)
 
 
 def _add_deploy_subcommand(subparsers) -> None:
@@ -929,7 +929,7 @@ def _add_safety_eval_subcommand(subparsers) -> None:
             "Exceeding it exits 3. Absolute bound, not baseline-relative."
         ),
     )
-    _add_common_subparser_flags(p, include_output_format=True)
+    _add_common_subparser_flags(p, include_output_format=True, include_model_revision=True)
 
 
 def _add_verify_gguf_subcommand(subparsers) -> None:

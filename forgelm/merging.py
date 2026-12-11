@@ -58,10 +58,9 @@ def merge_peft_adapters(
         ties_trim_fraction: TIES trim fraction (only used when method == "ties").
         dare_drop_rate: DARE drop probability (only used when method == "dare").
         dare_seed: DARE RNG seed (only used when method == "dare").
-        revision: HF Hub commit SHA / branch / tag to pin the base model and
-            tokenizer loads to, so adapters merge onto the exact base weights
-            they were trained against. ``None`` keeps the unpinned behaviour
-            (the repo's moving default branch); ignored for a local path.
+        revision: Resolved Hub commit SHA for both base-model loaders. Use the
+            original training SHA; a branch or tag must be resolved by the
+            caller first. ``None`` loads the default ref. Ignored for local paths.
 
     Returns:
         MergeResult with status.
@@ -75,6 +74,12 @@ def merge_peft_adapters(
     logger.info("Base model: %s", base_model_path)
 
     try:
+        from .model import _require_revision_sha
+
+        if os.path.isdir(base_model_path):
+            revision = None
+        if revision is not None:
+            _require_revision_sha(revision)
         # Load base model
         tokenizer = AutoTokenizer.from_pretrained(
             base_model_path, trust_remote_code=trust_remote_code, revision=revision

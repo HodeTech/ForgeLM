@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
 
-def _bench_config(minimal_config, output_dir):
+
+def _bench_config(minimal_config, output_dir, **overrides):
     """Build a ForgeConfig with a benchmark task wired up."""
     from forgelm.config import ForgeConfig
 
@@ -25,7 +27,8 @@ def _bench_config(minimal_config, output_dir):
                     "min_score": 0.0,
                     "output_dir": str(output_dir),
                 }
-            }
+            },
+            **overrides,
         )
     )
 
@@ -85,6 +88,39 @@ class TestBenchmarkOnlyLoader:
         assert call.kwargs.get("adapter") == str(adapter_dir), (
             "Adapter path must be forwarded so PeftModel.from_pretrained merges the saved weights"
         )
+
+    @pytest.mark.parametrize("base_repo", ["org/base", "org/different"])
+    def test_revision_is_scoped_to_configured_base_repo(self, tmp_path, minimal_config, base_repo, caplog):
+        from forgelm.cli._no_train_modes import _run_benchmark_only
+
+        sha = "a" * 40
+        config = _bench_config(minimal_config, tmp_path / "out", model={"name_or_path": "org/base", "revision": sha})
+        (tmp_path / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": base_repo}))
+        with (
+            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())) as load_mock,
+            patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
+        ):
+            _run_benchmark_only(config, str(tmp_path), output_format="json")
+
+        assert load_mock.call_args.args == (base_repo,)
+        assert load_mock.call_args.kwargs["revision"] == (sha if base_repo == "org/base" else None)
+        assert ("not benchmark base" in caplog.text) == (base_repo != "org/base")
+
+    def test_unresolved_benchmark_revision_returns_runtime_error(self, tmp_path, minimal_config, monkeypatch, capsys):
+        from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
+        from forgelm.cli._no_train_modes import _run_benchmark_only
+
+        config = _bench_config(minimal_config, tmp_path, model={"name_or_path": "org/base", "revision": "moving-tag"})
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", lambda *args: None)
+        monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: None)
+        with patch("forgelm.benchmark.run_benchmark") as bench, pytest.raises(SystemExit) as exc:
+            _run_benchmark_only(config, "org/base", output_format="json")
+
+        assert exc.value.code == EXIT_TRAINING_ERROR
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["success"] is False
+        assert "could not be resolved to a commit SHA" in payload["error"]
+        bench.assert_not_called()
 
     def test_peft_checkpoint_without_base_model_fails_loudly(self, tmp_path, minimal_config):
         """If adapter_config.json lacks ``base_model_name_or_path`` we cannot
@@ -318,9 +354,11 @@ class TestRunMergeRevisionPin:
     ``merge_peft_adapters``, instead of merging onto the Hub repo's moving
     default branch."""
 
-    def test_pinned_revision_reaches_merge(self, tmp_path, minimal_config):
-        pin = "a" * 40
-        config = _merge_config(minimal_config, tmp_path, {"name_or_path": "org/base", "revision": pin, "offline": True})
+    @pytest.mark.parametrize("requested,pin", [("release-tag", "a" * 40), (None, "a" * 40), (None, None)])
+    def test_resolved_revision_reaches_merge(self, tmp_path, minimal_config, requested, pin):
+        config = _merge_config(
+            minimal_config, tmp_path, {"name_or_path": "org/base", "revision": requested, "offline": True}
+        )
 
         with (
             patch("forgelm.model.prepare_revision_pin", return_value=(pin, {})) as pin_mock,
@@ -331,7 +369,7 @@ class TestRunMergeRevisionPin:
 
             _run_merge(config, output_format="text")
 
-        pin_mock.assert_called_once_with("org/base", role=ROLE_BASE_MODEL, requested=pin, offline=True)
+        pin_mock.assert_called_once_with("org/base", role=ROLE_BASE_MODEL, requested=requested, offline=True)
         merge_mock.assert_called_once()
         assert merge_mock.call_args.kwargs["revision"] == pin
 
@@ -352,3 +390,41 @@ class TestRunMergeRevisionPin:
         pin_mock.assert_called_once_with(str(local_base), role=ROLE_BASE_MODEL, requested=None, offline=False)
         merge_mock.assert_called_once()
         assert merge_mock.call_args.kwargs["revision"] is None
+
+    def test_unverified_revision_does_not_promise_manifest(self, tmp_path, minimal_config, caplog):
+        from forgelm.cli._no_train_modes import _run_merge
+
+        pin = "a" * 40
+        config = _merge_config(minimal_config, tmp_path, {"name_or_path": "org/base", "revision": pin, "offline": True})
+        with (
+            patch("forgelm.compliance._cached_snapshot_revision", return_value=None),
+            patch("forgelm.merging.merge_peft_adapters", return_value=_merge_result()) as merge_mock,
+        ):
+            _run_merge(config, output_format="text")
+
+        assert merge_mock.call_args.kwargs["revision"] == pin
+        assert "no commit SHA could be confirmed" in caplog.text
+        assert "component_revisions" not in caplog.text
+
+    def test_unresolved_symbolic_revision_refuses_to_merge(self, tmp_path, minimal_config, monkeypatch, capsys):
+        import sys
+
+        from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
+        from forgelm.cli._no_train_modes import _run_merge
+
+        config = _merge_config(
+            minimal_config, tmp_path, {"name_or_path": "org/base", "revision": "moving-tag", "offline": True}
+        )
+        transformers = MagicMock()
+        monkeypatch.setitem(sys.modules, "transformers", transformers)
+        monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: None)
+
+        with pytest.raises(SystemExit) as exc:
+            _run_merge(config, output_format="json")
+
+        assert exc.value.code == EXIT_TRAINING_ERROR
+        output = json.loads(capsys.readouterr().out)
+        assert output["success"] is False
+        assert "could not be resolved to a commit SHA" in output["error"]
+        transformers.AutoTokenizer.from_pretrained.assert_not_called()
+        transformers.AutoModelForCausalLM.from_pretrained.assert_not_called()

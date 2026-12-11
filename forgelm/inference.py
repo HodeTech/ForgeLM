@@ -46,6 +46,8 @@ def load_model(
     load_in_8bit: bool = False,
     trust_remote_code: bool = False,
     device_map: Optional[str] = "auto",
+    *,
+    revision: Optional[str] = None,
 ) -> Tuple[Any, Any]:
     """Load a causal LM and tokenizer for inference.
 
@@ -59,12 +61,15 @@ def load_model(
         trust_remote_code: Allow execution of model-bundled code.
         device_map: Passed directly to ``from_pretrained``; ``"auto"`` for
             multi-GPU, ``None`` to skip placement (e.g. CPU-only).
+        revision: Optional Hub revision for the base model and its tokenizer.
+            Does not apply to an adapter or its local tokenizer.
 
     Returns:
         ``(model, tokenizer)`` tuple ready for generation.
     """
-    import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from .model import _prepare_explicit_revision
+
+    pin = _prepare_explicit_revision(path, revision)
 
     if backend.lower() == "unsloth":
         if load_in_4bit and load_in_8bit:
@@ -75,16 +80,23 @@ def load_model(
             trust_remote_code,
             load_in_4bit=load_in_4bit,
             load_in_8bit=load_in_8bit,
+            revision=pin,
         )
+
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     logger.info("Loading model for inference: %s", path)
 
     tokenizer_source = _pick_tokenizer_source(path, adapter)
-    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=trust_remote_code)
+    tokenizer_kwargs = {"revision": pin} if pin is not None and tokenizer_source == path else {}
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=trust_remote_code, **tokenizer_kwargs)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
     model_kwargs: Dict[str, Any] = {"trust_remote_code": trust_remote_code}
+    if pin is not None:
+        model_kwargs["revision"] = pin
     if device_map is not None:
         model_kwargs["device_map"] = device_map
 
@@ -124,6 +136,7 @@ def _load_unsloth(
     *,
     load_in_4bit: bool = False,
     load_in_8bit: bool = False,
+    revision: Optional[str] = None,
 ) -> Tuple[Any, Any]:
     """Load model via the Unsloth backend for faster inference."""
     # Reject the unsupported adapter combination before the expensive import +
@@ -144,6 +157,10 @@ def _load_unsloth(
             "unsloth backend requires the 'unsloth' extra. Install with: pip install 'forgelm[unsloth]'"
         ) from e
 
+    from .model import _unsloth_pin_kwargs, _verify_unsloth_pin
+
+    pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, revision)
+
     # Default to 4-bit when neither flag is set (Unsloth's primary mode)
     if not load_in_4bit and not load_in_8bit:
         load_in_4bit = True
@@ -154,7 +171,9 @@ def _load_unsloth(
         load_in_4bit=load_in_4bit,
         load_in_8bit=load_in_8bit,
         trust_remote_code=trust_remote_code,
+        **pin_kwargs,
     )
+    _verify_unsloth_pin(model, path, revision)
     FastLanguageModel.for_inference(model)
 
     return model, tokenizer

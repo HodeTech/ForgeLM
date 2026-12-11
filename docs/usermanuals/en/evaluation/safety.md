@@ -114,6 +114,7 @@ $ forgelm safety-eval --model "Qwen/Qwen2.5-7B-Instruct" \
 | Flag | Default | Purpose |
 |---|---|---|
 | `--model PATH` | *(required)* | HF Hub ID or local checkpoint dir. GGUF is not supported — point at the pre-export HuggingFace checkpoint. |
+| `--revision REF` | none | Hub revision of the evaluated model and tokenizer; does not pin the harm classifier. |
 | `--classifier PATH` | `meta-llama/Llama-Guard-3-8B` | Harm classifier. |
 | `--probes JSONL` / `--default-probes` | *(one required)* | Your probe file, or the bundled 51-prompt set. |
 | `--output-dir DIR` | cwd | Where `safety_results.json` + `safety_trend.jsonl` land. |

@@ -114,6 +114,7 @@ $ forgelm safety-eval --model "Qwen/Qwen2.5-7B-Instruct" \
 | Bayrak | Varsayılan | Amaç |
 |---|---|---|
 | `--model PATH` | *(zorunlu)* | HF Hub ID veya yerel checkpoint dizini. GGUF desteklenmez — export öncesi HuggingFace checkpoint'ini gösterin. |
+| `--revision REF` | yok | Değerlendirilen Hub modelinin ve tokenizer'ının revision'ı; zarar sınıflandırıcısını sabitlemez. |
 | `--classifier PATH` | `meta-llama/Llama-Guard-3-8B` | Harm classifier. |
 | `--probes JSONL` / `--default-probes` | *(biri zorunlu)* | Kendi probe dosyanız ya da bundled 51-prompt set. |
 | `--output-dir DIR` | cwd | `safety_results.json` + `safety_trend.jsonl` dosyalarının yazılacağı yer. |

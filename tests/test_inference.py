@@ -409,6 +409,50 @@ class TestLoadModel:
         assert tok is mock_tokenizer
         assert mock_tokenizer.pad_token == "eos"
         mock_model.eval.assert_called_once()
+        assert "revision" not in transformers_stub.AutoTokenizer.from_pretrained.call_args.kwargs
+        assert "revision" not in transformers_stub.AutoModelForCausalLM.from_pretrained.call_args.kwargs
+
+    @pytest.mark.parametrize("has_adapter_tokenizer", [False, True])
+    def test_explicit_revision_pins_only_base_loads(self, monkeypatch, tmp_path, has_adapter_tokenizer):
+        from forgelm.inference import load_model
+
+        sha = "a" * 40
+        hub_query = MagicMock(return_value=sha)
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", hub_query)
+        if has_adapter_tokenizer:
+            (tmp_path / "tokenizer_config.json").write_text("{}")
+        transformers = MagicMock()
+        peft = MagicMock()
+        torch = MagicMock()
+        torch.cuda.is_available.return_value = False
+        with patch.dict(sys.modules, {"torch": torch, "transformers": transformers, "peft": peft}):
+            load_model("org/base", adapter=str(tmp_path), revision="release-tag")
+
+        hub_query.assert_called_once_with("org/base", "release-tag")
+        model_args = transformers.AutoModelForCausalLM.from_pretrained.call_args
+        assert model_args.args == ("org/base",)
+        assert model_args.kwargs["revision"] == sha
+        tokenizer_args = transformers.AutoTokenizer.from_pretrained.call_args
+        if has_adapter_tokenizer:
+            assert tokenizer_args.args == (str(tmp_path),)
+            assert "revision" not in tokenizer_args.kwargs
+        else:
+            assert tokenizer_args.args == ("org/base",)
+            assert tokenizer_args.kwargs["revision"] == sha
+        assert "revision" not in peft.PeftModel.from_pretrained.call_args.kwargs
+
+    def test_unresolved_symbolic_revision_fails_before_loading(self, monkeypatch):
+        from forgelm.inference import load_model
+
+        transformers = MagicMock()
+        monkeypatch.setitem(sys.modules, "transformers", transformers)
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", lambda *args: None)
+        monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: None)
+
+        with pytest.raises(RuntimeError, match="could not be resolved to a commit SHA"):
+            load_model("org/base", revision="moving-tag")
+        transformers.AutoTokenizer.from_pretrained.assert_not_called()
+        transformers.AutoModelForCausalLM.from_pretrained.assert_not_called()
 
     def test_adapter_is_merged(self):
         mock_model = MagicMock()
@@ -513,19 +557,39 @@ class TestLoadModel:
         called_paths = [call.args[0] for call in transformers_stub.AutoTokenizer.from_pretrained.call_args_list]
         assert "org/base-model" in called_paths
 
+    @pytest.mark.parametrize("loaded_sha", ["a" * 40, None])
+    def test_unsloth_inference_verifies_the_forwarded_pin(self, monkeypatch, loaded_sha):
+        from forgelm.inference import load_model
+
+        sha = "a" * 40
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", lambda *args: sha)
+        model = MagicMock()
+        model.config.name_or_path = "org/base"
+        model.config._commit_hash = loaded_sha
+        tokenizer = MagicMock()
+
+        class Loader:
+            @staticmethod
+            def from_pretrained(model_name, revision=None, use_exact_model_name=False, **kwargs):
+                assert (model_name, revision, use_exact_model_name) == ("org/base", sha, True)
+                return model, tokenizer
+
+            for_inference = MagicMock()
+
+        with patch.dict(sys.modules, {"unsloth": MagicMock(FastLanguageModel=Loader)}):
+            if loaded_sha:
+                assert load_model("org/base", backend="unsloth", revision="release-tag") == (model, tokenizer)
+                Loader.for_inference.assert_called_once_with(model)
+            else:
+                with pytest.raises(RuntimeError, match="did not verify"):
+                    load_model("org/base", backend="unsloth", revision="release-tag")
+                Loader.for_inference.assert_not_called()
+
     def test_unsloth_backend_raises_without_package(self, monkeypatch):
         """``_load_unsloth`` must surface a clear ImportError when the
         ``unsloth`` package is not installed.
 
-        Calls ``_load_unsloth`` directly instead of going through
-        :func:`load_model`: the dispatcher imports ``torch`` and
-        ``transformers`` at function-entry, and chasing the entire
-        transitive-dep MagicMock chain (``torch.__spec__``,
-        ``torch.__version__`` for safetensors, etc.) makes the test
-        order-sensitive against other TestLoadModel tests that populate
-        ``sys.modules`` with stubs.  The dispatcher is exercised by
-        ``test_basic_load_no_adapter`` and ``test_adapter_is_merged``;
-        this test owns the "unsloth not installed" failure surface only.
+        Exercise the optional-dependency boundary without importing Transformers.
         """
         # Make ``from unsloth import FastLanguageModel`` raise — None in
         # sys.modules is the standard sentinel that triggers ImportError.

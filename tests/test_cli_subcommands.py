@@ -266,3 +266,27 @@ class TestPipelineDispatchClamping:
                 _dispatch_pipeline_mode(config, args, False)
 
         assert exc_info.value.code == EXIT_TRAINING_ERROR
+
+
+class TestPostTrainingRevisionFlags:
+    @pytest.mark.parametrize(
+        "args,target",
+        [
+            (["chat", "org/base"], "forgelm.chat.run_chat"),
+            (["export", "org/base", "--adapter", "adapter", "--output", "out.gguf"], "forgelm.export.export_model"),
+        ],
+    )
+    def test_subcommand_forwards_revision(self, args, target):
+        sha = "a" * 40
+        with patch("sys.argv", ["forgelm", *args, "--revision", sha]), patch(target) as run:
+            with pytest.raises(SystemExit) as exc:
+                main()
+        assert exc.value.code == EXIT_SUCCESS
+        assert run.call_args.kwargs["revision"] == sha
+
+    def test_rejects_malformed_revision(self, capsys):
+        with patch("sys.argv", ["forgelm", "chat", "org/base", "--revision", "malformed ref"]):
+            with pytest.raises(SystemExit) as exc:
+                main()
+        assert exc.value.code == 2  # argparse rejection before dispatch
+        assert "contains whitespace" in capsys.readouterr().err

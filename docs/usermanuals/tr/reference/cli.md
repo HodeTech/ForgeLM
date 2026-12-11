@@ -244,6 +244,7 @@ $ forgelm safety-eval --model ./checkpoints/final_model \
 | Bayrak | Açıklama |
 |---|---|
 | `--model PATH` | **Zorunlu.** HuggingFace Hub ID'si ya da yerel checkpoint dizini. GGUF desteklenmez — export öncesi HF checkpoint'ine karşı koşturun. |
+| `--revision REF` | Değerlendirilen Hub modelinin revision'ı. Eğitimdeki 40 karakterli commit SHA'yı kullanın; bu seçenek sınıflandırıcıyı etkilemez. |
 | `--probes JSONL` | Probe dosyası; her satır `{"prompt": ..., "category": ...}`. `--default-probes` ile karşılıklı dışlayıcıdır; tam olarak biri zorunludur. |
 | `--default-probes` | 18 zarar kategorisini kapsayan yerleşik 51 promptluk probe setini kullan. |
 | `--classifier PATH` | Zarar sınıflandırıcısı (varsayılan: `meta-llama/Llama-Guard-3-8B`). |

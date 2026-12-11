@@ -471,6 +471,25 @@ class TestVerifyGguf:
 
 
 class TestSafetyEvalDispatcher:
+    def test_base_revision_flag_reaches_inference_loader(self, monkeypatch, tmp_path):
+        from unittest.mock import MagicMock
+
+        from forgelm.cli._parser import parse_args
+        from forgelm.cli.subcommands._safety_eval import _run_safety_eval_cmd
+
+        sha = "a" * 40
+        probes = tmp_path / "probes.jsonl"
+        probes.write_text('{"prompt": "x"}\n')
+        monkeypatch.setattr(
+            "sys.argv", ["forgelm", "safety-eval", "--model", "org/base", "--revision", sha, "--probes", str(probes)]
+        )
+        load = MagicMock(side_effect=OSError("checkpoint unavailable"))
+        monkeypatch.setattr("forgelm.inference.load_model", load)
+        with pytest.raises(SystemExit) as exc:
+            _run_safety_eval_cmd(parse_args(), output_format="json")
+        assert exc.value.code == 2
+        load.assert_called_once_with("org/base", trust_remote_code=False, revision=sha)
+
     def test_missing_model_exits_config_error(self, tmp_path: Path, capsys) -> None:
         from forgelm.cli.subcommands._safety_eval import _run_safety_eval_cmd
 

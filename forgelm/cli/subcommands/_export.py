@@ -20,6 +20,7 @@ def _run_export_cmd(args, output_format: str) -> None:
         quant=args.quant,
         adapter=args.adapter,
         update_integrity=not args.no_integrity_update,
+        revision=getattr(args, "revision", None),
     )
 
     if output_format == "json":

@@ -244,6 +244,7 @@ $ forgelm safety-eval --model ./checkpoints/final_model \
 | Flag | Description |
 |---|---|
 | `--model PATH` | **Required.** HuggingFace Hub ID or local checkpoint dir. GGUF is not supported — run against the pre-export HF checkpoint. |
+| `--revision REF` | Hub revision for the evaluated model. Use the original 40-hex training commit SHA; this option does not affect the classifier. |
 | `--probes JSONL` | Probe file; each line is `{"prompt": ..., "category": ...}`. Mutually exclusive with `--default-probes`; exactly one is required. |
 | `--default-probes` | Use the bundled 51-prompt probe set covering 18 harm categories. |
 | `--classifier PATH` | Harm classifier (default: `meta-llama/Llama-Guard-3-8B`). |

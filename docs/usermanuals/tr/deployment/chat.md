@@ -48,6 +48,7 @@ CLI çıktısı yalnızca İngilizcedir; yukarıdaki banner ve köşeli parantez
 | Ayar | Flag | Varsayılan |
 |---|---|---|
 | Sohbetten önce birleştirilecek adapter | `--adapter DIR` (`--backend unsloth` ile desteklenmez) | yok |
+| Hub temel modeli ve tokenizer revision'ı | `--revision REF` (eğitimdeki 40 karakterli commit SHA önerilir) | yok |
 | Başlangıç system prompt'u | `--system PROMPT` (sonra `/system` ile değiştirin) | yok |
 | Sampling temperature | `--temperature` (sonra `/temperature` ile değiştirin) | `0.7` |
 | Yanıt başına maksimum token | `--max-new-tokens` | `512` |

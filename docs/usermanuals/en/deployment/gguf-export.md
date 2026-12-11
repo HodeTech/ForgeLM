@@ -20,6 +20,8 @@ Export complete: model.gguf (quant=q8_0, sha256=3f2a91c0b4d7…)
 
 The sidecar detects corruption and accidental change. It sits beside the file, so it is **not** tamper evidence: whoever can replace the GGUF can replace the sidecar too. If you need that, sign the file or keep the digest where the file's writer cannot reach it.
 
+When exporting a Hub base model with an adapter merge, pass the Hub ID, the adapter directory with `--adapter`, and the original 40-hex training commit SHA with `--revision`. The revision pins the base weights and tokenizer, not the adapter itself. `--revision` requires `--adapter`.
+
 ## Quantisation levels
 
 | Level | Size (7B base) | Quality | Use case |

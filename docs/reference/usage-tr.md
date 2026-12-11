@@ -141,6 +141,19 @@ forgelm deploy ./checkpoints/final_model --target hf-endpoints --output ./endpoi
 forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile --system "Kısa konuş."
 ```
 
+Hub'daki temel model ağırlıklarını sabitlemek için `BASE_COMMIT` değişkenine
+eğitimde kullanılan 40 karakterli onaltılık Hub commit SHA'sını atayın ve
+`--revision` ile iletin. Export sırasında bu seçenek yalnızca `--adapter`
+ile kullanılabilir. Güvenlik değerlendirmesinde zarar sınıflandırıcısını
+değil, değerlendirilen modeli sabitler. Seçenek verilmezse varsayılan yükleme
+davranışı korunur; yerel checkpoint'lerde bu seçeneğin etkisi yoktur.
+
+```bash
+forgelm chat org/base-model --adapter ./adapter --revision "$BASE_COMMIT"
+forgelm export org/base-model --adapter ./adapter --revision "$BASE_COMMIT" --output model.gguf
+forgelm safety-eval --model org/base-model --revision "$BASE_COMMIT" --default-probes
+```
+
 **Chat slash komutları:** `/reset`, `/save [file]`, `/temperature N`, `/system [prompt]`, `/help`, `/exit`
 
 **Export kuantizasyon seviyeleri:** `q2_k`, `q3_k_m`, `q4_k_m` (önerilen), `q5_k_m`, `q8_0`, `f16`

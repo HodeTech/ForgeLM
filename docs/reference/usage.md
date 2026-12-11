@@ -158,6 +158,18 @@ forgelm deploy ./checkpoints/final_model --target hf-endpoints --output ./endpoi
 forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile --system "Be concise."
 ```
 
+To pin Hub base weights, set `BASE_COMMIT` to the 40-hex Hub commit SHA
+used during training and pass it as `--revision`. For export, this option is
+only valid with `--adapter`. For safety evaluation it pins the evaluated
+model, not the harm classifier. Omitting it preserves the default loading
+behavior; it has no effect on local checkpoints.
+
+```bash
+forgelm chat org/base-model --adapter ./adapter --revision "$BASE_COMMIT"
+forgelm export org/base-model --adapter ./adapter --revision "$BASE_COMMIT" --output model.gguf
+forgelm safety-eval --model org/base-model --revision "$BASE_COMMIT" --default-probes
+```
+
 **Chat slash commands:** `/reset`, `/save [file]`, `/temperature N`, `/system [prompt]`, `/help`, `/exit`
 
 **Export quantization levels:** `q2_k`, `q3_k_m`, `q4_k_m` (recommended), `q5_k_m`, `q8_0`, `f16`

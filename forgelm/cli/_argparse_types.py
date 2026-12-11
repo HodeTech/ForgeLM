@@ -74,13 +74,33 @@ def _sampling_temperature(value: str) -> float:
     return fvalue
 
 
-def _add_common_subparser_flags(p: argparse.ArgumentParser, *, include_output_format: bool) -> None:
+def _model_revision(value: str) -> str:
+    """Validate a standalone command's base-model revision like a YAML revision."""
+    from ..config import _validate_revision_literal
+
+    try:
+        _validate_revision_literal(value, "--revision")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return value
+
+
+def _add_common_subparser_flags(
+    p: argparse.ArgumentParser, *, include_output_format: bool, include_model_revision: bool = False
+) -> None:
     """Register the shared --quiet / --log-level / --output-format flags.
 
     Uses ``default=argparse.SUPPRESS`` so an explicit flag at the main-parser
     level (before the subcommand) is not clobbered when the subparser fills
     in its own defaults.
     """
+    if include_model_revision:
+        p.add_argument(
+            "--revision",
+            type=_model_revision,
+            metavar="REF",
+            help="Hub revision for the base model (40-hex commit SHA recommended).",
+        )
     if include_output_format:
         p.add_argument(
             "--output-format",
