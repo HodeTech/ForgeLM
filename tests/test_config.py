@@ -39,6 +39,45 @@ from forgelm.config import (
 )
 from tests._helpers.factories import minimal_config
 
+
+class TestEvaluationPromptPreflight:
+    def test_default_safety_probes_work_outside_the_checkout(self, tmp_path, monkeypatch, minimal_config):
+        from forgelm._eval_inputs import _resolve_safety_probes
+        from forgelm.safety._inputs import _load_safety_prompts
+
+        monkeypatch.chdir(tmp_path)
+        path = tmp_path / "run.yaml"
+        path.write_text(yaml.safe_dump(minimal_config(evaluation={"safety": {"enabled": True}})), encoding="utf-8")
+        config = load_config(str(path))
+
+        resolved = Path(_resolve_safety_probes(config.evaluation.safety.test_prompts))
+        assert resolved.name == "default_probes.jsonl"
+        assert _load_safety_prompts(str(resolved))
+
+    @pytest.mark.parametrize("gate,field", [("safety", "test_prompts"), ("llm_judge", "eval_dataset")])
+    @pytest.mark.parametrize("contents, diagnostic", [(None, "could not be read"), ("\n", "no usable prompts")])
+    def test_enabled_gate_validates_prompt_file(self, tmp_path, minimal_config, gate, field, contents, diagnostic):
+        prompts = tmp_path / "probes.jsonl"
+        if contents is not None:
+            prompts.write_text(contents, encoding="utf-8")
+        path = tmp_path / "run.yaml"
+        config = minimal_config(evaluation={gate: {"enabled": True, field: str(prompts)}})
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+        with pytest.raises(ConfigError, match=diagnostic) as error:
+            load_config(str(path))
+        assert f"evaluation.{gate}.{field}" in str(error.value)
+
+    def test_grpo_warns_about_loss_threshold_at_config_load(self, tmp_path, caplog, minimal_config):
+        path = tmp_path / "run.yaml"
+        data = minimal_config(training={"trainer_type": "grpo"}, evaluation={"max_acceptable_loss": 1.0})
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+        load_config(str(path))
+
+        assert "GRPO does not produce eval_loss" in caplog.text
+
+
 # --- Helper ---
 
 

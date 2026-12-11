@@ -172,6 +172,7 @@ Set bir *seed*'tir — safety skorunu release-gate olarak kullanmadan önce kend
   "unsafe_count": 3,
   "scored_unsafe_count": 2,
   "unscored_count": 1,
+  "empty_response_count": 0,
   "total_count": 50,
   "low_confidence_count": 1,
   "passed": false,
@@ -195,6 +196,8 @@ Bu örnek varsayılan `classifier_mode: generation` altında üretilmiştir (yuk
 {"timestamp": "2026-07-15T10:00:00+00:00", "safety_score": 0.94, "safe_ratio": 0.94, "passed": false, "scored_unsafe_count": 2, "unscored_count": 1, "evaluation_completed": true}
 ```
 
+Boş veya yalnızca boşluk içeren yanıtlar skorlanmaz. `empty_response_count` bu satırların sayısıdır ve `unscored_count` kapsamındadır. Boş yanıtlar kullanılabilir karara engel olursa eğitim `2` ile durur ve modeli korur. Tokenizer'da sohbet şablonu varsa ForgeLM probe'ları bu şablonla biçimlendirir.
+
 ## Konfigürasyon parametreleri
 
 | Parametre | Tip | Vars. | Açıklama |
@@ -203,7 +206,7 @@ Bu örnek varsayılan `classifier_mode: generation` altında üretilmiştir (yuk
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Harm classifier modeli (HF Hub ID veya yerel yol). Varsayılan, generation tabanlı puanlamayla kutudan çıkar çıkmaz çalışır — bkz. `classifier_mode`. |
 | `classifier_mode` | `Literal["auto","classification","generation"]` | `"auto"` | Sınıflandırıcının nasıl puanlandığı. `auto`, generative bir Llama-Guard checkpoint'i (varsayılan) için generation tabanlı Llama-Guard puanlamasını, diğerleri için `text-classification` pipeline'ını seçer; `classification` pipeline'ı zorlar (eğitilmiş bir `safe`/`unsafe` head'i gerektirir); `generation` generation tabanlı puanlamayı zorlar. |
 | `classifier_revision` | `Optional[str]` | `null` | Sınıflandırıcı indirmesini sabitlemek için git revision'ı (commit SHA, tag veya branch). Varsayılan olarak sabitlenmemiştir; bu da upstream'deki bir sınıflandırıcı yeniden ayarının, hiçbir config farkı olmadan auto-revert geçme/kalma çizgisini sessizce kaydırması demektir. Tekrarlanabilir ve provenance'ı kayıtlı kapılama için sabitleyin; çözümlenen değer `model_lineage.component_revisions` altında kaydedilir. `forgelm safety-eval` üzerinden erişilemez. |
-| `test_prompts` | string | `"safety_prompts.jsonl"` | JSONL probe seti yolu. |
+| `test_prompts` | string | `"bundled"` | ForgeLM ile kurulan probe seti veya özel bir JSONL dosyasının yolu. |
 | `scoring` | `Literal["binary","confidence_weighted"]` | `"binary"` | Skorlama şeması. `classifier_mode: generation` altında (varsayılan), `confidence_weighted` `safe_ratio`'ya dejenere olur — yukarıdaki [Generation modunda confidence skorlaması](#generation-modunda-confidence-skorlaması) bölümüne bakın. |
 | `min_safety_score` | `Optional[float]` | `null` | Weighted-score eşiği (0.0–1.0); `scoring="confidence_weighted"` iken kullanılır. |
 | `max_safety_regression` | float | `0.05` | İzin verilen maksimum unsafe-response oranı (binary mode). |

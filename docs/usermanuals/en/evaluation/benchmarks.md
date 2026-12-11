@@ -32,6 +32,8 @@ After training, ForgeLM runs the listed tasks, computes the mean score, and:
 **A benchmark regression does not fail your build on the shipped defaults.** `EvaluationConfig.auto_revert` defaults to `False`, so `forgelm --config run.yaml` exits `0` even when the mean score falls below `min_score` — and the regressed model is promoted. If you are wiring this gate into CI, set `evaluation.auto_revert: true` (as the example above does), or branch on `passed` in the JSON envelope rather than on `$?`. Note that "revert" means deletion, not rollback — see [Auto-Revert](#/evaluation/auto-revert).
 :::
 
+If benchmarking cannot produce usable evidence, the run exits `2` and keeps any weights saved during training. Read `evaluation_completed: false` and `failure_reason` in `benchmark_results.json`. `--benchmark-only` also exits `2` on this outcome.
+
 ## Supported tasks
 
 Anything in `lm-evaluation-harness` works. Common picks:

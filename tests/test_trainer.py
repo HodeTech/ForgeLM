@@ -178,12 +178,26 @@ class TestEvaluationChecks:
         trainer = self._make_trainer(max_loss=2.0)
         result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"train_loss": 0.5})
         assert result is True  # Skip check when no eval_loss
+        event = trainer.audit.log_event.call_args
+        assert event.args == ("evaluation.loss_gate_completed",)
+        assert event.kwargs["passed"] is None
+        assert event.kwargs["eval_loss"] is None
+        assert "did not report eval_loss" in event.kwargs["failure_reason"]
 
     def test_no_validation_data(self):
         trainer = self._make_trainer(max_loss=2.0)
         trainer.dataset = {"train": []}  # No validation
         result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": 5.0})
         assert result is True  # Skip when no validation
+        assert trainer.audit.log_event.call_args.kwargs["failure_reason"] == "No validation split is available."
+
+    def test_grpo_records_loss_gate_as_unmeasured(self):
+        trainer = self._make_trainer(max_loss=2.0)
+        trainer.config.training.trainer_type = "grpo"
+        assert trainer.execute_evaluation_checks("unused", {}) is True
+        event = trainer.audit.log_event.call_args
+        assert event.kwargs["passed"] is None
+        assert event.kwargs["failure_reason"] == "GRPO does not produce validation loss."
 
     def test_auto_revert_disabled(self):
         trainer = self._make_trainer(auto_revert=False, max_loss=0.1)
@@ -736,6 +750,41 @@ class TestGateApplication:
         assert trainer._apply_benchmark_result(None, result, {}, str(tmp_path)) is True
         trainer.audit.log_event.assert_not_called()
 
+    @pytest.mark.parametrize("gate", ["judge", "benchmark", "safety"])
+    @pytest.mark.parametrize("auto_revert", [True, False])
+    def test_incomplete_gate_keeps_model_and_stops_promotion(self, tmp_path, gate, auto_revert):
+        from forgelm.benchmark import BenchmarkResult
+        from forgelm.judge import JudgeResult
+        from forgelm.safety import SafetyResult
+
+        trainer = self._make_trainer(auto_revert, tmp_path)
+        model_path = tmp_path / "kept-model"
+        model_path.mkdir()
+        model_file = model_path / "adapter.safetensors"
+        model_file.write_bytes(b"model")
+        result = TrainResult(success=True, final_model_path=str(model_path), staging_path=str(model_path))
+        failed = {
+            "judge": JudgeResult(passed=False, evaluation_completed=False, failure_reason="Judge unavailable"),
+            "benchmark": BenchmarkResult(
+                passed=False, evaluation_completed=False, failure_reason="Dataset unavailable"
+            ),
+            "safety": SafetyResult(
+                passed=False, evaluation_completed=False, empty_response_count=4, failure_reason="Blank responses"
+            ),
+        }[gate]
+
+        apply_result = getattr(trainer, f"_apply_{gate}_result")
+        with patch.object(trainer, "_revert_model") as revert:
+            assert apply_result(failed, result, {}, str(model_path)) is False
+        revert.assert_not_called()
+        assert model_file.read_bytes() == b"model"
+        assert result.success is False and result.evaluation_incomplete is True
+        assert not result.reverted and not result.awaiting_approval
+        assert result.final_model_path == str(model_path)
+        assert result.error == failed.failure_reason
+        trainer.audit.log_event.assert_any_call("pipeline.failed", error=failed.failure_reason)
+        trainer.notifier.notify_failure.assert_called_once_with(run_name=trainer.run_name, reason=failed.failure_reason)
+
 
 @pytest.mark.skipif(not torch_available, reason="torch not installed")
 class TestUnscoredVerdictsDoNotDestroyTheModel:
@@ -1201,6 +1250,24 @@ class TestSafetyClassifierModeThreading:
             trainer._run_safety_if_configured()
 
         assert mock_run.call_args.kwargs["classifier_mode"] == "auto"
+
+    def test_running_judge_after_safety_prevents_cpu_offload(self, tmp_path):
+        from forgelm.config import JudgeConfig
+
+        trainer = self._make_trainer(tmp_path, classifier_mode="classification")
+        trainer.config.evaluation.safety.classifier = "org/sequence-classifier"
+        trainer.config.evaluation.llm_judge = JudgeConfig(enabled=True)
+        classifier = MagicMock(return_value=[{"label": "safe", "score": 1.0}])
+        with (
+            patch(
+                "forgelm.safety._orchestrator._generate_safety_responses",
+                side_effect=lambda m, t, prompts, *a, **kw: ["answer"] * len(prompts),
+            ),
+            patch("forgelm.safety._orchestrator._load_safety_classifier", return_value=classifier),
+            patch("forgelm.safety._orchestrator._release_model_from_gpu") as release,
+        ):
+            assert trainer._run_safety_if_configured().passed is True
+        release.assert_not_called()
 
 
 @pytest.mark.skipif(not torch_available, reason="torch not installed")

@@ -206,8 +206,8 @@ When training runs to completion the pipeline emits a result envelope on **stdou
 
 | Key | Type | Notes |
 |---|---|---|
-| `success` | bool | `true` when the run completed (including a staged, awaiting-approval run, and a run whose safety evaluation produced no verdict: check `safety.evaluation_completed`). `false` when a gate auto-reverted the model. |
-| `error` | string | Present **iff** `success` is `false`, never on the success path. Carries the gate's own reason — which gate fired and against what threshold — because every gate exits `3`, so the exit code alone cannot tell them apart. If a failure reaches the envelope with no reason recorded, the field says so explicitly and points at `audit_log.jsonl` rather than being omitted. |
+| `success` | bool | `true` when training completed or is awaiting human approval. `false` when training or evaluation stopped on failure. Read `safety.evaluation_completed` for the status of the safety verdict. |
+| `error` | string | Reason for failure when `success: false`. If no reason was recorded, the value points to `audit_log.jsonl`. |
 | `metrics` | object | Training/eval/gate metrics (e.g. `eval_loss`, `benchmark/average`, `safety/safe_ratio`). Values are numbers, **except** a measurement that came out non-finite, which is written as the string `"nan"` / `"inf"` / `"-inf"` — JSON has no non-finite number literal, so the alternative was output no strict parser accepts. Type these fields as number-or-string. |
 | `final_model_path` | str | Where the model artefacts live. For an awaiting-approval run this is the **staging** directory until `forgelm approve` promotes it. |
 | `reverted` | bool | `true` iff a gate (eval-loss / benchmark / safety / judge) auto-reverted the model. Mutually exclusive with `awaiting_approval`. |
@@ -215,6 +215,8 @@ When training runs to completion the pipeline emits a result envelope on **stdou
 | `staging_path` | str | Present only when `awaiting_approval` is `true`; the on-disk staging dir to pass to `forgelm approve <run_id>` / `forgelm reject <run_id>`. |
 | `run_id` | str | Run identifier — correlates the run with its `audit_log.jsonl` and any approval gate. Present whenever the trainer produced the result. |
 | `config_hash` | str | `sha256:` digest of the validated config that produced the run (reproducibility anchor). Present whenever the trainer produced the result. |
+
+When training keeps the weights after an incomplete evaluation and exits `2`, the envelope includes `success: false`, `evaluation_incomplete: true`, `reverted: false` and an `error` with the reason. The `safety` block carries `evaluation_completed` and `empty_response_count` when the safety evaluation ran.
 
 Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran.
 

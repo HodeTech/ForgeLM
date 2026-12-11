@@ -109,6 +109,21 @@ def test_pipeline_exit_code_when_train_raises_is_exit_training_error(_patched_se
     assert code == EXIT_TRAINING_ERROR
 
 
+def test_incomplete_evaluation_is_exit_2_and_reports_the_kept_model(_patched_seam, capsys):
+    result = TrainResult(
+        success=False,
+        final_model_path="kept-model",
+        evaluation_incomplete=True,
+        error="Judge unavailable",
+    )
+    code = _run_with_trainer(_patched_seam, _FakeTrainer(result=result), output_format="json")
+    envelope = json.loads(capsys.readouterr().out)
+    assert code == EXIT_TRAINING_ERROR
+    assert envelope["success"] is False and envelope["evaluation_incomplete"] is True
+    assert envelope["final_model_path"] == "kept-model" and envelope["reverted"] is False
+    assert envelope["error"] == "Judge unavailable"
+
+
 def test_pipeline_exit_code_when_train_raises_config_error_is_exit_config_error(_patched_seam):
     code = _run_with_trainer(_patched_seam, _FakeTrainer(raises=ConfigError("judge_api_key_env unset")))
     assert code == EXIT_CONFIG_ERROR

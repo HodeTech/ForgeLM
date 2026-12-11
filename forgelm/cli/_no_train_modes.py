@@ -98,6 +98,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
         output_dir=output_dir,
         min_score=bench_cfg.min_score,
     )
+    evaluation_completed = getattr(result, "evaluation_completed", True) is not False
 
     if output_format == "json":
         output = {
@@ -107,6 +108,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
                 "scores": result.scores,
                 "average": result.average_score,
                 "passed": result.passed,
+                "evaluation_completed": evaluation_completed,
             },
         }
         if result.failure_reason:
@@ -122,6 +124,8 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
         else:
             logger.error("Benchmark evaluation FAILED: %s", result.failure_reason)
 
+    if not evaluation_completed:
+        sys.exit(EXIT_TRAINING_ERROR)
     if not result.passed:
         sys.exit(EXIT_EVAL_FAILURE)
 

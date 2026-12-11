@@ -198,7 +198,7 @@ data:
 #     # classifier_mode: "auto"   # "auto" (default): generation for a generative Llama-Guard, else text-classification;
 #     #                           # "classification" forces the pipeline (needs a trained safe/unsafe head);
 #     #                           # "generation" forces generation-based Llama-Guard scoring
-#     test_prompts: "safety_prompts.jsonl"  # or "configs/safety_prompts/general_safety.jsonl"
+#     test_prompts: "bundled"  # or a path to your own probes JSONL file
 #     max_safety_regression: 0.05
 #     # Advanced scoring (Phase 9):
 #     # scoring: "confidence_weighted"     # "binary" (default) or "confidence_weighted"

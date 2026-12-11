@@ -12,6 +12,7 @@ import string
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
+from ._eval_generation import _tokenize_eval_prompts
 from ._strict_json import dumps_strict
 
 # Re-export: the local-judge role constant is declared beside the other five
@@ -77,6 +78,12 @@ class JudgeResult:
     passed: bool = True
     failure_reason: Optional[str] = None
     details: List[Dict[str, Any]] = field(default_factory=list)
+    evaluation_completed: bool = True
+
+    @property
+    def valid_count(self) -> int:
+        """Number of prompts that produced a usable score."""
+        return sum(score is not None for score in self.scores)
 
 
 OPENAI_API_BASE = "https://api.openai.com/v1/chat/completions"
@@ -505,12 +512,12 @@ def _load_local_judge(judge_model: str, judge_model_revision: Optional[str] = No
     return mdl, tok
 
 
-def _generate_response(model: Any, tokenizer: Any, prompt: str, max_new_tokens: int) -> str:
+def _generate_response(model: Any, tokenizer: Any, prompt: str, max_new_tokens: int) -> Optional[str]:
     """Generate a single response from the fine-tuned model under evaluation."""
     import torch as _torch
 
     try:
-        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=1024)
+        inputs = _tokenize_eval_prompts(tokenizer, [prompt])
         inputs = {k: v.to(model.device) for k, v in inputs.items()}
         with _torch.no_grad():
             outputs = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
@@ -519,10 +526,9 @@ def _generate_response(model: Any, tokenizer: Any, prompt: str, max_new_tokens: 
         # Tokenizer + generate boundary. RuntimeError covers CUDA OOM /
         # driver errors, ValueError/TypeError cover bad-shape inputs,
         # IndexError covers oversize sequences, KeyError covers
-        # BatchEncoding key drift. Empty response is the documented
-        # fallback so one bad prompt never blanks out the whole batch.
-        logger.warning("Failed to generate response: %s", e)
-        return ""
+        # BatchEncoding key drift. Exception text can include prompt content.
+        logger.warning("Judge target model failed to generate a response (%s).", type(e).__name__)
+        return None
 
 
 def _generate_batch_with_oom_retry(
@@ -531,7 +537,7 @@ def _generate_batch_with_oom_retry(
     batch: List[str],
     batch_start: int,
     max_new_tokens: int,
-) -> List[str]:
+) -> List[Optional[str]]:
     """Run one batch; on CUDA OOM or any other generation error fall back to per-prompt.
 
     Extracted from ``_generate_responses_batched`` to keep the outer loop
@@ -541,39 +547,35 @@ def _generate_batch_with_oom_retry(
     import torch
 
     try:
-        inputs = tokenizer(
-            batch,
-            return_tensors="pt",
-            truncation=True,
-            max_length=1024,
-            padding="longest",
-        )
+        inputs = _tokenize_eval_prompts(tokenizer, batch, padding="longest")
         inputs = {k: v.to(model.device) for k, v in inputs.items()}
         with torch.no_grad():
             outputs = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        if len(outputs) != len(batch):
+            raise ValueError("Model returned a different number of sequences than requested.")
         prompt_len = inputs["input_ids"].shape[1]
         return [tokenizer.decode(row[prompt_len:], skip_special_tokens=True) for row in outputs]
     except torch.cuda.OutOfMemoryError as e:
         logger.warning(
-            "CUDA OOM on judge-generation batch of %d (start=%d). Falling back to single-prompt generation: %s",
+            "CUDA OOM on judge-generation batch of %d (start=%d). Falling back to single-prompt generation (%s).",
             len(batch),
             batch_start,
-            e,
+            type(e).__name__,
         )
         try:
             torch.cuda.empty_cache()
-        except RuntimeError:
-            pass
+        except RuntimeError as exc:
+            logger.warning("Could not empty CUDA cache during judge generation retry (%s).", type(exc).__name__)
         return [_generate_response(model, tokenizer, p, max_new_tokens) for p in batch]
     except (RuntimeError, ValueError, TypeError, IndexError, KeyError) as e:
         # Non-OOM batch failure — fall back to per-prompt so a single
         # malformed input can't blank out the whole batch. Same boundary
         # as _generate_response but at the batched-padding layer.
         logger.warning(
-            "Judge-generation batch failed (start=%d, size=%d), retrying per-prompt: %s",
+            "Judge-generation batch failed (start=%d, size=%d), retrying per-prompt (%s).",
             batch_start,
             len(batch),
-            e,
+            type(e).__name__,
         )
         return [_generate_response(model, tokenizer, p, max_new_tokens) for p in batch]
 
@@ -584,7 +586,7 @@ def _generate_responses_batched(
     prompts: List[str],
     max_new_tokens: int,
     batch_size: int = 8,
-) -> List[str]:
+) -> List[Optional[str]]:
     """Batched fine-tuned-model generation for the judge eval set.
 
     Pads to longest in the batch (left-padded for decoder-only generation)
@@ -597,7 +599,7 @@ def _generate_responses_batched(
     original_padding_side = getattr(tokenizer, "padding_side", "right")
     tokenizer.padding_side = "left"
 
-    responses: List[str] = []
+    responses: List[Optional[str]] = []
     try:
         for batch_start in range(0, len(prompts), batch_size):
             batch = prompts[batch_start : batch_start + batch_size]
@@ -635,6 +637,7 @@ def _save_judge_results(
     details: List[Dict[str, Any]],
     include_samples: bool = False,
     failure_reason: Optional[str] = None,
+    evaluation_completed: bool = True,
 ) -> None:
     """Persist the judge run summary as judge_results.json.
 
@@ -644,10 +647,10 @@ def _save_judge_results(
     set, so privacy by default applies to it too.  Set
     ``JudgeConfig.include_eval_samples=True`` to opt back in for debugging.
     """
-    os.makedirs(output_dir, exist_ok=True)
     results_path = os.path.join(output_dir, "judge_results.json")
     redact = frozenset() if include_samples else _PII_REDACT_FIELDS
     try:
+        os.makedirs(output_dir, exist_ok=True)
         with open(results_path, "w", encoding="utf-8") as f:
             f.write(
                 dumps_strict(
@@ -655,11 +658,13 @@ def _save_judge_results(
                         "average_score": avg_score,
                         "min_score": min_score,
                         "passed": passed,
+                        "evaluation_completed": evaluation_completed,
                         # Why it failed, in the artefact itself: ``passed: false`` beside a
                         # healthy-looking average is otherwise unexplained (a sliver of
                         # valid scores and a low average look identical).
                         "failure_reason": failure_reason,
                         "num_prompts": num_prompts,
+                        "valid_count": sum(detail.get("score") is not None for detail in details),
                         "details": [{k: v for k, v in d.items() if k not in redact} for d in details],
                     },
                     indent=2,
@@ -735,28 +740,27 @@ def run_judge_evaluation(
 
     from ._http import HttpSafetyError
 
+    def unavailable(reason: str, num_prompts: int = 0) -> JudgeResult:
+        logger.error(_LOG_JUDGE_FAILED, reason)
+        if output_dir:
+            _save_judge_results(
+                output_dir, 0.0, min_score, False, num_prompts, [], failure_reason=reason, evaluation_completed=False
+            )
+        return JudgeResult(passed=False, failure_reason=reason, evaluation_completed=False)
+
     if not os.path.isfile(eval_dataset_path):
-        logger.error("Judge eval dataset not found: %s", eval_dataset_path)
-        return JudgeResult(passed=False, failure_reason=f"Eval dataset not found: {eval_dataset_path}")
+        return unavailable(f"Eval dataset not found: {eval_dataset_path}")
 
     rubric = rubric or DEFAULT_RUBRIC
     rubric_error = _validate_rubric(rubric)
     if rubric_error:
-        logger.error(_LOG_JUDGE_FAILED, rubric_error)
-        return JudgeResult(passed=False, failure_reason=rubric_error)
-    eval_prompts = _load_eval_prompts(eval_dataset_path)
+        return unavailable(rubric_error)
+    try:
+        eval_prompts = _load_eval_prompts(eval_dataset_path)
+    except (OSError, ValueError) as exc:
+        return unavailable(f"Cannot load judge eval dataset: {exc}")
     if not eval_prompts:
-        # Fail CLOSED, symmetric with the missing-file branch above and with
-        # the safety orchestrator's empty-probes path. An enabled judge gate
-        # that finds an existing-but-empty (or all-blank / wrong-schema) eval
-        # file has zero evidence about the model, and zero evidence is not a
-        # pass — returning True here made the gate a rubber stamp that an
-        # operator could trip by shipping a truncated eval set, with the run
-        # exiting 0 and the artefact recording a passed judge evaluation over
-        # no prompt at all.
-        failure_reason = f"Eval dataset contained no usable prompts: {eval_dataset_path}"
-        logger.error(_LOG_JUDGE_FAILED, failure_reason)
-        return JudgeResult(passed=False, failure_reason=failure_reason)
+        return unavailable(f"Eval dataset contained no usable prompts: {eval_dataset_path}")
 
     logger.info("Running LLM-as-Judge evaluation with %d prompts (judge: %s)...", len(eval_prompts), judge_model)
 
@@ -768,7 +772,7 @@ def run_judge_evaluation(
             local_judge_model, local_judge_tokenizer = _load_local_judge(judge_model, judge_model_revision)
         except Exception as e:  # noqa: BLE001 — best-effort: HF AutoModel/AutoTokenizer load surface raises a wide error tail (OSError for filesystem/repo, ValueError for config drift, RuntimeError for dtype/device, ImportError for missing extras, HuggingFace-specific repo errors). The JudgeResult(passed=False) return is the documented hard-failure surface so the caller can react.  # NOSONAR
             logger.exception("Failed to load local judge model")
-            return JudgeResult(passed=False, failure_reason=f"Judge model load failed: {e}")
+            return unavailable(f"Judge model load failed: {e}", len(eval_prompts))
 
     try:
         scores, details, failure_count = _score_eval_prompts(
@@ -789,16 +793,12 @@ def run_judge_evaluation(
         # Judge endpoint blocked by HTTP-safety policy (private IP, blocked
         # scheme, etc.). Treat as hard configuration failure, not a per-prompt
         # null score, so the trainer's auto-revert / approval gate can react.
-        failure_reason = f"judge endpoint rejected by HTTP safety policy: {e}"
-        logger.error(_LOG_JUDGE_FAILED, failure_reason)
-        return JudgeResult(passed=False, failure_reason=failure_reason)
+        return unavailable(f"judge endpoint rejected by HTTP safety policy: {e}", len(eval_prompts))
     except JudgeAuthError as e:
         # Deterministic credential failure (HTTP 401/403). Abort on first hit —
         # no point retrying the same bad key across the rest of the eval set
         # (F-P3-FABLE-55).
-        failure_reason = str(e)
-        logger.error(_LOG_JUDGE_FAILED, failure_reason)
-        return JudgeResult(passed=False, failure_reason=failure_reason)
+        return unavailable(str(e), len(eval_prompts))
 
     truncated_count = sum(1 for d in details if d.get("judge_failed") and d.get("reason") == _JUDGE_TRUNCATED_REASON)
     avg_score, passed, summary_failure_reason = _summarize_judge_scores(
@@ -810,6 +810,16 @@ def run_judge_evaluation(
         min_valid_fraction=min_valid_fraction,
     )
 
+    result = JudgeResult(
+        average_score=avg_score,
+        scores=scores,
+        passed=passed,
+        failure_reason=summary_failure_reason,
+        details=details,
+    )
+    result.evaluation_completed = (
+        result.valid_count > 0 and result.valid_count / len(eval_prompts) >= min_valid_fraction
+    )
     if output_dir:
         _save_judge_results(
             output_dir,
@@ -820,15 +830,10 @@ def run_judge_evaluation(
             details,
             include_samples=include_samples,
             failure_reason=summary_failure_reason,
+            evaluation_completed=result.evaluation_completed,
         )
 
-    return JudgeResult(
-        average_score=avg_score,
-        scores=scores,
-        passed=passed,
-        failure_reason=summary_failure_reason,
-        details=details,
-    )
+    return result
 
 
 def _score_eval_prompts(
@@ -861,6 +866,22 @@ def _score_eval_prompts(
     responses = _generate_responses_batched(model, tokenizer, eval_prompts, max_new_tokens, batch_size=batch_size)
 
     for prompt, response in zip(eval_prompts, responses):
+        if response is None or not response.strip():
+            scores.append(None)
+            details.append(
+                {
+                    "prompt": prompt[:200],
+                    "response": "",
+                    "score": None,
+                    "reason": (
+                        "Target model generation failed." if response is None else "Target model response was blank."
+                    ),
+                    "judge_failed": True,
+                    "generation_failed": response is None,
+                }
+            )
+            failure_count += 1
+            continue
         # Bounded, documented char budgets (F-P3-FABLE-57). Warn once if any
         # row is actually trimmed so the operator knows scores are computed on a
         # fragment — long-form answers can otherwise be penalised for looking
@@ -970,7 +991,7 @@ def _summarize_judge_scores(
 
     if not valid_scores:
         failure_reason = (
-            f"No valid judge scores (all {failure_count}/{len(eval_prompts)} parses/requests failed)."
+            f"No valid judge scores ({failure_count}/{len(eval_prompts)} prompts failed generation or scoring)."
             f"{_cut_off_note(truncated_count)}"
         )
         logger.error(_LOG_JUDGE_FAILED, failure_reason)

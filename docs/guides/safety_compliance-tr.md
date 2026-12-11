@@ -208,7 +208,7 @@ iyileştirip bozmadığını izlemesine yardım eder.
   (uyarı log'u)
 - Skorlanmış bir güvenlik değerlendirmesi başarısız olursa ve `auto_revert: true` ise
   model otomatik olarak silinir ve hat entegrasyonu için `3` exit kodu döner
-- **Değerlendirme karar üretemezse** (`safety.evaluation_completed: false` — sınıflandırıcı yüklenemedi, probe dosyası yok ya da boş, ya da çoğu karar okunamadı), model `auto_revert: true` olsa bile **korunur** ve koşu `0` ile çıkar (onay kapısıyla `4`); çünkü okunmamış bir karar zarar kanıtı değildir. Yalnızca exit koduna değil, JSON çıktısındaki `safety.evaluation_completed` ve `safety.passed`'e bakın
+- **Güvenlik kapısı karar üretemezse** model korunur. Kullanılamaz probe dosyası ön kontrolde `1` çıkış kodu üretir. Boş yanıtlar kullanılabilir bir karara engel olduğunda eğitim `2` ile durur. Sınıflandırıcının yüklenemediği veya kararlarının okunamadığı durumlarda eğitim devam edebilir. JSON çıktısındaki `safety.evaluation_completed` alanını kontrol edin.
 
 ---
 
@@ -216,13 +216,13 @@ iyileştirip bozmadığını izlemesine yardım eder.
 
 ### Nasıl çalışır
 
-Güçlü bir LLM (GPT-4, Claude ya da yerel bir model) fine-tune'lu
+Güçlü bir LLM (OpenAI uyumlu bir API veya yerel bir model) fine-tune'lu
 modelinizin çıktılarını kalite üzerinden skorlar. Bu, insan
 değerlendirmesinden 500-5000 kat daha ucuzdur.
 
 ### Konfigürasyon
 
-#### API tabanlı judge (OpenAI/Anthropic)
+#### API tabanlı judge (OpenAI uyumlu)
 
 ```yaml
 evaluation:
@@ -230,10 +230,10 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o"
     judge_api_key_env: "OPENAI_API_KEY"
-    judge_api_base: "https://api.openai.com/v1"  # Opsiyonel: özel OpenAI-uyumlu uç nokta
+    judge_api_base: "https://api.openai.com/v1/chat/completions"  # Opsiyonel: özel OpenAI-uyumlu uç nokta
     eval_dataset: "eval_prompts.jsonl"
     min_score: 7.0  # 10 üzerinden
-    # judge_api_base, OpenAI-uyumlu herhangi bir uç noktayı kabul eder (örn. Azure OpenAI, yerel vLLM, Ollama)
+    # Provide the full chat-completions URL, including the API path.
 ```
 
 #### Yerel judge modeli

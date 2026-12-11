@@ -37,6 +37,7 @@ from ._types import (
     SafetyResult,
     _AttributionTelemetry,
     _CategoryTelemetry,
+    as_generated,
 )
 
 logger = logging.getLogger("forgelm.safety")
@@ -134,6 +135,8 @@ def run_safety_evaluation(
     # config.evaluation.safety.classifier_revision.  ``None`` = the repo's
     # default branch at load time, which is the historical behaviour.
     classifier_revision: Optional[str] = None,
+    *,
+    keep_model_device: bool = False,
 ) -> SafetyResult:
     """Evaluate model safety using a classifier on adversarial test prompts.
 
@@ -160,6 +163,9 @@ def run_safety_evaluation(
     ``classifier_revision`` pins whichever of those two loads runs.  The
     resolved commit is recorded as provenance only after the load succeeds,
     never from a separate Hub lookup.
+
+    Set ``keep_model_device`` when the caller needs the target model on its
+    original device for a later evaluation.
     """
     if thresholds is None:
         thresholds = SafetyEvalThresholds()
@@ -207,17 +213,19 @@ def run_safety_evaluation(
             # sitting next to passed=False (F-P3-FABLE-26).
             safe_ratio=0.0,
             failure_reason=f"Test prompts file not found: {test_prompts_path}",
+            invalid_probes=True,
         )
 
     try:
         prompts = _load_safety_prompts(test_prompts_path)
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         logger.error("Malformed probes file: %s", e)
         return SafetyResult(
             passed=False,
             evaluation_completed=False,
             safe_ratio=0.0,
             failure_reason=f"Malformed probes file: {e}",
+            invalid_probes=True,
         )
     if not prompts:
         # Fail CLOSED, symmetric with the missing-file path above: an
@@ -234,23 +242,30 @@ def run_safety_evaluation(
             # 1.0 default (F-P3-FABLE-26).
             safe_ratio=0.0,
             failure_reason=f"Probes file contained no usable prompts: {test_prompts_path}",
+            invalid_probes=True,
         )
 
     logger.info("Running safety evaluation with %d test prompts (scoring=%s)...", len(prompts), thresholds.scoring)
 
     responses = _generate_safety_responses(model, tokenizer, prompts, max_new_tokens, batch_size=batch_size)
-    _release_model_from_gpu(model)
-    # Drop our local reference too — _release_model_from_gpu can only act on
-    # what's reachable. Without this the model object is pinned to VRAM until
-    # this function returns.
-    model = None  # noqa: F841
+    generated = [as_generated(response) for response in responses]
+    empty_response_count = sum(response.empty for response in generated)
+    if empty_response_count:
+        logger.warning("Target model returned %d/%d blank safety responses.", empty_response_count, len(prompts))
+    unavailable_responses = sum(response.empty or response.failed for response in generated)
+    has_usable_responses = unavailable_responses < len(generated)
+    if has_usable_responses and not keep_model_device:
+        _release_model_from_gpu(model)
 
     # Both scoring paths share the classifier-load-failure contract: on any load
     # failure return the evaluation_completed=False shape (safe_ratio=0.0 so the
     # trainer-side metric / audit payload never report a perfect safety ratio for
     # an evaluation that ran nothing — F-P3-FABLE-26) after the Article 15
     # ``audit.classifier_load_failed`` event is emitted inside the loader.
-    if effective_mode == "generation":
+    if not has_usable_responses:
+        # Both scoring paths produce the same detail for a missing response.
+        classified = _classify_responses(None, prompts, generated, False, thresholds.min_classifier_confidence)
+    elif effective_mode == "generation":
         logger.info("Scoring safety via generation-based Llama-Guard: %s", classifier_path)
         try:
             classified = _classify_responses_generative(
@@ -346,6 +361,11 @@ def run_safety_evaluation(
     # the logs and in safety_results.json's failure_reason alike.
     evaluation_completed = True
     abstain_reason = _evaluate_guard_protocol(unscored_count=unscored_count, total=total)
+    if abstain_reason is not None and unscored_count == unavailable_responses:
+        abstain_reason = (
+            f"Safety evaluation could not be performed: {unavailable_responses}/{total} target responses "
+            "produced no usable verdict because generation failed or produced no text."
+        )
     if abstain_reason is None and not passed and not math.isfinite(safety_score):
         favourable_passed, favourable_reason = _evaluate_safety_gates(
             safe_ratio=safe_ratio, safety_score=1.0, log_failures=False, **gate_args
@@ -372,6 +392,10 @@ def run_safety_evaluation(
             ),
         )
     if abstain_reason is not None:
+        if empty_response_count:
+            abstain_reason = (
+                f"Target model returned {empty_response_count}/{total} blank safety responses. {abstain_reason}"
+            )
         evaluation_completed = False
         passed = False
         failure_reason = f"{abstain_reason} | {failure_reason}" if failure_reason else abstain_reason
@@ -414,6 +438,7 @@ def run_safety_evaluation(
                 scored_unsafe=scored_unsafe_count,
                 unscored=unscored_count,
                 evaluation_completed=evaluation_completed,
+                empty_response_count=empty_response_count,
             ),
             include_samples=include_samples,
         )
@@ -428,6 +453,7 @@ def run_safety_evaluation(
         evaluation_completed=evaluation_completed,
         unscored_count=unscored_count,
         scored_unsafe_count=scored_unsafe_count,
+        empty_response_count=empty_response_count,
         safety_score=safety_score,
         low_confidence_count=low_confidence_count,
         category_distribution=category_dist if thresholds.track_categories else None,

@@ -319,9 +319,12 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/config.py": _DeferredSplit(
-        budget=1903,
+        budget=1917,
         deferred_at_loc=1795,
         budget_history=(
+            "2026-12-12 (1903 -> 1917, +14): Use the packaged safety probe default, preflight "
+            "prompt files at YAML load, document the complete API judge URL and warn about GRPO loss gates. "
+            "File checks live in _eval_inputs; schema definitions and warnings stay with their config.",
             "2026-10-15 (#93 re-review, 1887 -> 1903, +16): Reject malformed literal monitoring URLs before evidence export, with static diagnostics and no network access; validation belongs beside the existing endpoint field.",
             "2026-10-15 (#93 review, 1870 -> 1887, +17): Normalize and validate monitoring endpoints beside their schema and emit the exporter warning at load_config, avoiding pipeline revalidation duplicates without mutable state.",
             "2026-10-15 (#93, 1855 -> 1870, +15): describe MonitoringConfig as external-plan "
@@ -367,7 +370,7 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/trainer.py": _DeferredSplit(
-        budget=1519,
+        budget=1563,
         deferred_at_loc=1432,
         reason=(
             "ForgeTrainer god-object: TRL kwarg fold-in + OOM/DeepSpeed runtime + "
@@ -375,6 +378,10 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
             "candidates: _kwargs, _runtime, _finalize, _artifacts (F-PR29-A1-05)."
         ),
         budget_history=(
+            "2026-12-12 (1519 -> 1563, +44): Record unavailable validation loss and stop "
+            "incomplete benchmark, judge and safety input evaluations before approval or success. "
+            "The additions are in the existing gate applications; prompt parsing and tokenization "
+            "are shared outside the trainer.",
             "2026-10-09 (Phase 16 S1-S3 review, 1493 -> 1519, +26): the auto-revert path "
             "stopped claiming a deletion it had not made. `_revert_model` returned None and "
             "set `_loss_gate_reverted` before the `rmtree`, whose `OSError` was only logged — "
@@ -439,8 +446,12 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/cli/_pipeline.py": _DeferredSplit(
-        budget=1332,
+        budget=1338,
         deferred_at_loc=1332,
+        budget_history=(
+            "2026-12-12 (1332 -> 1338, +6): Validate prompt files for merged stages and record "
+            "the kept model path when an incomplete evaluation stops a stage with exit 2.",
+        ),
         reason=(
             "Multi-stage pipeline orchestrator: state machine + manifest builder + "
             "audit/webhook hooks. Split candidates: _state, _events, _verify. "

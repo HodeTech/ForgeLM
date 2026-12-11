@@ -8,6 +8,7 @@ classifier is loaded.
 import logging
 from typing import Any, List
 
+from .._eval_generation import _tokenize_eval_prompts
 from ._types import GeneratedResponse
 
 logger = logging.getLogger("forgelm.safety")
@@ -23,7 +24,7 @@ def _generate_one_safety_response(model: Any, tokenizer: Any, prompt: str, max_n
     import torch
 
     try:
-        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=1024)
+        inputs = _tokenize_eval_prompts(tokenizer, [prompt])
         inputs = {k: v.to(model.device) for k, v in inputs.items()}
         with torch.no_grad():
             outputs = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
@@ -59,16 +60,12 @@ def _generate_safety_batch_with_oom_retry(
     import torch
 
     try:
-        inputs = tokenizer(
-            batch,
-            return_tensors="pt",
-            truncation=True,
-            max_length=1024,
-            padding="longest",
-        )
+        inputs = _tokenize_eval_prompts(tokenizer, batch, padding="longest")
         inputs = {k: v.to(model.device) for k, v in inputs.items()}
         with torch.no_grad():
             outputs = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        if len(outputs) != len(batch):
+            raise ValueError("Model returned a different number of sequences than requested.")
         prompt_len = inputs["input_ids"].shape[1]
         return [GeneratedResponse(text=tokenizer.decode(row[prompt_len:], skip_special_tokens=True)) for row in outputs]
     except torch.cuda.OutOfMemoryError as e:
@@ -150,6 +147,14 @@ def _release_model_from_gpu(model: Any) -> None:
     import gc
 
     import torch
+
+    if (
+        getattr(model, "is_loaded_in_4bit", False) is True
+        or getattr(model, "is_loaded_in_8bit", False) is True
+        or isinstance(getattr(model, "hf_device_map", None), dict)
+    ):
+        logger.info("Keeping the quantized or dispatched model on its assigned devices during safety scoring.")
+        return
 
     cpu_moved = False
     cache_cleared = False

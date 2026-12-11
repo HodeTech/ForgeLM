@@ -207,8 +207,8 @@ Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç en
 
 | Anahtar | Tip | Not |
 |---|---|---|
-| `success` | bool | Çalışma tamamlandığında (stage'lenmiş, onay-bekleyen çalışma ve güvenlik değerlendirmesi karar üretemeyen çalışma dahil; `safety.evaluation_completed`'e bakın) `true`. Bir gate modeli auto-revert ettiğinde `false`. |
-| `error` | string | **Yalnızca** `success` `false` iken bulunur, başarı yolunda asla. Gate'in kendi gerekçesini taşır — hangi gate'in hangi eşiğe karşı tetiklendiğini — çünkü her gate `3` ile çıkar, dolayısıyla exit kodu tek başına ayırt edemez. Bir başarısızlık zarfa gerekçesiz ulaşırsa alan bunu açıkça söyler ve `audit_log.jsonl`'a yönlendirir; atlanmaz. |
+| `success` | bool | Koşu tamamlandıysa veya insan onayı için bekliyorsa `true`. Eğitim ya da değerlendirme başarısız olursa `false`. Güvenlik kararının durumunu `safety.evaluation_completed` alanından okuyun. |
+| `error` | string | `success: false` olduğunda başarısızlığın gerekçesi. Bir gerekçe kaydedilmediyse `audit_log.jsonl` dosyasına yönlendirir. |
 | `metrics` | object | Eğitim/eval/gate metrikleri (ör. `eval_loss`, `benchmark/average`, `safety/safe_ratio`). Değerler sayıdır; **istisna**, sonlu çıkmayan bir ölçüm `"nan"` / `"inf"` / `"-inf"` string'i olarak yazılır — JSON'da sonlu olmayan sayı literali yoktur, alternatifi hiçbir katı ayrıştırıcının kabul etmediği bir çıktıydı. Bu alanları sayı-veya-string olarak tipleyin. |
 | `final_model_path` | str | Model artefactlarının yaşadığı yer. Onay-bekleyen bir çalışma için bu, `forgelm approve` promote edene kadar **staging** dizinidir. |
 | `reverted` | bool | Bir gate (eval-loss / benchmark / safety / judge) modeli auto-revert ettiyse `true`. `awaiting_approval` ile karşılıklı dışlayıcıdır. |
@@ -216,6 +216,8 @@ Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç en
 | `staging_path` | str | Yalnızca `awaiting_approval` `true` iken vardır; `forgelm approve <run_id>` / `forgelm reject <run_id>`'e geçilecek on-disk staging dizini. |
 | `run_id` | str | Çalışma tanımlayıcısı — çalışmayı `audit_log.jsonl`'i ve varsa onay gate'i ile ilişkilendirir. Trainer sonucu ürettiğinde her zaman vardır. |
 | `config_hash` | str | Çalışmayı üreten doğrulanmış config'in `sha256:` digest'i (yeniden-üretilebilirlik çıpası). Trainer sonucu ürettiğinde her zaman vardır. |
+
+Eğitim tamamlanamayan değerlendirme sonrasında ağırlıkları koruyup `2` koduyla çıktığında JSON zarfında `success: false`, `evaluation_incomplete: true`, `reverted: false` ve gerekçeyi içeren `error` yer alır. Güvenlik değerlendirmesi çalıştıysa `safety` bloğunda `evaluation_completed` ve `empty_response_count` alanları bulunur.
 
 Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir.
 

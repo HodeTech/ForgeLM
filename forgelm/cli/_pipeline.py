@@ -62,6 +62,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import ValidationError
 
+from .._eval_inputs import _validate_evaluation_inputs
 from .._strict_json import dumps_strict
 from ..config import ConfigError, ForgeConfig, PipelineConfig, PipelineStage, merge_pipeline_stage_config
 from ._exit_codes import (
@@ -992,6 +993,7 @@ class PipelineOrchestrator:
                     stage,
                     prev_output_model=prev_output,
                 )
+                _validate_evaluation_inputs(merged)
             except Exception as exc:  # noqa: BLE001 — best-effort: this scan crosses Pydantic validation+runtime surfaces; callers either collect the failure as a report-everything validation error (dry_run) or skip it because it re-surfaces with full diagnostics on the per-stage run path (run()'s pre-flight) — either way this method just carries the exception, it does not decide.
                 entries.append(_StageDirScanEntry(stage_name=stage.name, merge_error=exc))
                 continue
@@ -1507,6 +1509,7 @@ class PipelineOrchestrator:
                 prev_output_model=prev_output,
                 input_model_override=input_model_override,
             )
+            _validate_evaluation_inputs(stage_cfg)
         except Exception as exc:  # noqa: BLE001 — best-effort: Pydantic merge crosses validation+runtime error surfaces; the failure is captured on stage_state.error and routed to EXIT_CONFIG_ERROR by the caller (F-P2-FAB-35).
             stage_state.error = f"Config merge failed: {exc}"
             logger.exception("Stage %r config merge failed.", stage.name)
@@ -1650,6 +1653,9 @@ class PipelineOrchestrator:
         # cannot be misreported as awaiting approval.
         if not result.success:
             stage_state.error = result.error or "Stage gate failed."
+            if getattr(result, "evaluation_incomplete", False) is True:
+                stage_state.output_model = result.final_model_path
+                return EXIT_TRAINING_ERROR
             return EXIT_EVAL_FAILURE
 
         # Human-approval gate: the stage genuinely awaits human sign-off

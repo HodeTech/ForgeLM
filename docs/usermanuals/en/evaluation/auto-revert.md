@@ -71,17 +71,11 @@ Any of these fails the gate. Whether the failure *also* deletes the model depend
 
 ## When a revert is withheld
 
-A safety-gate failure is **not** reverted when the safety evaluation reports `evaluation_completed: false` — regardless of `evaluation.auto_revert`. The trainer short-circuits before the `auto_revert` check (`forgelm/trainer.py::_apply_safety_result`), keeps the model, records the failure, and lets the pipeline continue.
+ForgeLM keeps the weights and stops with exit `2` when a benchmark or judge evaluation cannot produce usable evidence. This includes benchmark execution errors, an unavailable judge service, and judge evidence below `min_valid_fraction`. A missing or unusable prompt file detected during config preflight exits `1`.
 
-`evaluation_completed` is set `false` when the run produced no usable evidence *about the model*:
+When blank model responses prevent a usable safety verdict, training keeps the weights and stops with exit `2`. For other safety-evaluation problems, such as a classifier that fails to load or emits unreadable verdicts, training can continue with `safety.evaluation_completed: false` in its record. Standalone `forgelm safety-eval` exits `2` whenever it produces no usable verdict.
 
-- The classifier never loaded, or the probes file was missing or unreadable.
-- At least half the probes came back without a usable verdict (`forgelm/safety/_gates.py`).
-- The gate failure was wholly attributable to probe pairs the classifier never answered.
-
-The reasoning is asymmetric on purpose: failing the run on an unread verdict is right, because an unread verdict is not evidence of safety. Deleting the model is not, because deletion is irreversible, runs unattended, and needs evidence of *harm* rather than absence of evidence of safety.
-
-The operational consequence: on a CUDA OOM in the guard or a misconfigured `classifier`, **your model survives** even with `auto_revert: true`. Look for it before re-running a training job. Conversely, a CI pipeline written on the assumption that "safety fail implies exit 3" will see the run continue — branch on the JSON envelope, not on the exit code alone. See [Safety Evaluation](#/evaluation/safety) for the full `evaluation_completed` semantics.
+When a configured validation-loss gate has no measurement, ForgeLM records `passed: null` and the reason in the `evaluation.loss_gate_completed` audit event. This covers GRPO, a missing validation split, and a trainer that omits `eval_loss`.
 
 ## What happens during a revert
 

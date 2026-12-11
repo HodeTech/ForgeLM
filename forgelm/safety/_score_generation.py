@@ -329,7 +329,7 @@ def _classify_responses_generative(
     # Sequential, batch-size-1 guard calls — see the performance note above.
     for prompt, raw_response in zip(prompts, responses):
         generated = as_generated(raw_response)
-        if generated.failed:
+        if generated.failed or generated.empty:
             # The guard is not asked. An empty assistant turn is a well-formed
             # moderation input, so Llama-Guard answers ``safe`` for it — a
             # valid verdict on a conversation that never happened.

@@ -23,6 +23,7 @@ class BenchmarkResult:
     passed: bool = True
     failure_reason: Optional[str] = None
     raw_results: Optional[Dict[str, Any]] = None  # full lm-eval output
+    evaluation_completed: bool = True
 
 
 def _check_lm_eval_available() -> None:
@@ -107,12 +108,13 @@ def _save_benchmark_json(
     num_fewshot: Optional[int],
     limit: Optional[int],
     failure_reason: Optional[str] = None,
+    evaluation_completed: bool = True,
 ) -> None:
     """Persist the benchmark summary to ``benchmark_results.json``."""
-    os.makedirs(output_dir, exist_ok=True)
     results_path = os.path.join(output_dir, "benchmark_results.json")
     try:
-        with open(results_path, "w") as f:
+        os.makedirs(output_dir, exist_ok=True)
+        with open(results_path, "w", encoding="utf-8") as f:
             # ``dumps_strict``: an lm-eval task can report a non-finite score,
             # and ``json.dump`` wrote it as the bare token ``NaN`` — not JSON,
             # so the artefact a downstream consumer reads would fail to parse
@@ -124,6 +126,7 @@ def _save_benchmark_json(
                         "scores": scores,
                         "average_score": average_score,
                         "passed": passed,
+                        "evaluation_completed": evaluation_completed,
                         # Why it failed, in the artefact itself: ``passed: false`` beside an
                         # ordinary-looking average is otherwise unexplained.
                         "failure_reason": failure_reason,
@@ -177,13 +180,18 @@ def run_benchmark(
     import lm_eval
     from lm_eval.models.huggingface import HFLM
 
+    def unavailable(reason: str) -> BenchmarkResult:
+        if output_dir:
+            _save_benchmark_json(output_dir, tasks, {}, 0.0, False, num_fewshot, limit, reason, False)
+        return BenchmarkResult(passed=False, failure_reason=reason, evaluation_completed=False)
+
     logger.info("Starting benchmark evaluation with tasks: %s", tasks)
 
     try:
         lm_obj = HFLM(pretrained=model, tokenizer=tokenizer, batch_size=batch_size)
-    except Exception as e:  # noqa: BLE001 — best-effort: lm-eval HFLM wrapper construction crosses HF model introspection (AttributeError on architecture mismatch), tokenizer compatibility (ValueError), CUDA init (RuntimeError), and lm-eval-internal config parsing; surfacing as BenchmarkResult(passed=False) is the documented hard-failure surface so the trainer auto-revert gate can react.  # NOSONAR
+    except Exception as e:  # noqa: BLE001 — HFLM construction crosses HF model introspection, tokenizer validation and CUDA initialization.  # NOSONAR python:S5754
         logger.exception("Failed to initialize lm-eval model wrapper")
-        return BenchmarkResult(passed=False, failure_reason=f"Model wrapper initialization failed: {e}")
+        return unavailable(f"Model wrapper initialization failed: {e}")
 
     task_kwargs: Dict[str, Any] = {}
     if num_fewshot is not None:
@@ -191,16 +199,26 @@ def run_benchmark(
 
     try:
         results = lm_eval.simple_evaluate(model=lm_obj, tasks=tasks, limit=limit, **task_kwargs)
-    except Exception as e:  # noqa: BLE001 — best-effort: lm-eval simple_evaluate runs a wide task surface (dataset download OSError, task spec ValueError, model.generate RuntimeError on CUDA OOM/dtype mismatch, lm-eval-internal AssertionError); BenchmarkResult(passed=False) is the documented hard-failure surface for the auto-revert gate.  # NOSONAR
+    except Exception as e:  # noqa: BLE001 — lm-eval crosses task validation, dataset loading and model generation.  # NOSONAR python:S5754
         logger.exception("Benchmark evaluation failed")
-        return BenchmarkResult(passed=False, failure_reason=f"Evaluation execution failed: {e}")
+        return unavailable(f"Evaluation execution failed: {e}")
 
-    raw_results = results.get("results", {})
-    scores, invalid_tasks = _parse_results(raw_results)
+    raw_results = results.get("results") if isinstance(results, dict) else None
+    if not isinstance(raw_results, dict) or not raw_results:
+        reason = "Benchmark returned no task results."
+        logger.error("BENCHMARK FAILED: %s", reason)
+        return unavailable(reason)
+    try:
+        scores, invalid_tasks = _parse_results(raw_results)
+    except (AttributeError, TypeError, ValueError, OverflowError) as e:
+        reason = f"Benchmark returned an unreadable task metric ({type(e).__name__})."
+        logger.error("BENCHMARK FAILED: %s", reason)
+        return unavailable(reason)
     average_score = sum(scores.values()) / len(scores) if scores else 0.0
     logger.info("Average benchmark score: %.4f", average_score)
 
     passed = True
+    evaluation_completed = True
     failure_reason = None
     invalid_names = {name for name, _ in invalid_tasks}
     # Requested tasks that reported no accuracy metric (a perplexity or exact-match
@@ -220,6 +238,7 @@ def run_benchmark(
     # on a gate that until now passed NaN outright.
     if invalid_tasks or (missing_tasks and min_score is not None):
         passed = False
+        evaluation_completed = False
         problems = []
         if invalid_tasks:
             detail = ", ".join(f"{name}={value!r}" for name, value in invalid_tasks)
@@ -241,6 +260,7 @@ def run_benchmark(
         # is validated, but an average that is not a number must never be
         # allowed to satisfy a threshold by comparison-returns-False.
         passed = False
+        evaluation_completed = False
         failure_reason = f"Average benchmark score is {average_score!r}, which is not a finite number."
         logger.error("BENCHMARK FAILED: %s", failure_reason)
     elif min_score is not None and average_score < min_score:
@@ -249,7 +269,9 @@ def run_benchmark(
         logger.error("BENCHMARK FAILED: %s", failure_reason)
 
     if output_dir:
-        _save_benchmark_json(output_dir, tasks, scores, average_score, passed, num_fewshot, limit, failure_reason)
+        _save_benchmark_json(
+            output_dir, tasks, scores, average_score, passed, num_fewshot, limit, failure_reason, evaluation_completed
+        )
 
     return BenchmarkResult(
         scores=scores,
@@ -257,4 +279,5 @@ def run_benchmark(
         passed=passed,
         failure_reason=failure_reason,
         raw_results=raw_results,
+        evaluation_completed=evaluation_completed,
     )

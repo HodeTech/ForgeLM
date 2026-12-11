@@ -32,6 +32,8 @@ Eğitimden sonra ForgeLM listelenen görevleri koşturur, ortalama skoru hesapla
 **Gönderilen varsayılanlarda bir benchmark gerilemesi build'inizi başarısız kılmaz.** `EvaluationConfig.auto_revert` varsayılan olarak `False`'tur; dolayısıyla ortalama skor `min_score`'un altına düştüğünde bile `forgelm --config run.yaml` `0` ile çıkar — ve gerileyen model terfi ettirilir. Bu kapıyı CI'ya bağlıyorsanız `evaluation.auto_revert: true` ayarlayın (yukarıdaki örnekte olduğu gibi) veya `$?` yerine JSON zarfındaki `passed` alanına göre dallanın. "Geri alma"nın rollback değil silme anlamına geldiğini unutmayın — bkz. [Otomatik Geri Alma](#/evaluation/auto-revert).
 :::
 
+Benchmark kullanılabilir bir ölçüm üretemezse koşu `2` koduyla durur ve eğitim sırasında kaydedilen ağırlıklar korunur. `benchmark_results.json` dosyasındaki `evaluation_completed: false` ve `failure_reason` alanları durumu açıklar. `--benchmark-only` de bu durumda `2` ile çıkar.
+
 ## Desteklenen görevler
 
 `lm-evaluation-harness`'taki her şey çalışır. Sık seçimler:

@@ -61,6 +61,7 @@ except PackageNotFoundError:  # pragma: no cover — uninstalled-source path
 # ``mypy --strict`` consumer (``SyntheticDataGenerator(some_other_object)``
 # type-checked before and does not now).  The runtime signature (names, order,
 # defaults, arity) is byte-identical, so no caller breaks at import or call time.
-__api_version__ = "1.2.0"
+# 1.3.0 adds assessment-completeness fields to evaluation results.
+__api_version__ = "1.3.0"
 
 __all__ = ["__version__", "__api_version__"]

@@ -1554,6 +1554,31 @@ class TestPerStageTrainingErrorRouting:
         dpo = payload["stages"][1]
         assert dpo["error"].startswith("Trainer crashed:")
 
+    def test_incomplete_evaluation_preserves_stage_model_path_and_stops_chain(self, tmp_path, monkeypatch):
+        cfg = _three_stage_config(tmp_path)
+        kept_path = str(tmp_path / "kept-model")
+        _install_trainer_mocks(
+            monkeypatch,
+            [
+                TrainResult(success=True),
+                TrainResult(
+                    success=False,
+                    evaluation_incomplete=True,
+                    final_model_path=kept_path,
+                    error="Benchmark unavailable",
+                ),
+            ],
+        )
+        orchestrator = PipelineOrchestrator(cfg, b"yaml bytes")
+
+        assert orchestrator.run() == EXIT_TRAINING_ERROR
+        with open(orchestrator.paths["state_file"], encoding="utf-8") as state:
+            stages = json.load(state)["stages"]
+        assert [stage["status"] for stage in stages] == ["completed", "failed", "skipped_due_to_prior_revert"]
+        assert stages[1]["error"] == "Benchmark unavailable"
+        assert stages[1]["output_model"] == kept_path
+        assert stages[1]["auto_revert_triggered"] is False
+
 
 class TestDownstreamSkipReason:
     """F-P2-FAB-36: the downstream ``skipped_reason`` must reflect the ACTUAL

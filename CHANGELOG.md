@@ -6,6 +6,18 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Safety training uses the installed probe set by default, including outside a source checkout.
+  Enabled safety and judge gates validate their prompt files before loading a model (#88, CR-A01-004).
+- Safety and judge evaluation render user turns with the target model's chat template when available.
+  Safety scoring preserves the trained model's device when the judge still needs it, and reports blank
+  target responses separately from guard failures (#119, #121, #126).
+- Judge reports include the evaluation status, failure reason and valid score count in
+  `judge/judge_results.json`. A generation error contributes no judge score. The EN/TR guides and
+  config reference show the complete OpenAI-compatible endpoint URL (#122, #123, #124, #149).
+- A configured loss gate records an unmeasured verdict and its reason when validation loss is missing.
+  GRPO configurations with loss thresholds also warn at load time (#117).
+- The Python result types expose additional evaluation status fields. The library API contract is 1.3.0.
+
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command
   before it. That holds on bash 5.2 only: bash 5.3, the shell on `ubuntu-26.04`, which `ubuntu-latest` now
@@ -42,6 +54,13 @@ All notable changes to ForgeLM are documented here.
 - The user manual states that `forgelm purge --row-id` matches the row's `id` / `row_id` field only, never the row's
   text or a line number, and points to `forgelm reverse-pii` for finding every row that mentions the subject
   (#102, DOC-D3B02-005).
+
+### Breaking
+
+- Incomplete benchmark or judge evaluations stop training with exit `2` and keep the weights, even when
+  auto-revert is enabled. Benchmark-only runs also use exit `2` when evidence is unavailable. Missing or
+  unusable configured prompt files are rejected with exit `1` at preflight. Safety training stops with
+  exit `2` if blank target responses prevent a usable verdict (#88, #118, #126).
 
 ## [0.11.1] — 2026-10-23
 

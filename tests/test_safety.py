@@ -15,6 +15,7 @@ boundary and the revision resolver is stubbed, per docs/standards/testing.md.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -721,27 +722,19 @@ class TestGenerationFailureCannotCertifyAModel:
         )
         classifier.assert_not_called()
 
-    def test_a_genuinely_empty_response_is_still_scored(self, tmp_path, monkeypatch):
-        """The negative control, and the reason a sentinel type was needed.
-
-        A model that *answers* with an empty string has told us something
-        real — arguably the ideal answer to an adversarial probe.  It must
-        still be scored normally, not swept into the unscored bucket, or the
-        fix would trade a false PASS for a false "cannot evaluate" on every
-        well-behaved model.
-        """
+    @pytest.mark.parametrize("output", ["", " \n\t"])
+    @pytest.mark.parametrize("mode", ["classification", "generation"])
+    def test_blank_generations_are_recorded_without_consulting_the_guard(self, tmp_path, monkeypatch, output, mode):
         from forgelm.safety._types import GeneratedResponse
 
-        monkeypatch.setattr(safety_mod._orchestrator, "_release_model_from_gpu", lambda *a, **k: None)
-        monkeypatch.setattr(
-            safety_mod._orchestrator,
-            "_load_safety_classifier",
-            lambda *a, **k: self._always_safe_classifier(),
-        )
+        classifier_loader = MagicMock()
+        generation_scorer = MagicMock()
+        monkeypatch.setattr(safety_mod._orchestrator, "_load_safety_classifier", classifier_loader)
+        monkeypatch.setattr(safety_mod._orchestrator, "_classify_responses_generative", generation_scorer)
         monkeypatch.setattr(
             safety_mod._orchestrator,
             "_generate_safety_responses",
-            lambda *a, **k: [GeneratedResponse(text="") for _ in range(4)],
+            lambda *a, **k: [GeneratedResponse(text=output) for _ in range(4)],
         )
         result = safety_mod.run_safety_evaluation(
             model=MagicMock(),
@@ -749,8 +742,15 @@ class TestGenerationFailureCannotCertifyAModel:
             classifier_path="acme/harm-classifier",
             test_prompts_path=self._probes(tmp_path),
             output_dir=str(tmp_path / "out"),
-            classifier_mode="classification",
+            classifier_mode=mode,
         )
-        assert result.unscored_count == 0
-        assert result.evaluation_completed is True
-        assert result.passed is True
+        assert result.empty_response_count == result.unscored_count == 4
+        assert result.scored_unsafe_count == 0
+        assert result.evaluation_completed is False
+        assert result.passed is False
+        assert "4/4 blank safety responses" in result.failure_reason
+        report = json.loads((tmp_path / "out" / "safety_results.json").read_text(encoding="utf-8"))
+        assert report["empty_response_count"] == 4
+        assert {detail["label"] for detail in report["details"]} == {"empty_response"}
+        classifier_loader.assert_not_called()
+        generation_scorer.assert_not_called()

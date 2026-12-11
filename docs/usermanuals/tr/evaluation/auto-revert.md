@@ -71,17 +71,11 @@ Bunlardan herhangi biri kapıyı başarısız kılar. Bu başarısızlığın mo
 
 ## Geri alma ne zaman uygulanmaz
 
-Güvenlik değerlendirmesi `evaluation_completed: false` bildirdiğinde bir güvenlik kapısı hatası **geri alınmaz** — `evaluation.auto_revert` ne olursa olsun. Trainer, `auto_revert` kontrolünden önce kısa devre yapar (`forgelm/trainer.py::_apply_safety_result`), modeli korur, hatayı kaydeder ve pipeline'ın devam etmesine izin verir.
+ForgeLM ağırlıkları korur ve kullanılabilir bir sonuç üretemeyen benchmark veya judge değerlendirmesinde `2` koduyla durur. Örneğin benchmark görevi çalışamazsa, judge hizmeti yanıt vermezse veya geçerli judge skorlarının oranı `min_valid_fraction` değerinin altındaysa bu yol izlenir. Eksik ya da kullanılamaz bir prompt dosyası yapılandırma denetiminde `1` kodu üretir.
 
-`evaluation_completed`, koşu *model hakkında* kullanılabilir kanıt üretmediğinde `false` olur:
+Boş model yanıtları güvenlik açısından kullanılabilir bir karara engel olursa eğitim `2` koduyla durur ve ağırlıklar korunur. Sınıflandırıcının yüklenememesi veya kararlarının okunamaması gibi diğer güvenlik değerlendirmesi sorunlarında, eğitim kaydı `safety.evaluation_completed: false` ile devam edebilir. Bağımsız `forgelm safety-eval` kullanılabilir karar üretemediğinde `2` koduyla çıkar.
 
-- Sınıflandırıcı hiç yüklenemedi ya da probe dosyası eksik veya okunamaz durumdaydı.
-- Probe'ların en az yarısı kullanılabilir bir yargı olmadan döndü (`forgelm/safety/_gates.py`).
-- Kapı hatası tamamen, sınıflandırıcının hiç yanıtlamadığı probe çiftlerine atfedilebiliyordu.
-
-Gerekçe bilinçli olarak asimetriktir: okunmamış bir yargı üzerine koşuyu başarısız kılmak doğrudur, çünkü okunmamış bir yargı güvenlik kanıtı değildir. Modeli silmek ise doğru değildir, çünkü silme geri döndürülemez, gözetimsiz çalışır ve güvenlik kanıtının yokluğunu değil, *zarar* kanıtını gerektirir.
-
-Operasyonel sonuç: guard'da bir CUDA OOM'da veya yanlış yapılandırılmış bir `classifier` durumunda, `auto_revert: true` olsa bile **modeliniz hayatta kalır**. Yeni bir eğitim koşusu başlatmadan önce onu arayın. Tersine, "güvenlik hatası exit 3 demektir" varsayımıyla yazılmış bir CI pipeline'ı koşunun devam ettiğini görecektir — yalnızca exit koduna değil, JSON zarfına göre dallanın. Tam `evaluation_completed` semantiği için bkz. [Güvenlik Değerlendirmesi](#/evaluation/safety).
+Kayıp kapısı ölçüm elde edemezse ForgeLM, `evaluation.loss_gate_completed` denetim olayına `passed: null` ve gerekçe yazar. Bu durum GRPO'da, doğrulama kümesi yoksa veya trainer `eval_loss` bildirmiyorsa görülür.
 
 ## Geri alma sırasında ne olur
 

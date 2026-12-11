@@ -1,6 +1,7 @@
 """Unit tests for judge.py functions (JSON parsing, API calls)."""
 
 import contextlib
+import json
 import logging
 import sys
 import types
@@ -16,6 +17,86 @@ try:
     import torch  # noqa: F401
 except ImportError:
     torch_available = False
+
+
+@pytest.mark.skipif(not torch_available, reason="torch not installed")
+@pytest.mark.parametrize("judge_mode", ["api", "local"])
+def test_target_generation_failure_never_reaches_the_judge(tmp_path, monkeypatch, judge_mode):
+    from forgelm import judge
+
+    prompts = tmp_path / "prompts.jsonl"
+    prompts.write_text('{"prompt":"A prompt"}\n{"prompt":"Another prompt"}\n', encoding="utf-8")
+    model = MagicMock(device="cpu")
+    model.generate.side_effect = RuntimeError("generation unavailable")
+    tokenizer = MagicMock(chat_template=None, return_value={"input_ids": torch.tensor([[1, 2]])})
+    score = MagicMock(return_value={"score": 9})
+    monkeypatch.setattr(judge, "_load_local_judge", lambda *args: (object(), object()))
+    monkeypatch.setattr(judge, "_call_local_judge", score)
+    monkeypatch.setattr(judge, "_call_api_judge", score)
+
+    result = judge.run_judge_evaluation(
+        model,
+        tokenizer,
+        str(prompts),
+        judge_api_key="test-key" if judge_mode == "api" else None,
+        output_dir=str(tmp_path),
+    )
+
+    score.assert_not_called()
+    assert result.scores == [None, None] and result.valid_count == 0
+    assert result.evaluation_completed is False and result.passed is False
+    report = json.loads((tmp_path / "judge_results.json").read_text(encoding="utf-8"))
+    assert report["num_prompts"] == 2 and report["valid_count"] == 0
+    assert report["evaluation_completed"] is False
+    assert report["failure_reason"] == result.failure_reason
+    assert report["details"] == [
+        {"score": None, "judge_failed": True, "generation_failed": True},
+        {"score": None, "judge_failed": True, "generation_failed": True},
+    ]
+
+
+@pytest.mark.skipif(not torch_available, reason="torch not installed")
+@pytest.mark.parametrize("evaluator", ["safety", "judge"])
+@pytest.mark.parametrize("has_template", [True, False])
+def test_target_generation_uses_chat_template_without_adding_control_tokens_twice(evaluator, has_template):
+    from forgelm.judge import _generate_responses_batched
+    from forgelm.safety._generate import _generate_safety_responses
+
+    generate = _generate_safety_responses if evaluator == "safety" else _generate_responses_batched
+    tokenizer = MagicMock(chat_template="template" if has_template else None)
+    tokenizer.apply_chat_template.side_effect = lambda messages, **kw: f"<user>{messages[0]['content']}<assistant>"
+    tokenizer.return_value = {"input_ids": torch.tensor([[1, 2], [1, 3]])}
+    tokenizer.decode.return_value = "answer"
+    model = MagicMock(device="cpu")
+    model.generate.return_value = torch.tensor([[1, 2, 4], [1, 3, 5]])
+
+    responses = generate(model, tokenizer, ["one", "two"], 10)
+
+    assert len(responses) == 2
+    if has_template:
+        assert tokenizer.call_args.args == (["<user>one<assistant>", "<user>two<assistant>"],)
+        assert tokenizer.call_args.kwargs["add_special_tokens"] is False
+        tokenizer.apply_chat_template.assert_any_call(
+            [{"role": "user", "content": "two"}], tokenize=False, add_generation_prompt=True
+        )
+    else:
+        assert tokenizer.call_args.args == (["one", "two"],)
+        assert "add_special_tokens" not in tokenizer.call_args.kwargs
+        tokenizer.apply_chat_template.assert_not_called()
+
+
+def test_full_chat_completions_url_is_sent_unchanged(monkeypatch):
+    from forgelm.config import JudgeConfig
+    from forgelm.judge import _call_api_judge
+
+    endpoint = "https://api.together.xyz/v1/chat/completions"
+    config = JudgeConfig(judge_api_base=endpoint)
+    call = MagicMock()
+    call.return_value.json.return_value = {"choices": [{"message": {"content": '{"score": 8}'}}]}
+    monkeypatch.setattr("forgelm._http.safe_post", call)
+
+    assert _call_api_judge("score this", "test-key", api_base=config.judge_api_base)["score"] == 8
+    assert call.call_args.args == (endpoint,)
 
 
 @pytest.fixture(autouse=True)

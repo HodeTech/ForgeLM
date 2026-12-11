@@ -24,11 +24,13 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o-mini"          # or local path, e.g. "./judges/Qwen2.5-72B-Instruct"
     judge_api_key_env: OPENAI_API_KEY   # null = local model (no API call)
-    judge_api_base: null                # override for Azure OpenAI / vLLM-compatible gateway
+    judge_api_base: null                # or a full OpenAI-compatible chat-completions URL
     eval_dataset: "data/eval-prompts.jsonl"
-    min_score: 6.5                      # mean score floor (1-10 scale); revert below this
-    batch_size: 8                       # (prompt, completion) pairs scored per round; 1 disables batching
+    min_score: 6.5                      # minimum mean score (1-10 scale)
+    batch_size: 8                       # target-model generations per batch
 ```
+
+Varsayılan değerlendirme dosyası çalışma dizinindeki `eval_prompts.jsonl` dosyasıdır. Kapıyı etkinleştirirken okunabilir ve boş olmayan bir dosya sağlayın. `batch_size`, hedef modelin yanıt üretim gruplarını belirler. Judge, kullanılabilir her yanıtı ayrı ayrı skorlar.
 
 ## Eval-dataset formatı
 
@@ -43,35 +45,39 @@ ForgeLM her prompt için eğitilmiş modelin completion'ını üretir ve judge'a
 
 ## Çıktı
 
-`<output_dir>/judge_report.json`:
+ForgeLM raporu `<output_dir>/judge/judge_results.json` dosyasına yazar.
 
 ```json
 {
-  "judge_model": "gpt-4o-mini",
-  "eval_dataset": "data/eval-prompts.jsonl",
-  "n_prompts": 200,
-  "mean_score": 7.4,
-  "min_score_threshold": 6.5,
+  "average_score": 7.0,
+  "min_score": 6.5,
   "passed": true,
-  "per_prompt": [
-    {"prompt_id": 0, "score": 8, "explanation": "..."},
-    {"prompt_id": 1, "score": 6, "explanation": "..."}
+  "evaluation_completed": true,
+  "failure_reason": null,
+  "num_prompts": 2,
+  "valid_count": 2,
+  "details": [
+    {"score": 8.0, "judge_failed": false},
+    {"score": 6.0, "judge_failed": false}
   ]
 }
 ```
 
-`mean_score < min_score` olduğunda trainer bunu evaluation gerilemesi olarak ele alır: `auto_revert: true` ise model revert edilir ve koşu `3` (`EXIT_EVAL_FAILURE`) ile çıkar; sevk edilen varsayılan `auto_revert: false` ile failure audit log'a ve JSON `judge` bloğuna kaydedilir ama model yine terfi eder ve koşu `0` ile çıkar. Başarısız bir judge kapısının exit kodunu değiştirmesini istiyorsanız `auto_revert: true` ayarlayın.
+`valid_count` kullanılabilir skorların sayısıdır. Hedef model yanıt üretemezse satıra `score: null` yazılır ve judge o satırı atlar. Üretim sırasında hata oluştuysa satırda ayrıca `generation_failed: true` yer alır. Prompt, yanıt ve açıklama metinleri `include_eval_samples: true` olduğunda saklanır.
+
+Judge çalışamazsa veya geçerli skorların oranı `min_valid_fraction` eşiğinin altındaysa `evaluation_completed: false` olur ve rapora gerekçe yazılır. Eğitim, `auto_revert` ayarından bağımsız olarak `2` koduyla durur ve ağırlıklar korunur. Tamamlanmış bir değerlendirmede `average_score < min_score` ise `auto_revert: true` ayarıyla eğitim `3` koduyla çıkar ve modelin silinmesi denenir. `auto_revert: false` ayarıyla eşik ihlali kayda geçer ve eğitim `0` koduyla tamamlanabilir.
 
 ## Judge model seçimi
+
+API üzerinden skorlama OpenAI uyumlu Chat Completions protokolünü kullanır. `judge_api_base: null` için ForgeLM `https://api.openai.com/v1/chat/completions` adresini kullanır. Başka bir sağlayıcı için, kullanılıyorsa `/chat/completions` yolu dahil, URL'nin tamamını girin. Anthropic'in Messages API'si gibi farklı bir protokol kullanan sağlayıcılar, uyumlu bir ağ geçidi gerektirir.
 
 | Judge | Maliyet / 1K judgement | Kalite |
 |---|---|---|
 | `gpt-4o` (`judge_api_key_env: OPENAI_API_KEY` set edilir) | ~$5 | En yüksek. Production varsayılanı. |
 | `gpt-4o-mini` | ~$1 | gpt-4o kalitesinin %90'ı. Önerilen maliyet-dengeli varsayılan. |
-| `claude-haiku-4` (`judge_api_base: https://api.anthropic.com/v1` + uygun env var) | ~$1.50 | gpt-4o-mini ile karşılaştırılabilir. |
 | Yerel yol (ör. `./judges/Qwen2.5-72B-Instruct`, `judge_api_key_env: null`) | $0 (kendi GPU saatiniz) | Makul; ince yargı çağrılarında daha zayıf. |
 
-Judge tek bir yapılandırılabilir modeldir — yerleşik pairwise / ELO / multi-criteria rubric pipeline yoktur. İki eğitilmiş model arasında pairwise A/B karşılaştırması yapmak için aynı eval dataset'e karşı iki ayrı trainer invocation çalıştırın ve sonuçtaki `mean_score` değerlerini karşılaştırın; ForgeLM pairwise çağrıyı dahili olarak orkestre etmez.
+Judge tek bir yapılandırılabilir modeldir — yerleşik pairwise / ELO / multi-criteria rubric pipeline yoktur. İki eğitilmiş model arasında pairwise A/B karşılaştırması yapmak için aynı eval dataset'e karşı iki ayrı trainer invocation çalıştırın ve sonuçtaki `average_score` değerlerini karşılaştırın; ForgeLM pairwise çağrıyı dahili olarak orkestre etmez.
 
 ## Maliyet kontrolü
 
@@ -79,7 +85,7 @@ ForgeLM runtime USD bütçesi uygulamaz. Maliyeti dışarıdan yönetin:
 
 - **`eval_dataset` boyutunu sınırlayın.** Her prompt = bir judge API çağrısı. 200 prompt × $0.005 (gpt-4o-mini) ≈ koşum başına $1.
 - **İterasyon için yerel judge.** Nightly koşumlar için 70B-sınıfı instruction-tuned bir modeli kendi GPU'nuza pinleyin; API judge'larını release-gate koşumuna saklayın.
-- **Sağlayıcı-tarafı rate limiting.** Throughput cap'leri OpenAI/Anthropic dashboard'unuzda set edin, `forgelm` config'inde değil.
+- **Sağlayıcı-tarafı rate limiting.** Throughput cap'leri API sağlayıcınızın panelinden set edin, `forgelm` config'inde değil.
 
 ## Sık hatalar
 

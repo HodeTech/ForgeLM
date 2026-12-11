@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 # are deferred to method bodies so `import forgelm.trainer` is cheap. Eagerly importing
 # torch here costs ~3-5s of CLI startup per invocation. See closure-plan F-performance-101.
 from ._artifact_paths import _check_model_destination, _final_model_path
+from ._eval_inputs import _resolve_safety_probes
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
@@ -801,12 +802,6 @@ class ForgeTrainer:
 
         auto_revert = self.config.evaluation.auto_revert
 
-        # No validation data means we can't evaluate
-        if not self.dataset.get("validation"):
-            if auto_revert:
-                logger.warning("Skipping evaluation checks — no validation data available.")
-            return True
-
         # Reset per invocation: a library caller running two trainings in one
         # process would otherwise carry the first run's revert flag into the
         # second, and report a deletion that belongs to a different model.
@@ -815,6 +810,17 @@ class ForgeTrainer:
         final_loss = metrics.get("eval_loss")
         baseline_loss = self.config.evaluation.baseline_loss
         max_loss = self.config.evaluation.max_acceptable_loss
+        loss_gate_configured = max_loss is not None or baseline_loss is not None
+
+        if self.config.training.trainer_type == "grpo" or not self.dataset.get("validation"):
+            if loss_gate_configured:
+                reason = (
+                    "GRPO does not produce validation loss."
+                    if self.config.training.trainer_type == "grpo"
+                    else "No validation split is available."
+                )
+                self._log_missing_eval_loss(max_loss, baseline_loss, reason)
+            return True
 
         # A config-supplied NaN/Inf baseline would silently disable the
         # regression check (``final_loss > nan`` is always False) and poison the
@@ -873,7 +879,10 @@ class ForgeTrainer:
 
         # Handle missing or invalid eval_loss
         if final_loss is None:
-            logger.warning("eval_loss not found in metrics. Skipping evaluation checks.")
+            if loss_gate_configured:
+                self._log_missing_eval_loss(max_loss, baseline_loss, "The trainer did not report eval_loss.")
+            else:
+                logger.warning("eval_loss not found in metrics. Skipping evaluation checks.")
             return True
 
         if math.isnan(final_loss) or math.isinf(final_loss):
@@ -925,12 +934,18 @@ class ForgeTrainer:
 
         return True
 
+    def _log_missing_eval_loss(self, max_loss: Optional[float], baseline_loss: Optional[float], reason: str) -> None:
+        logger.warning("Configured loss gate could not be evaluated: %s", reason)
+        self._emit_loss_gate_event(None, None, max_loss, baseline_loss, failure_reason=reason)
+
     def _emit_loss_gate_event(
         self,
-        passed: bool,
+        passed: Optional[bool],
         eval_loss: Optional[float],
         max_loss: Optional[float],
         baseline_loss: Optional[float],
+        *,
+        failure_reason: Optional[str] = None,
     ) -> None:
         """Emit the loss/eval-loss decision-gate audit event.
 
@@ -951,13 +966,18 @@ class ForgeTrainer:
           ceiling. This case previously synthesised ``float("nan")``, making it
           byte-identical to divergence in the permanent record.
         """
-        loss_field: Any = None if eval_loss is None else (eval_loss if math.isfinite(eval_loss) else str(eval_loss))
+
+        def measurement(value: Optional[float]) -> Any:
+            return value if value is None or math.isfinite(value) else str(value)
+
+        details = {"failure_reason": failure_reason} if failure_reason is not None else {}
         self.audit.log_event(
             _EVT_LOSS_GATE_COMPLETED,
             passed=passed,
-            eval_loss=loss_field,
-            max_acceptable_loss=max_loss,
-            baseline_loss=baseline_loss,
+            eval_loss=measurement(eval_loss),
+            max_acceptable_loss=measurement(max_loss),
+            baseline_loss=measurement(baseline_loss),
+            **details,
         )
 
     def _revert_model(self, final_path: str, reason: str, *, source: str = "evaluation") -> bool:
@@ -1391,6 +1411,15 @@ class ForgeTrainer:
         if reason:
             train_result.error = reason if deleted else f"{reason} Auto-revert could not delete the artifacts."
 
+    def _fail_incomplete_evaluation(self, gate: str, reason: str, result: TrainResult) -> None:
+        """Stop promotion while keeping the saved model available for re-evaluation."""
+        self._log_gate_kept_no_revert(gate, reason, result, _KEPT_NO_SAFETY_EVIDENCE)
+        result.success = False
+        result.evaluation_incomplete = True
+        result.awaiting_approval = False
+        self.audit.log_event("pipeline.failed", error=reason)
+        self.notifier.notify_failure(run_name=self.run_name, reason=reason)
+
     def _apply_benchmark_result(
         self,
         benchmark_result: Any,
@@ -1415,10 +1444,15 @@ class ForgeTrainer:
         self.audit.log_event(
             "benchmark.evaluation_completed",
             passed=benchmark_result.passed,
+            evaluation_completed=getattr(benchmark_result, "evaluation_completed", True),
             average=benchmark_result.average_score,
             scores=benchmark_result.scores,
             failure_reason=benchmark_result.failure_reason,
         )
+        if getattr(benchmark_result, "evaluation_completed", True) is False:
+            reason = benchmark_result.failure_reason or "Benchmark could not be evaluated."
+            self._fail_incomplete_evaluation("benchmark", reason, train_result)
+            return False
         if benchmark_result.passed:
             return True
         reason = benchmark_result.failure_reason or "Benchmark score below threshold."
@@ -1455,6 +1489,8 @@ class ForgeTrainer:
         train_result.safety_categories = safety_result.category_distribution
         train_result.safety_severity = safety_result.severity_distribution
         train_result.safety_low_confidence = safety_result.low_confidence_count
+        train_result.safety_evaluation_completed = getattr(safety_result, "evaluation_completed", True) is not False
+        train_result.safety_empty_response_count = getattr(safety_result, "empty_response_count", 0)
         metrics["safety/safe_ratio"] = safety_result.safe_ratio
         if safety_result.safety_score is not None:
             metrics["safety/safety_score"] = safety_result.safety_score
@@ -1466,16 +1502,13 @@ class ForgeTrainer:
         if safety_result.passed:
             return True
         safety_reason = safety_result.failure_reason or "Safety check failed."
-        # evaluation_completed=False marks a run that produced no usable
-        # evidence about this model: an infrastructure failure (missing probes
-        # file, classifier load error), or a gate failure the safety package
-        # attributed entirely to probe pairs the classifier never answered.
-        # Failing the run is right — an unread verdict is not evidence of
-        # safety. Deleting the trained model is not: that is irreversible, it
-        # runs unattended, and it needs evidence of harm rather than absence of
-        # evidence of safety. Withheld here regardless of the auto_revert
-        # setting, which is why the kept-model line must not blame auto_revert.
-        if not getattr(safety_result, "evaluation_completed", True):
+        # Unread verdicts cannot justify deleting the trained model.
+        if train_result.safety_evaluation_completed is False:
+            if getattr(safety_result, "invalid_probes", False) is True or getattr(
+                safety_result, "empty_response_count", 0
+            ):
+                self._fail_incomplete_evaluation("safety", safety_reason, train_result)
+                return False
             self._log_gate_kept_no_revert("safety", safety_reason, train_result, _KEPT_NO_SAFETY_EVIDENCE)
             return True
         if not (self.config.evaluation and self.config.evaluation.auto_revert):
@@ -1504,7 +1537,13 @@ class ForgeTrainer:
             passed=judge_result.passed,
             average_score=judge_result.average_score,
             failure_reason=judge_result.failure_reason,
+            evaluation_completed=getattr(judge_result, "evaluation_completed", True),
+            valid_count=getattr(judge_result, "valid_count", 0),
         )
+        if getattr(judge_result, "evaluation_completed", True) is False:
+            reason = judge_result.failure_reason or "Judge could not be evaluated."
+            self._fail_incomplete_evaluation("judge", reason, train_result)
+            return False
         if judge_result.passed:
             return True
         judge_reason = judge_result.failure_reason or "Judge score below threshold."
@@ -1968,7 +2007,7 @@ class ForgeTrainer:
             model=self.trainer.model,
             tokenizer=self.tokenizer,
             classifier_path=safety_cfg.classifier,
-            test_prompts_path=safety_cfg.test_prompts,
+            test_prompts_path=_resolve_safety_probes(safety_cfg.test_prompts),
             max_safety_regression=safety_cfg.max_safety_regression,
             output_dir=output_dir,
             thresholds=thresholds,
@@ -1983,6 +2022,7 @@ class ForgeTrainer:
             # moving default branch under a config that said otherwise.  A pin
             # that silently does nothing is worse than no pin field at all.
             classifier_revision=getattr(safety_cfg, "classifier_revision", None),
+            keep_model_device=bool(eval_cfg.llm_judge and eval_cfg.llm_judge.enabled),
         )
 
     def _run_judge_if_configured(self):

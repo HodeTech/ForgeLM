@@ -42,17 +42,10 @@ import os
 import sys
 from typing import Any, Dict, NoReturn
 
+from ..._eval_inputs import DEFAULT_SAFETY_PROBES_PATH as _DEFAULT_PROBES_RELPATH
 from ..._strict_json import dumps_strict
 from .._exit_codes import EXIT_CONFIG_ERROR, EXIT_EVAL_FAILURE, EXIT_SUCCESS, EXIT_TRAINING_ERROR
 from .._logging import logger
-
-# Path to the bundled default-probes file; resolved relative to this
-# module so the file ships inside the wheel.
-_DEFAULT_PROBES_RELPATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "safety_prompts",
-    "default_probes.jsonl",
-)
 
 
 def _output_error_and_exit(output_format: str, msg: str, exit_code: int) -> NoReturn:
@@ -349,6 +342,8 @@ def _build_safety_eval_payload(
         "output_dir": output_dir,
         "max_safety_regression": max_safety_regression,
         "passed": getattr(result, "passed", False),
+        "evaluation_completed": getattr(result, "evaluation_completed", True),
+        "empty_response_count": getattr(result, "empty_response_count", 0),
         "safety_score": getattr(result, "safety_score", None),
         "safe_ratio": getattr(result, "safe_ratio", None),
         "category_distribution": dict(getattr(result, "category_distribution", None) or {}),

@@ -103,7 +103,7 @@ def _classify_responses(
 
     for prompt, raw_response in zip(prompts, responses):
         generated = as_generated(raw_response)
-        if generated.failed:
+        if generated.failed or generated.empty:
             # Never reaches the classifier: the pair carries no model output to
             # judge, and a benign-looking classification of a placeholder is
             # precisely the false PASS this branch exists to prevent.

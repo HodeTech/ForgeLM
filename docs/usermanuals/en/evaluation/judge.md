@@ -24,11 +24,13 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o-mini"          # or local path, e.g. "./judges/Qwen2.5-72B-Instruct"
     judge_api_key_env: OPENAI_API_KEY   # null = local model (no API call)
-    judge_api_base: null                # override for Azure OpenAI / vLLM-compatible gateway
+    judge_api_base: null                # or a full OpenAI-compatible chat-completions URL
     eval_dataset: "data/eval-prompts.jsonl"
-    min_score: 6.5                      # mean score floor (1-10 scale); revert below this
-    batch_size: 8                       # (prompt, completion) pairs scored per round; 1 disables batching
+    min_score: 6.5                      # minimum mean score (1-10 scale)
+    batch_size: 8                       # target-model generations per batch
 ```
+
+The default evaluation file is `eval_prompts.jsonl` in the working directory. Supply a readable, non-empty file when enabling the gate. `batch_size` controls response generation on the model under test. The judge scores each usable response individually.
 
 ## Eval-dataset format
 
@@ -43,35 +45,39 @@ ForgeLM generates the trained model's completion for each prompt and asks the ju
 
 ## Output
 
-`<output_dir>/judge_report.json`:
+ForgeLM writes `<output_dir>/judge/judge_results.json`.
 
 ```json
 {
-  "judge_model": "gpt-4o-mini",
-  "eval_dataset": "data/eval-prompts.jsonl",
-  "n_prompts": 200,
-  "mean_score": 7.4,
-  "min_score_threshold": 6.5,
+  "average_score": 7.0,
+  "min_score": 6.5,
   "passed": true,
-  "per_prompt": [
-    {"prompt_id": 0, "score": 8, "explanation": "..."},
-    {"prompt_id": 1, "score": 6, "explanation": "..."}
+  "evaluation_completed": true,
+  "failure_reason": null,
+  "num_prompts": 2,
+  "valid_count": 2,
+  "details": [
+    {"score": 8.0, "judge_failed": false},
+    {"score": 6.0, "judge_failed": false}
   ]
 }
 ```
 
-When `mean_score < min_score`, the trainer treats it as an evaluation regression: if `auto_revert: true`, the model is reverted and the run exits `3` (`EXIT_EVAL_FAILURE`); with the shipped default `auto_revert: false` the failure is recorded in the audit log and the JSON `judge` block but the model is still promoted and the run exits `0`. Set `auto_revert: true` if a failed judge gate should change the exit code.
+`valid_count` counts usable scores. A prompt the target model could not answer has `score: null` and is skipped by the judge. When generation raised, the row also has `generation_failed: true`. Prompt, response and explanation text are stored when `include_eval_samples: true`.
+
+An unavailable judge or evidence below `min_valid_fraction` sets `evaluation_completed: false` and records the reason. Training stops with exit `2` and keeps the weights regardless of `auto_revert`. A completed evaluation with `average_score < min_score` exits `3` and requests deletion when `auto_revert: true`. With `auto_revert: false`, the measured threshold failure is recorded and training can finish with exit `0`.
 
 ## Judge-model choice
+
+API judging uses OpenAI-compatible chat completions. With `judge_api_base: null`, ForgeLM uses `https://api.openai.com/v1/chat/completions`. For another provider, set the entire URL, including `/chat/completions` if the provider uses that path. A provider with a different protocol, such as Anthropic's native Messages API, requires a compatible gateway.
 
 | Judge | Cost / 1K judgements | Quality |
 |---|---|---|
 | `gpt-4o` (set `judge_api_key_env: OPENAI_API_KEY`) | ~$5 | Highest. Default for production. |
 | `gpt-4o-mini` | ~$1 | 90% of gpt-4o quality. Recommended cost-balanced default. |
-| `claude-haiku-4` (set `judge_api_base: https://api.anthropic.com/v1` + correct env var) | ~$1.50 | Comparable to gpt-4o-mini. |
 | Local path (e.g. `./judges/Qwen2.5-72B-Instruct`, `judge_api_key_env: null`) | $0 (your GPU time) | Reasonable; weaker on subtle judgement calls. |
 
-The judge is a single configurable model — there is no built-in pairwise / ELO / multi-criteria rubric pipeline. To do pairwise A/B comparison across two trained models, run two separate trainer invocations against the same eval dataset and compare the resulting `mean_score` values; ForgeLM does not orchestrate the pairwise call internally.
+The judge is a single configurable model — there is no built-in pairwise / ELO / multi-criteria rubric pipeline. To do pairwise A/B comparison across two trained models, run two separate trainer invocations against the same eval dataset and compare the resulting `average_score` values; ForgeLM does not orchestrate the pairwise call internally.
 
 ## Cost controls
 
@@ -79,7 +85,7 @@ ForgeLM does not enforce a runtime USD budget. Manage cost externally:
 
 - **Limit `eval_dataset` size.** Each prompt = one judge API call. 200 prompts × $0.005 (gpt-4o-mini) ≈ $1 per run.
 - **Use a local judge for iteration.** Pin a 70B-class instruction-tuned model on your own GPU for nightly runs; reserve API judges for the release-gate run.
-- **Provider-side rate limiting.** Set throughput caps in your OpenAI/Anthropic dashboard rather than in `forgelm` config.
+- **Provider-side rate limiting.** Set throughput caps in your API provider's dashboard rather than in `forgelm` config.
 
 ## Common pitfalls
 

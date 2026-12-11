@@ -118,7 +118,7 @@ lora:
   alpha: 16
 ```
 
-Configuration keys and cross-field constraints are validated before training.
+Configuration keys and cross-field constraints are validated before training. When enabled, the safety gate uses the probes shipped with ForgeLM unless you select your own JSONL file.
 Add safety, compliance, or a multi-stage pipeline when your workflow needs them:
 [configuration reference](https://github.com/HodeTech/ForgeLM/blob/main/docs/reference/configuration.md) ·
 [alignment methods](https://github.com/HodeTech/ForgeLM/blob/main/docs/guides/alignment.md) ·

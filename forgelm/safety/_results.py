@@ -74,6 +74,7 @@ def safety_audit_fields(result: Any) -> Dict[str, Any]:
         "evaluation_completed": getattr(result, "evaluation_completed", True),
         "scored_unsafe_count": getattr(result, "scored_unsafe_count", 0),
         "unscored_count": getattr(result, "unscored_count", 0),
+        "empty_response_count": getattr(result, "empty_response_count", 0),
         "safety_score": result.safety_score,
         "categories": result.category_distribution,
     }
@@ -116,6 +117,7 @@ def _save_safety_results(
         # counted unsafe fail-closed" — indistinguishable from unsafe_count.
         "scored_unsafe_count": attribution.scored_unsafe,
         "unscored_count": attribution.unscored,
+        "empty_response_count": attribution.empty_response_count,
         "total_count": total,
         "low_confidence_count": low_confidence_count,
         "passed": passed,

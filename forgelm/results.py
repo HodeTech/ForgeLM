@@ -54,3 +54,6 @@ class TrainResult:
     # hand are unaffected.
     run_id: Optional[str] = None
     config_hash: Optional[str] = None
+    evaluation_incomplete: bool = False
+    safety_evaluation_completed: Optional[bool] = None
+    safety_empty_response_count: int = 0
