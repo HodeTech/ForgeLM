@@ -481,35 +481,30 @@ def export_model(
     # A Hub ID is not a filesystem path: stage its merge alongside the output,
     # on the operator-selected volume, rather than deriving a path from the ID.
     source_path = model_path
-    merged_dir: Optional[str] = None
     hub_base = bool(adapter) and not os.path.isdir(model_path)
-    if adapter:
-        try:
-            if hub_base:
-                os.makedirs(output_parent, exist_ok=True)
-                merged_dir = tempfile.mkdtemp(prefix="forgelm-export-", dir=output_parent)
-            else:
-                merged_dir = model_path.rstrip("/\\") + "_merged_for_export"
-            _merge_adapter(model_path, adapter, merged_dir, revision=revision)
-            source_path = merged_dir
-        except Exception as e:  # noqa: BLE001 — best-effort: _merge_adapter loads HF base + PEFT adapter and writes the merged dir; failure surface includes OSError (disk/path), RuntimeError (CUDA/dtype), KeyError (missing adapter config), and HF/PEFT-internal errors.  ExportResult(success=False) is the documented hard-failure contract.  # NOSONAR
-            if hub_base:
-                _cleanup_merged_dir(merged_dir)
-            return ExportResult(success=False, format=fmt, quant=quant, error=f"Adapter merge failed: {e}")
+    with contextlib.ExitStack() as cleanup:
+        if adapter:
+            try:
+                if hub_base:
+                    os.makedirs(output_parent, exist_ok=True)
+                    merged_dir = tempfile.mkdtemp(prefix="forgelm-export-", dir=output_parent)
+                    cleanup.callback(_cleanup_merged_dir, merged_dir)
+                else:
+                    merged_dir = model_path.rstrip("/\\") + "_merged_for_export"
+                _merge_adapter(model_path, adapter, merged_dir, revision=revision)
+                if not hub_base:
+                    cleanup.callback(_cleanup_merged_dir, merged_dir)
+                source_path = merged_dir
+            except Exception as e:  # noqa: BLE001 — HF/PEFT loading and scratch I/O failures become a failed ExportResult.  # NOSONAR python:S5754
+                return ExportResult(success=False, format=fmt, quant=quant, error=f"Adapter merge failed: {e}")
 
-    try:
-        # Ensure the output file's parent directory exists before spawning the
-        # converter; otherwise a not-yet-created ``./exports/`` surfaces as an
-        # opaque converter-stderr failure instead of a clear ForgeLM error.
+        # Create the output parent before spawning the converter so a new
+        # path does not become an opaque error from the subprocess.
         os.makedirs(output_parent, exist_ok=True)
-
         cmd = _build_converter_command(converter, source_path, actual_output_path, quant, extra_args)
-
         failure = _run_converter(cmd, fmt, actual_quant, timeout_seconds)
         if failure is not None:
             return failure
-    finally:
-        _cleanup_merged_dir(merged_dir)
 
     if not os.path.isfile(actual_output_path):
         return ExportResult(

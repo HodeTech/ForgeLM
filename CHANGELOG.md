@@ -18,7 +18,9 @@ All notable changes to ForgeLM are documented here.
 - **Unsloth verifies pinned base-model identity before use.** Pinned loads
   disable repository substitution and require the loaded model's repository
   and commit to match the requested repository and resolved SHA before training
-  records provenance or inference starts (#505, TECH-T03-002).
+  records provenance or inference starts. Without an explicit revision,
+  Unsloth training keeps its default repository selection and does not claim
+  a verified pin (#505, TECH-T03-002).
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command
   before it. That holds on bash 5.2 only: bash 5.3, the shell on `ubuntu-26.04`, which `ubuntu-latest` now

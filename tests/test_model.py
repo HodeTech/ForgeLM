@@ -804,6 +804,30 @@ class TestUnslothRevisionSupport:
         assert "UNPINNED" in caplog.text
         assert model_mod.get_loaded_model_revision("org/model") is None
 
+    def test_unset_revision_preserves_unsloth_default_mapping(self, monkeypatch, caplog):
+        query = MagicMock(return_value=SHA_A)
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+        captured = {}
+
+        class _Loader:
+            @staticmethod
+            def from_pretrained(model_name, revision=None, use_exact_model_name=False, **kwargs):
+                captured.update(revision=revision, use_exact_model_name=use_exact_model_name)
+                return SimpleNamespace(
+                    config=SimpleNamespace(name_or_path="org/mirror", _commit_hash=SHA_A)
+                ), MagicMock()
+
+            get_peft_model = MagicMock(side_effect=lambda model, **kwargs: model)
+
+        cfg = _cfg(model={"name_or_path": "org/model", "backend": "unsloth"})
+        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
+            model_mod._load_unsloth(cfg)
+
+        query.assert_not_called()
+        assert captured == {"revision": None, "use_exact_model_name": False}
+        assert model_mod.get_loaded_model_revision("org/model") is None
+        assert "UNPINNED" in caplog.text
+
     @pytest.mark.parametrize(
         "loaded_repo,loaded_sha,verified",
         [

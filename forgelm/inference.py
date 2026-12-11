@@ -67,10 +67,6 @@ def load_model(
     Returns:
         ``(model, tokenizer)`` tuple ready for generation.
     """
-    from .model import _prepare_explicit_revision
-
-    pin = _prepare_explicit_revision(path, revision)
-
     if backend.lower() == "unsloth":
         if load_in_4bit and load_in_8bit:
             logger.warning("Both load_in_4bit and load_in_8bit are set; preferring 4-bit for Unsloth backend.")
@@ -80,8 +76,12 @@ def load_model(
             trust_remote_code,
             load_in_4bit=load_in_4bit,
             load_in_8bit=load_in_8bit,
-            revision=pin,
+            revision=revision,
         )
+
+    from .model import _prepare_explicit_revision
+
+    pin = _prepare_explicit_revision(path, revision)
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -157,9 +157,10 @@ def _load_unsloth(
             "unsloth backend requires the 'unsloth' extra. Install with: pip install 'forgelm[unsloth]'"
         ) from e
 
-    from .model import _unsloth_pin_kwargs, _verify_unsloth_pin
+    from .model import _prepare_explicit_revision, _unsloth_pin_kwargs, _verify_unsloth_pin
 
-    pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, revision)
+    pin = _prepare_explicit_revision(path, revision)
+    pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
 
     # Default to 4-bit when neither flag is set (Unsloth's primary mode)
     if not load_in_4bit and not load_in_8bit:
@@ -173,7 +174,7 @@ def _load_unsloth(
         trust_remote_code=trust_remote_code,
         **pin_kwargs,
     )
-    _verify_unsloth_pin(model, path, revision)
+    _verify_unsloth_pin(model, path, pin)
     FastLanguageModel.for_inference(model)
 
     return model, tokenizer

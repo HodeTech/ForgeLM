@@ -359,22 +359,23 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
 
     repo_id = config.model.name_or_path
     requested = getattr(config.model, "revision", None)
-    supports_revision = _unsloth_accepts_revision(FastLanguageModel)
     pin: Optional[str] = None
     record: Dict[str, Any] = {}
     if not os.path.isdir(repo_id):
-        if supports_revision:
+        if requested is None:
+            # Unsloth may map an unpinned base to a different repository.
+            # Leave that default intact and do not claim a pin for those weights.
+            logger.warning(
+                "Unsloth is loading %r UNPINNED. Set model.revision to pin this load or use the transformers backend.",
+                repo_id,
+            )
+        elif _unsloth_accepts_revision(FastLanguageModel):
             pin, record = prepare_revision_pin(
                 repo_id, role=ROLE_BASE_MODEL, requested=requested, offline=getattr(config.model, "offline", False)
             )
-        elif requested is not None:
+        else:
             # Fail before doing a metadata lookup or loading weights.
             pin = requested
-        else:
-            logger.warning(
-                "The installed Unsloth cannot pin an exact Hub repo and revision; loading UNPINNED. "
-                "The transformers backend supports pinning."
-            )
     pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
 
     model, tokenizer = FastLanguageModel.from_pretrained(

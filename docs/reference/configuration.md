@@ -698,9 +698,10 @@ loader may have dropped. The same check applies to Unsloth inference.
 
 If the installed loader cannot pin, an explicit request fails before loading
 weights (CLI exit `2`); upgrade Unsloth or switch to Transformers. Unsloth also
-rejects a symbolic ref that cannot be resolved to a SHA. Without an explicit
-pin, older Unsloth loaders still load unpinned with a warning during training.
-Local checkpoints have no Hub revision.
+rejects a symbolic ref that cannot be resolved to a SHA. When
+`model.revision` is unset, training preserves Unsloth's default repository
+selection, warns that the load is unpinned, and does not record a verified
+base revision. Local checkpoints have no Hub revision.
 
 ### Where the record lands
 

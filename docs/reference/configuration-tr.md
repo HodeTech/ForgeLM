@@ -698,9 +698,10 @@ işlemi durdurur. Aynı kontrol Unsloth inference yüklemelerinde de geçerlidir
 Yüklü Unsloth sürümü sabitlemeyi desteklemiyorsa açıkça istenen pin, ağırlıklar
 yüklenmeden hata verir (CLI çıkış kodu `2`). Unsloth'u güncelleyin veya
 Transformers backend'ine geçin. Bir SHA'ya çözümlenemeyen sembolik ref de
-Unsloth'ta reddedilir. Açıkça pin istenmediğinde, eski Unsloth sürümleri eğitimde
-uyarı vererek sabitlemeden yüklemeye devam eder. Yerel checkpoint'lerin Hub
-revision'ı yoktur.
+Unsloth'ta reddedilir. `model.revision` belirtilmezse eğitim, Unsloth'un
+varsayılan depo seçimini korur, yüklemenin sabitlenmediğini bildirir ve
+doğrulanmış bir temel model revision'ı kaydetmez. Yerel checkpoint'lerin
+Hub revision'ı yoktur.
 
 ### Kayıt nereye düşer
 

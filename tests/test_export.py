@@ -703,6 +703,28 @@ class TestExportModelAdapter:
             query.assert_not_called()
         assert "revision" not in peft.PeftModel.from_pretrained.call_args.kwargs
 
+    def test_hub_merge_interrupt_cleans_owned_scratch(self, tmp_path, monkeypatch):
+        output = tmp_path / "out.gguf"
+        converter = MagicMock()
+        monkeypatch.setattr("forgelm.export._find_converter_script", lambda: "convert_hf_to_gguf.py")
+        monkeypatch.setattr("forgelm.export._run_converter", converter)
+        sentinel = tmp_path / "user-data"
+        sentinel.write_bytes(b"keep")
+
+        def interrupted_merge(model_path, adapter_path, merged_dir, *, revision=None):
+            assert os.path.dirname(merged_dir) == str(tmp_path)
+            assert os.path.isdir(merged_dir)
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("forgelm.export._merge_adapter", interrupted_merge)
+
+        with pytest.raises(KeyboardInterrupt):
+            export_model("org/base", str(output), adapter="adapter", revision="a" * 40)
+
+        converter.assert_not_called()
+        assert list(tmp_path.iterdir()) == [sentinel]
+        assert sentinel.read_bytes() == b"keep"
+
     def test_revision_without_adapter_is_a_config_error(self, tmp_path):
         result = export_model("org/base", str(tmp_path / "out.gguf"), revision="a" * 40)
         assert result.success is False

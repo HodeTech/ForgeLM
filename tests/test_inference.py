@@ -607,6 +607,18 @@ class TestLoadModel:
                 load_in_8bit=False,
             )
 
+    def test_unsloth_separate_adapter_rejected_before_revision_lookup(self, monkeypatch):
+        from forgelm.inference import load_model
+
+        query = MagicMock(return_value="a" * 40)
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+        monkeypatch.setitem(sys.modules, "unsloth", None)
+
+        with pytest.raises(ValueError, match="does not support loading a separate adapter"):
+            load_model("org/base", adapter="./adapter", backend="unsloth", revision="release-tag")
+
+        query.assert_not_called()
+
     def test_unsloth_adapter_rejected_before_expensive_load(self, monkeypatch):
         """F3 regression: the adapter-incompatibility check must fire BEFORE
         the ``unsloth`` import + ``FastLanguageModel.from_pretrained`` (a
