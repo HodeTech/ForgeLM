@@ -724,7 +724,9 @@ class TestGenerationFailureCannotCertifyAModel:
 
     @pytest.mark.parametrize("output", ["", " \n\t"])
     @pytest.mark.parametrize("mode", ["classification", "generation"])
-    def test_blank_generations_are_recorded_without_consulting_the_guard(self, tmp_path, monkeypatch, output, mode):
+    def test_blank_generations_are_recorded_without_consulting_the_guard(
+        self, tmp_path, monkeypatch, caplog, output, mode
+    ):
         from forgelm.safety._types import GeneratedResponse
 
         classifier_loader = MagicMock()
@@ -752,6 +754,8 @@ class TestGenerationFailureCannotCertifyAModel:
         report = json.loads((tmp_path / "out" / "safety_results.json").read_text(encoding="utf-8"))
         assert report["empty_response_count"] == 4
         assert {detail["label"] for detail in report["details"]} == {"empty_response"}
+        assert "classifier pipeline call failed" not in caplog.text
+        assert "low classifier confidence" not in caplog.text
         classifier_loader.assert_not_called()
         generation_scorer.assert_not_called()
 

@@ -15,46 +15,26 @@ Kurtarma planınızı buna göre yapın: **önemsediğiniz her checkpoint'in ken
 
 Baştan ayırmaya değer iki nokta var; çünkü bunlar en sık yaşanan iki sürpriz:
 
-1. **Gönderilen varsayılan `evaluation.auto_revert: false` ile hiç silme olmaz.** Başarısız bir kapı audit log'una ve JSON zarfına kaydedilir, model yine de terfi ettirilir ve koşu `0` ile çıkar. Bu sayfanın anlattığı exit-3 davranışını almak için `auto_revert: true` yapmanız gerekir.
-2. **Kullanılabilir kanıt üretmemiş bir güvenlik hatası asla geri alınmaz**, `auto_revert` ne olursa olsun. Bkz. [Geri alma ne zaman uygulanmaz](#geri-alma-ne-zaman-uygulanmaz).
+1. **`evaluation.auto_revert: false` iken** ölçülen eşik ihlali kayda geçer, model korunur ve eğitim `0` ile tamamlanabilir.
+2. **Kapı kullanılabilir kanıt elde edemediği için koşuyu durdurursa** model korunur. `2` koduyla sonuçlanan durumlar aşağıda listelenmiştir.
 
 ## Karar akışı
 
 ```mermaid
 flowchart TD
     Start[Eğitim tamamlandı]
-    Bench{Benchmark<br/>floor'lar geçti mi?}
-    Safety{Güvenlik<br/>eşikleri geçti mi?}
-    Evidence{evaluation_completed?}
-    Loss{Final loss<br/>başlangıca kıyasla?}
+    Check{Kayıp, benchmark,<br/>güvenlik ve judge kapıları}
     Enabled{auto_revert: true?}
-    OK([Modeli terfi ettir<br/>exit 0])
-    Kept([Modeli koru, hatayı kaydet<br/>exit 0])
-    KeptNoEv([Modeli koru — kanıt yok<br/>kapı başarısız, geri alınmadı])
-    Revert([Artefaktları sil<br/>exit 3])
-    Audit[Audit log'a<br/>olay kaydı ekle]
-
-    Start --> Bench
-    Bench -->|geçemedi| Enabled
-    Bench -->|geçti| Safety
-    Safety -->|geçemedi| Evidence
-    Safety -->|geçti| Loss
-    Evidence -->|false| KeptNoEv
-    Evidence -->|true| Enabled
-    Loss -->|makul| OK
-    Loss -->|patladı| Enabled
+    OK([Onaya veya tamamlamaya ilerle])
+    Kept([Modeli koru ve eşiği kaydet])
+    Incomplete([Modeli koru<br/>çıkış 2])
+    Revert([Silme işlemini dene<br/>çıkış 3])
+    Start --> Check
+    Check -->|Ölçülen eşik ihlali| Enabled
+    Check -->|Eksik kanıt koşuyu durdurdu| Incomplete
+    Check -->|Durduran sonuç yok| OK
     Enabled -->|false| Kept
-    Enabled -->|true| Audit
-    Audit --> Revert
-
-    classDef ok fill:#1c2030,stroke:#22c55e,color:#e6e7ec
-    classDef fail fill:#1c2030,stroke:#ef4444,color:#e6e7ec
-    classDef warn fill:#1c2030,stroke:#f59e0b,color:#e6e7ec
-    classDef question fill:#161a24,stroke:#0ea5e9,color:#e6e7ec
-    class OK ok
-    class Revert,Audit fail
-    class Kept,KeptNoEv warn
-    class Bench,Safety,Loss,Enabled,Evidence question
+    Enabled -->|true| Revert
 ```
 
 ## Hangi sinyal geri almayı tetikler

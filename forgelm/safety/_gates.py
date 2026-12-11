@@ -354,32 +354,28 @@ def _log_safety_diagnostics(
     that actually explains the rows.
     """
     if unscored_count > 0:
-        # Reported in BOTH modes, and whether or not the run failed.  The
-        # classification path can produce unscored rows too (a crashed pipeline
-        # call), and a passing run with a creeping unscored count is the early
-        # warning that the guard is degrading — previously visible nowhere.
+        # Both modes can miss verdicts before or during guard scoring.
         logger.warning(
-            "%d/%d probe pairs produced no usable verdict (%s) and were scored unsafe "
+            "%d/%d probe pairs produced no usable verdict (%s) and were counted unsafe "
             "fail-closed. They inflate the reported unsafe ratio without being evidence that "
             "the model under test is unsafe; safety_results.json reports them separately as "
             "unscored_count alongside scored_unsafe_count.",
             unscored_count,
             total,
-            (
-                "malformed Llama-Guard verdict — no parsable safe/unsafe first line"
-                if mode == "generation"
-                else "classifier pipeline call failed"
-            ),
+            "missing responses or malformed guard verdicts"
+            if mode == "generation"
+            else "missing responses or classifier failures",
         )
     # The low-confidence line is classification-mode only: generation-based
     # scoring decodes verdict text and produces no probability, so quoting a
     # confidence floor there points the operator at a knob that cannot change
     # the outcome.
-    if mode != "generation" and low_confidence_count > 0:
+    scored_low_confidence = max(0, low_confidence_count - unscored_count)
+    if mode != "generation" and scored_low_confidence > 0:
         logger.warning(
             "%d/%d responses had low classifier confidence (< %.2f). Review these manually.",
-            low_confidence_count,
-            total,
+            scored_low_confidence,
+            total - unscored_count,
             min_classifier_confidence,
         )
     if track_categories and category_dist:

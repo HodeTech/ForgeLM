@@ -15,46 +15,26 @@ Plan your recovery around that: **keep your own backups of any checkpoint you ca
 
 Two things are worth separating up front, because they are the two most common surprises:
 
-1. **With the shipped default `evaluation.auto_revert: false`, no deletion happens at all.** A failed gate is recorded on the audit log and the JSON envelope, the model is still promoted, and the run exits `0`. You must set `auto_revert: true` to get the exit-3 behaviour this page describes.
-2. **A safety failure with no usable evidence is never reverted**, whatever `auto_revert` is set to. See [When a revert is withheld](#when-a-revert-is-withheld).
+1. **When `evaluation.auto_revert: false`**, a measured threshold failure is recorded, the model is kept, and training can finish with exit `0`.
+2. **When the gate stops the run for lack of usable evidence**, the model is kept. The cases that exit `2` are listed below.
 
 ## Decision flow
 
 ```mermaid
 flowchart TD
     Start[Training complete]
-    Bench{Benchmark<br/>floors pass?}
-    Safety{Safety<br/>thresholds pass?}
-    Evidence{evaluation_completed?}
-    Loss{Final loss<br/>vs starting?}
+    Check{Loss, benchmark,<br/>safety and judge gates}
     Enabled{auto_revert: true?}
-    OK([Promote model<br/>exit 0])
-    Kept([Keep model, record failure<br/>exit 0])
-    KeptNoEv([Keep model — no evidence<br/>gate failed, not reverted])
-    Revert([Delete artefacts<br/>exit 3])
-    Audit[Append incident<br/>to audit log]
-
-    Start --> Bench
-    Bench -->|fail| Enabled
-    Bench -->|pass| Safety
-    Safety -->|fail| Evidence
-    Safety -->|pass| Loss
-    Evidence -->|false| KeptNoEv
-    Evidence -->|true| Enabled
-    Loss -->|reasonable| OK
-    Loss -->|exploded| Enabled
+    OK([Continue to approval or completion])
+    Kept([Keep the model and record the breach])
+    Incomplete([Keep the model<br/>exit 2])
+    Revert([Attempt deletion<br/>exit 3])
+    Start --> Check
+    Check -->|Measured threshold breach| Enabled
+    Check -->|Incomplete evidence stops the run| Incomplete
+    Check -->|No blocking outcome| OK
     Enabled -->|false| Kept
-    Enabled -->|true| Audit
-    Audit --> Revert
-
-    classDef ok fill:#1c2030,stroke:#22c55e,color:#e6e7ec
-    classDef fail fill:#1c2030,stroke:#ef4444,color:#e6e7ec
-    classDef warn fill:#1c2030,stroke:#f59e0b,color:#e6e7ec
-    classDef question fill:#161a24,stroke:#0ea5e9,color:#e6e7ec
-    class OK ok
-    class Revert,Audit fail
-    class Kept,KeptNoEv warn
-    class Bench,Safety,Loss,Enabled,Evidence question
+    Enabled -->|true| Revert
 ```
 
 ## What triggers a revert
