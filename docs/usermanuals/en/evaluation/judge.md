@@ -30,7 +30,7 @@ evaluation:
     batch_size: 8                       # target-model generations per batch
 ```
 
-The default evaluation file is `eval_prompts.jsonl` in the working directory. Supply a readable, non-empty file when enabling the gate. `batch_size` controls response generation on the model under test. The judge scores each usable response individually.
+The default evaluation file is `eval_prompts.jsonl` in the working directory. Supply a readable, non-empty file when enabling the gate. `batch_size` controls response generation on the model under test. The judge scores each usable response individually. A prompt that cannot be formatted with the target model's chat template or exceeds 1024 tokens after formatting contributes no score.
 
 ## Eval-dataset format
 

@@ -445,11 +445,11 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/cli/_pipeline.py": _DeferredSplit(
-        budget=1337,
+        budget=1347,
         deferred_at_loc=1332,
         budget_history=(
-            "2026-12-12 (1332 -> 1337, +5): Validate prompt files for merged stages and record "
-            "the kept model path when an incomplete evaluation stops a stage with exit 2.",
+            "2026-12-12 (1332 -> 1347, +15): Validate prompt files for selected stages before "
+            "training, recheck before loading each stage, and record the kept model path on exit 2.",
         ),
         reason=(
             "Multi-stage pipeline orchestrator: state machine + manifest builder + "

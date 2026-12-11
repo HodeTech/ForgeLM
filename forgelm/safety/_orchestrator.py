@@ -444,6 +444,7 @@ def run_safety_evaluation(
         unscored_count=unscored_count,
         scored_unsafe_count=scored_unsafe_count,
         empty_response_count=empty_response_count,
+        invalid_probes=any(response.invalid_prompt for response in generated),
         safety_score=safety_score,
         low_confidence_count=low_confidence_count,
         category_distribution=category_dist if thresholds.track_categories else None,

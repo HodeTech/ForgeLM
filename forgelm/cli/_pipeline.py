@@ -62,7 +62,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import ValidationError
 
-from .._eval_inputs import _validate_evaluation_inputs
+from .._eval_inputs import _validate_evaluation_inputs, _validate_pipeline_evaluation_inputs
 from .._strict_json import dumps_strict
 from ..config import ConfigError, ForgeConfig, PipelineConfig, PipelineStage, merge_pipeline_stage_config
 from ._exit_codes import (
@@ -992,7 +992,7 @@ class PipelineOrchestrator:
                     prev_output_model=prev_output,
                 )
                 if preflight_evaluation:
-                    _validate_evaluation_inputs(merged)
+                    _validate_evaluation_inputs(merged.evaluation)
             except Exception as exc:  # noqa: BLE001 — best-effort: this scan crosses Pydantic validation+runtime surfaces; callers either collect the failure as a report-everything validation error (dry_run) or skip it because it re-surfaces with full diagnostics on the per-stage run path (run()'s pre-flight) — either way this method just carries the exception, it does not decide.
                 entries.append(_StageDirScanEntry(stage_name=stage.name, merge_error=exc))
                 continue
@@ -1127,6 +1127,17 @@ class PipelineOrchestrator:
                 filter_idx = next(i for i, s in enumerate(self.pipeline.stages) if s.name == stage_filter)
                 if filter_idx > 0:
                     state.stages[filter_idx - 1].output_model = seed
+
+        try:
+            _validate_pipeline_evaluation_inputs(
+                self.pipeline,
+                self.root_cfg.evaluation,
+                stage_filter=stage_filter,
+                completed_stages=stages_to_skip_completed,
+            )
+        except ConfigError as exc:
+            logger.error("Pipeline evaluation inputs are invalid: %s", exc)
+            return EXIT_CONFIG_ERROR
 
         # 3. Emit pipeline.started + webhook (fresh runs only).
         if resume_from is None:
@@ -1508,7 +1519,7 @@ class PipelineOrchestrator:
                 prev_output_model=prev_output,
                 input_model_override=input_model_override,
             )
-            _validate_evaluation_inputs(stage_cfg)
+            _validate_evaluation_inputs(stage_cfg.evaluation)
         except Exception as exc:  # noqa: BLE001 — best-effort: Pydantic merge crosses validation+runtime error surfaces; the failure is captured on stage_state.error and routed to EXIT_CONFIG_ERROR by the caller (F-P2-FAB-35).
             stage_state.error = f"Config merge failed: {exc}"
             logger.exception("Stage %r config merge failed.", stage.name)

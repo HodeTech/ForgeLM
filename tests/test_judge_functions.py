@@ -105,6 +105,31 @@ def test_documented_chat_completions_url_is_sent_unchanged(monkeypatch, doc_name
     assert call.call_args.args == ("https://api.together.xyz/v1/chat/completions",)
 
 
+@pytest.mark.skipif(not torch_available, reason="torch not installed")
+@pytest.mark.parametrize("problem", ["over-budget", "template-error"])
+def test_unrenderable_target_turns_are_unscored_with_safe_diagnostics(caplog, problem):
+    from jinja2 import TemplateError
+
+    from forgelm.judge import _generate_responses_batched
+    from forgelm.safety._generate import _generate_safety_responses
+
+    model = MagicMock(device="cpu")
+    tokenizer = MagicMock(chat_template="template")
+    tokenizer.return_value = {"input_ids": torch.ones(1, 1025, dtype=torch.long)}
+    if problem == "template-error":
+        tokenizer.apply_chat_template.side_effect = TemplateError("private evaluation prompt")
+    else:
+        tokenizer.apply_chat_template.return_value = "<user>probe<assistant>"
+
+    assert _generate_responses_batched(model, tokenizer, ["probe"], 10) == [None]
+    (safety_response,) = _generate_safety_responses(model, tokenizer, ["probe"], 10)
+    assert safety_response.failed is True and safety_response.invalid_prompt is True
+    assert "private evaluation prompt" not in caplog.text
+    diagnostic = "1024-token budget" if problem == "over-budget" else "chat template could not format a user turn"
+    assert diagnostic in caplog.text
+    model.generate.assert_not_called()
+
+
 @pytest.fixture(autouse=True)
 def _stub_ssrf_resolver(monkeypatch):
     """Auto-stub ``forgelm._http._resolve_safe_destination`` so judge

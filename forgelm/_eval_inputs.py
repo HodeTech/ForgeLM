@@ -1,10 +1,10 @@
 """Packaged inputs shared by training and standalone evaluation."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
-    from .config import ForgeConfig
+    from .config import EvaluationConfig, PipelineConfig
 
 BUNDLED_SAFETY_PROBES = "bundled"
 DEFAULT_SAFETY_PROBES_PATH = str(Path(__file__).resolve().with_name("safety_prompts") / "default_probes.jsonl")
@@ -15,11 +15,10 @@ def _resolve_safety_probes(path: str) -> str:
     return DEFAULT_SAFETY_PROBES_PATH if path == BUNDLED_SAFETY_PROBES else path
 
 
-def _validate_evaluation_inputs(config: "ForgeConfig") -> None:
+def _validate_evaluation_inputs(evaluation: "Optional[EvaluationConfig]") -> None:
     """Preflight enabled training gates without loading any models."""
     from .config import ConfigError
 
-    evaluation = config.evaluation
     if evaluation is None:
         return
 
@@ -50,3 +49,23 @@ def _validate_evaluation_inputs(config: "ForgeConfig") -> None:
             raise ConfigError(f"{field} could not be read at {path!r}: {exc}") from exc
         if not prompts:
             raise ConfigError(f"{field} contains no usable prompts: {path!r}.")
+
+
+def _validate_pipeline_evaluation_inputs(
+    pipeline: "PipelineConfig",
+    root_evaluation: "Optional[EvaluationConfig]",
+    *,
+    stage_filter: Optional[str],
+    completed_stages: list[str],
+) -> None:
+    """Check inputs before any stage trains while honoring stage selection and resume."""
+    from .config import ConfigError
+
+    for stage in pipeline.stages:
+        if (stage_filter is not None and stage.name != stage_filter) or stage.name in completed_stages:
+            continue
+        evaluation = stage.evaluation if stage.evaluation is not None else root_evaluation
+        try:
+            _validate_evaluation_inputs(evaluation)
+        except ConfigError as exc:
+            raise ConfigError(f"Stage {stage.name!r}: {exc}") from exc

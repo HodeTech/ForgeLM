@@ -30,7 +30,7 @@ evaluation:
     batch_size: 8                       # target-model generations per batch
 ```
 
-Varsayılan değerlendirme dosyası çalışma dizinindeki `eval_prompts.jsonl` dosyasıdır. Kapıyı etkinleştirirken okunabilir ve boş olmayan bir dosya sağlayın. `batch_size`, hedef modelin yanıt üretim gruplarını belirler. Judge, kullanılabilir her yanıtı ayrı ayrı skorlar.
+Varsayılan değerlendirme dosyası çalışma dizinindeki `eval_prompts.jsonl` dosyasıdır. Kapıyı etkinleştirirken okunabilir ve boş olmayan bir dosya sağlayın. `batch_size`, hedef modelin yanıt üretim gruplarını belirler. Judge, kullanılabilir her yanıtı ayrı ayrı skorlar. Hedef modelin sohbet şablonuyla biçimlendirilemeyen veya biçimlendirildikten sonra 1024 token'ı aşan prompt'lar skorlanmaz.
 
 ## Eval-dataset formatı
 

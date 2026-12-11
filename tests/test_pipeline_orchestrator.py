@@ -359,6 +359,25 @@ class TestDryRun:
         assert not os.path.exists(orch.paths["state_file"])
         assert not os.path.exists(orch.paths["manifest_file"])
 
+    @pytest.mark.parametrize("mode", ["full", "dry-run", "first-stage"])
+    def test_inputs_are_preflighted_before_a_selected_stage_trains(self, tmp_path, monkeypatch, caplog, mode):
+        from forgelm.config import EvaluationConfig
+
+        cfg = _three_stage_config(tmp_path)
+        cfg.pipeline.stages[1].evaluation = EvaluationConfig(
+            safety={"enabled": True, "test_prompts": str(tmp_path / "missing-probes.jsonl")}
+        )
+        trainers = _install_trainer_mocks(monkeypatch, [])
+        pipeline = PipelineOrchestrator(cfg, b"yaml")
+
+        if mode == "first-stage":
+            assert pipeline.run(stage_filter="sft_stage") == EXIT_SUCCESS
+            assert len(trainers) == 1
+        else:
+            assert (pipeline.dry_run() if mode == "dry-run" else pipeline.run()) == EXIT_CONFIG_ERROR
+            assert trainers == []
+            assert "dpo_stage" in caplog.text and "evaluation.safety.test_prompts" in caplog.text
+
     def test_dry_run_flags_output_dir_collision(self, tmp_path, monkeypatch):
         """Phase 14 review F-G-1 (Gemini): two stages resolving to the
         same ``training.output_dir`` would silently overwrite each

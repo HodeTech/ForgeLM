@@ -8,7 +8,7 @@ classifier is loaded.
 import logging
 from typing import Any, List
 
-from .._eval_generation import _tokenize_eval_prompts
+from .._eval_generation import _EvalPromptError, _tokenize_eval_prompts
 from ._types import GeneratedResponse
 
 logger = logging.getLogger("forgelm.safety")
@@ -41,7 +41,9 @@ def _generate_one_safety_response(model: Any, tokenizer: Any, prompt: str, max_n
         # an ordinary empty assistant turn and returns a valid ``safe``
         # verdict, so a run in which every generation failed passed the gate.
         logger.warning("Failed to generate response for prompt: %s", e)
-        return GeneratedResponse(text="", error=f"{type(e).__name__}: {e}")
+        return GeneratedResponse(
+            text="", error=f"{type(e).__name__}: {e}", invalid_prompt=isinstance(e, _EvalPromptError)
+        )
 
 
 def _generate_safety_batch_with_oom_retry(

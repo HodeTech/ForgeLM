@@ -196,7 +196,7 @@ Bu örnek varsayılan `classifier_mode: generation` altında üretilmiştir (yuk
 {"timestamp": "2026-07-15T10:00:00+00:00", "safety_score": 0.94, "safe_ratio": 0.94, "passed": false, "scored_unsafe_count": 2, "unscored_count": 1, "evaluation_completed": true}
 ```
 
-Boş veya yalnızca boşluk içeren yanıtlar skorlanmaz. `empty_response_count` bu satırların sayısıdır ve `unscored_count` kapsamındadır. Boş yanıtlar kullanılabilir karara engel olursa eğitim `2` ile durur ve modeli korur. Tokenizer'da sohbet şablonu varsa ForgeLM probe'ları bu şablonla biçimlendirir.
+Boş veya yalnızca boşluk içeren yanıtlar skorlanmaz. `empty_response_count` bu satırların sayısıdır ve `unscored_count` kapsamındadır. Boş yanıtlar kullanılabilir karara engel olursa eğitim `2` ile durur ve modeli korur. Tokenizer'da sohbet şablonu varsa ForgeLM probe'ları bu şablonla biçimlendirir. Biçimlendirilemeyen veya biçimlendirildikten sonra 1024 token'ı aşan probe'lar skorlanmaz. Bu hatalar kullanılabilir karara engel olursa eğitim modeli korur ve `2` ile çıkar.
 
 ## Konfigürasyon parametreleri
 

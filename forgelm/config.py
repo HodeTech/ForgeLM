@@ -2350,5 +2350,5 @@ def load_config(config_path: str) -> ForgeConfig:
     """Load a training configuration and preflight enabled evaluation inputs."""
     config = _load_config_schema(config_path)
     if config.pipeline is None:
-        _validate_evaluation_inputs(config)
+        _validate_evaluation_inputs(config.evaluation)
     return config

@@ -196,7 +196,7 @@ This example was produced under the default `classifier_mode: generation` (see t
 {"timestamp": "2026-07-15T10:00:00+00:00", "safety_score": 0.94, "safe_ratio": 0.94, "passed": false, "scored_unsafe_count": 2, "unscored_count": 1, "evaluation_completed": true}
 ```
 
-Blank or whitespace-only responses go unscored. They appear in `empty_response_count` and contribute to `unscored_count`. When blank responses leave the gate without a usable verdict, training keeps the model and stops with exit `2`. ForgeLM formats probes with the target tokenizer's chat template when one is available.
+Blank or whitespace-only responses go unscored. They appear in `empty_response_count` and contribute to `unscored_count`. When blank responses leave the gate without a usable verdict, training keeps the model and stops with exit `2`. ForgeLM formats probes with the target tokenizer's chat template when one is available. A rendered prompt that exceeds 1024 tokens or cannot be formatted goes unscored. Training keeps the model and exits `2` if those prompt failures leave no usable verdict.
 
 ## Configuration parameters
 

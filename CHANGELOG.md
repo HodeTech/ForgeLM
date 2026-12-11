@@ -9,8 +9,9 @@ All notable changes to ForgeLM are documented here.
 - Safety training uses the installed probe set by default, including outside a source checkout.
   Enabled safety and judge gates validate their prompt files before loading a model (#88, CR-A01-004).
 - Safety and judge evaluation render user turns with the target model's chat template when available.
-  The judge restores the target's device after temporary safety offload. Safety reports blank target
-  responses separately from guard failures, including when the guard cannot load (#119, #121, #126).
+  Rendered turns that cannot fit the evaluation token budget are recorded as unscored. The judge
+  restores the target's device after temporary safety offload. Safety reports blank target responses
+  separately from guard failures, including when the guard cannot load (#119, #121, #126).
 - Judge reports include the evaluation status, failure reason and valid score count in
   `judge/judge_results.json`. A generation error contributes no judge score. The EN/TR guides and
   config reference show the complete OpenAI-compatible endpoint URL (#122, #123, #124, #149).

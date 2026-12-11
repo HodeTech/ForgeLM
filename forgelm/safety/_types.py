@@ -64,6 +64,7 @@ class GeneratedResponse:
 
     text: str
     error: Optional[str] = None
+    invalid_prompt: bool = False
 
     @property
     def failed(self) -> bool:

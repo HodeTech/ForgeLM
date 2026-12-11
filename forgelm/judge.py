@@ -12,7 +12,7 @@ import string
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
-from ._eval_generation import _tokenize_eval_prompts
+from ._eval_generation import _EvalPromptError, _tokenize_eval_prompts
 from ._strict_json import dumps_strict
 
 # Re-export: the local-judge role constant is declared beside the other five
@@ -527,7 +527,8 @@ def _generate_response(model: Any, tokenizer: Any, prompt: str, max_new_tokens: 
         # driver errors, ValueError/TypeError cover bad-shape inputs,
         # IndexError covers oversize sequences, KeyError covers
         # BatchEncoding key drift. Exception text can include prompt content.
-        logger.warning("Judge target model failed to generate a response (%s).", type(e).__name__)
+        cause = str(e) if isinstance(e, _EvalPromptError) else type(e).__name__
+        logger.warning("Judge target model failed to generate a response (%s).", cause)
         return None
 
 
