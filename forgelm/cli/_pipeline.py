@@ -968,7 +968,7 @@ class PipelineOrchestrator:
                 break
         return worst_exit
 
-    def _scan_output_dirs(self) -> List[_StageDirScanEntry]:
+    def _scan_output_dirs(self, *, preflight_evaluation: bool = False) -> List[_StageDirScanEntry]:
         """Walk every stage, merging its config and tracking output_dir realpaths.
 
         Single source of truth for the ``training.output_dir`` collision
@@ -977,11 +977,9 @@ class PipelineOrchestrator:
         walk independently — same merge call, same ``seen_dirs`` map,
         same ``os.path.realpath`` comparison — and had drifted into two
         copies differing only in message formatting and merge-failure
-        handling (Phase 14 post-release review, finding 3). This method
-        is policy-free: it returns one :class:`_StageDirScanEntry` per
-        stage in stage order and leaves both message formatting and
-        merge-failure handling (skip-with-INFO vs. collect-as-error) to
-        the caller.
+        handling (Phase 14 post-release review, finding 3). Dry-run also
+        preflights prompt files. The caller formats and handles the stage
+        errors returned by this scan.
         """
         prev_output: Optional[str] = None
         seen_dirs: Dict[str, str] = {}  # abs output_dir -> first stage that claimed it
@@ -993,7 +991,8 @@ class PipelineOrchestrator:
                     stage,
                     prev_output_model=prev_output,
                 )
-                _validate_evaluation_inputs(merged)
+                if preflight_evaluation:
+                    _validate_evaluation_inputs(merged)
             except Exception as exc:  # noqa: BLE001 — best-effort: this scan crosses Pydantic validation+runtime surfaces; callers either collect the failure as a report-everything validation error (dry_run) or skip it because it re-surfaces with full diagnostics on the per-stage run path (run()'s pre-flight) — either way this method just carries the exception, it does not decide.
                 entries.append(_StageDirScanEntry(stage_name=stage.name, merge_error=exc))
                 continue
@@ -1181,7 +1180,7 @@ class PipelineOrchestrator:
         # (F-P2-FAB-34) so ``./out`` and ``out/`` collide as one AND a
         # symlinked alias is caught; hardlink aliasing remains out of scope.
         errors: List[str] = []
-        for entry in self._scan_output_dirs():
+        for entry in self._scan_output_dirs(preflight_evaluation=True):
             if entry.merge_error is not None:
                 errors.append(f"Stage {entry.stage_name!r}: merge failed: {entry.merge_error}")
                 continue

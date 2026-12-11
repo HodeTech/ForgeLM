@@ -42,9 +42,9 @@ def _validate_evaluation_inputs(config: "ForgeConfig") -> None:
         )
 
     for field, path, load_prompts in prompt_files:
-        if not Path(path).is_file():
-            raise ConfigError(f"{field} could not be read at {path!r}: expected a regular file.")
         try:
+            if not Path(path).is_file():
+                raise OSError("expected a regular file")
             prompts = load_prompts(path)
         except (OSError, ValueError) as exc:
             raise ConfigError(f"{field} could not be read at {path!r}: {exc}") from exc

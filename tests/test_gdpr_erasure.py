@@ -2207,6 +2207,26 @@ class TestRetentionReportFollowsTheConfig:
         assert only_config is None
         assert _load_retention_and_config(None) == (None, None)
 
+    def test_purge_uses_training_paths_even_if_evaluation_inputs_have_been_removed(self, tmp_path: Path) -> None:
+        from forgelm.cli._config_load import _load_retention_and_config
+        from forgelm.cli.subcommands._purge import _maybe_load_config
+
+        model_dir = tmp_path / "ck"
+        config_path = _write_training_config(
+            tmp_path,
+            model_dir,
+            extra=(
+                "retention:\n  staging_ttl_days: 7\n"
+                "evaluation:\n  safety:\n    enabled: true\n"
+                f"    test_prompts: '{tmp_path / 'removed-probes.jsonl'}'\n"
+            ),
+        )
+
+        retention, report_config = _load_retention_and_config(str(config_path))
+        erase_config = _maybe_load_config(str(config_path))
+        assert retention.staging_ttl_days == 7
+        assert report_config.training.output_dir == erase_config.training.output_dir == str(model_dir)
+
 
 # ---------------------------------------------------------------------------
 # Finding 5 (LOW) — run-scoped erasure records the PLAIN run_id as target_id

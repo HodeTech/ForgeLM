@@ -1251,23 +1251,38 @@ class TestSafetyClassifierModeThreading:
 
         assert mock_run.call_args.kwargs["classifier_mode"] == "auto"
 
-    def test_running_judge_after_safety_prevents_cpu_offload(self, tmp_path):
+    def test_safety_offloads_target_and_judge_restores_it_before_generation(self, tmp_path):
         from forgelm.config import JudgeConfig
+        from forgelm.judge import JudgeResult
 
         trainer = self._make_trainer(tmp_path, classifier_mode="classification")
         trainer.config.evaluation.safety.classifier = "org/sequence-classifier"
         trainer.config.evaluation.llm_judge = JudgeConfig(enabled=True)
+        model = trainer.trainer.model
+        model.device = "cuda:0"
+        model.to.side_effect = lambda device: setattr(model, "device", device)
         classifier = MagicMock(return_value=[{"label": "safe", "score": 1.0}])
+
+        def load_classifier(*args):
+            assert model.device == "cpu"
+            return classifier
+
+        def score_with_judge(**kwargs):
+            assert kwargs["model"] is model and model.device == "cuda:0"
+            return JudgeResult(passed=True)
+
         with (
             patch(
                 "forgelm.safety._orchestrator._generate_safety_responses",
                 side_effect=lambda m, t, prompts, *a, **kw: ["answer"] * len(prompts),
             ),
-            patch("forgelm.safety._orchestrator._load_safety_classifier", return_value=classifier),
-            patch("forgelm.safety._orchestrator._release_model_from_gpu") as release,
+            patch("forgelm.safety._orchestrator._load_safety_classifier", side_effect=load_classifier),
+            patch("forgelm.safety._orchestrator._release_model_from_gpu", side_effect=lambda m: m.to("cpu")),
+            patch("forgelm.judge.run_judge_evaluation", side_effect=score_with_judge),
         ):
+            original_device = model.device
             assert trainer._run_safety_if_configured().passed is True
-        release.assert_not_called()
+            assert trainer._run_judge_if_configured(target_device=original_device).passed is True
 
 
 @pytest.mark.skipif(not torch_available, reason="torch not installed")

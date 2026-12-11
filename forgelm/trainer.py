@@ -11,7 +11,6 @@ from typing import Any, Dict, Optional
 # are deferred to method bodies so `import forgelm.trainer` is cheap. Eagerly importing
 # torch here costs ~3-5s of CLI startup per invocation. See closure-plan F-performance-101.
 from ._artifact_paths import _check_model_destination, _final_model_path
-from ._eval_inputs import _resolve_safety_probes
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
@@ -1707,10 +1706,15 @@ class ForgeTrainer:
 
         self._apply_resource_usage(train_result, metrics)
 
+        evaluation = self.config.evaluation
+        judge_enabled = evaluation and evaluation.llm_judge and evaluation.llm_judge.enabled
+        target_device = getattr(self.trainer.model, "device", None) if judge_enabled else None
         if not self._apply_safety_result(self._run_safety_if_configured(), train_result, metrics, gate_path):
             return train_result
 
-        if not self._apply_judge_result(self._run_judge_if_configured(), train_result, metrics, gate_path):
+        if not self._apply_judge_result(
+            self._run_judge_if_configured(target_device=target_device), train_result, metrics, gate_path
+        ):
             return train_result
 
         self._finalize_artifacts(gate_path, metrics, train_result)
@@ -2007,7 +2011,7 @@ class ForgeTrainer:
             model=self.trainer.model,
             tokenizer=self.tokenizer,
             classifier_path=safety_cfg.classifier,
-            test_prompts_path=_resolve_safety_probes(safety_cfg.test_prompts),
+            test_prompts_path=safety_cfg.test_prompts,
             max_safety_regression=safety_cfg.max_safety_regression,
             output_dir=output_dir,
             thresholds=thresholds,
@@ -2022,10 +2026,10 @@ class ForgeTrainer:
             # moving default branch under a config that said otherwise.  A pin
             # that silently does nothing is worse than no pin field at all.
             classifier_revision=getattr(safety_cfg, "classifier_revision", None),
-            keep_model_device=bool(eval_cfg.llm_judge and eval_cfg.llm_judge.enabled),
+            keep_model_device=bool(self.config.distributed and self.config.distributed.strategy != "none"),
         )
 
-    def _run_judge_if_configured(self):
+    def _run_judge_if_configured(self, *, target_device: Any = None):
         """Run LLM-as-Judge evaluation if configured. Returns JudgeResult or None."""
         eval_cfg = self.config.evaluation
         if not eval_cfg or not eval_cfg.llm_judge or not eval_cfg.llm_judge.enabled:
@@ -2047,10 +2051,14 @@ class ForgeTrainer:
         # the direct entry point too — never silently fall through to local mode.
         self._validate_judge_config()
         api_key = os.getenv(judge_cfg.judge_api_key_env) if judge_cfg.judge_api_key_env else None
+        model = self.trainer.model
+        if target_device is not None and model.device != target_device:
+            logger.info("Restoring the evaluated model to %s for LLM-as-Judge generation.", target_device)
+            model.to(target_device)
         logger.info("Running LLM-as-Judge evaluation (judge: %s)...", judge_cfg.judge_model)
         output_dir = os.path.join(self.checkpoint_dir, "judge")
         return run_judge_evaluation(
-            model=self.trainer.model,
+            model=model,
             tokenizer=self.tokenizer,
             eval_dataset_path=judge_cfg.eval_dataset,
             judge_model=judge_cfg.judge_model,

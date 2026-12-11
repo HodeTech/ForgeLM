@@ -5,6 +5,7 @@ import json
 import logging
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -85,18 +86,23 @@ def test_target_generation_uses_chat_template_without_adding_control_tokens_twic
         tokenizer.apply_chat_template.assert_not_called()
 
 
-def test_full_chat_completions_url_is_sent_unchanged(monkeypatch):
+@pytest.mark.parametrize("doc_name", ["configuration.md", "configuration-tr.md"])
+def test_documented_chat_completions_url_is_sent_unchanged(monkeypatch, doc_name):
     from forgelm.config import JudgeConfig
     from forgelm.judge import _call_api_judge
 
-    endpoint = "https://api.together.xyz/v1/chat/completions"
+    doc = Path(__file__).resolve().parents[1] / "docs" / "reference" / doc_name
+    option = next(
+        line for line in doc.read_text(encoding="utf-8").splitlines() if line.startswith("| `judge_api_base`")
+    )
+    endpoint = next(value for value in option.split("`") if value.startswith("https://api.together.xyz/"))
     config = JudgeConfig(judge_api_base=endpoint)
     call = MagicMock()
     call.return_value.json.return_value = {"choices": [{"message": {"content": '{"score": 8}'}}]}
     monkeypatch.setattr("forgelm._http.safe_post", call)
 
     assert _call_api_judge("score this", "test-key", api_base=config.judge_api_base)["score"] == 8
-    assert call.call_args.args == (endpoint,)
+    assert call.call_args.args == ("https://api.together.xyz/v1/chat/completions",)
 
 
 @pytest.fixture(autouse=True)

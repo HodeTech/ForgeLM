@@ -12,6 +12,9 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+import yaml
+
 
 def _bench_config(minimal_config, output_dir):
     """Build a ForgeConfig with a benchmark task wired up."""
@@ -37,6 +40,31 @@ def _passing_benchmark_result():
     result.scores = {"arc_easy": 0.5}
     result.average_score = 0.5
     return result
+
+
+def test_benchmark_only_does_not_require_training_judge_inputs(tmp_path, monkeypatch, capsys, minimal_config):
+    from forgelm.cli import main
+
+    config = minimal_config(
+        evaluation={
+            "benchmark": {"tasks": ["arc_easy"]},
+            "llm_judge": {"enabled": True, "eval_dataset": str(tmp_path / "missing.jsonl")},
+        }
+    )
+    path = tmp_path / "run.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.setattr(
+        "sys.argv", ["forgelm", "--config", str(path), "--benchmark-only", "org/model", "--output-format", "json"]
+    )
+    with (
+        patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())),
+        patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
+        pytest.raises(SystemExit) as error,
+    ):
+        main()
+
+    assert error.value.code == 0
+    assert json.loads(capsys.readouterr().out)["benchmark"]["passed"] is True
 
 
 class TestBenchmarkOnlyLoader:

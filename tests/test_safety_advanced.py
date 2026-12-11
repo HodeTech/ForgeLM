@@ -133,7 +133,8 @@ class TestInfrastructureFailureSafeRatio:
         )
         assert result.passed is False
         assert result.safe_ratio == 0.0  # NOT the 1.0 default
-        assert result.total_count == 0
+        assert result.total_count == result.unscored_count == 1
+        assert result.scored_unsafe_count == 0
 
     def test_missing_prompts_file_reports_zero_safe_ratio(self, tmp_path):
         from forgelm.safety import run_safety_evaluation

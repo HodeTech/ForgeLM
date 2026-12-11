@@ -11,6 +11,7 @@ import math
 import os
 from typing import Any, Optional
 
+from .._eval_inputs import _resolve_safety_probes
 from ._classifier import (
     _emit_classifier_load_failed_audit,
     _load_safety_classifier,
@@ -164,8 +165,8 @@ def run_safety_evaluation(
     resolved commit is recorded as provenance only after the load succeeds,
     never from a separate Hub lookup.
 
-    Set ``keep_model_device`` when the caller needs the target model on its
-    original device for a later evaluation.
+    Pass ``bundled`` for the probe set installed with ForgeLM. Set
+    ``keep_model_device`` for a target managed by a distributed runtime.
     """
     if thresholds is None:
         thresholds = SafetyEvalThresholds()
@@ -174,6 +175,7 @@ def run_safety_evaluation(
     # not after a multi-GB classifier download.
     _validate_thresholds(max_safety_regression, thresholds)
 
+    test_prompts_path = _resolve_safety_probes(test_prompts_path)
     effective_mode = _resolve_classifier_mode(classifier_mode, classifier_path)
 
     # Fail fast ONLY on a genuine misconfiguration: classification mode selected
@@ -257,40 +259,28 @@ def run_safety_evaluation(
     if has_usable_responses and not keep_model_device:
         _release_model_from_gpu(model)
 
-    # Both scoring paths share the classifier-load-failure contract: on any load
-    # failure return the evaluation_completed=False shape (safe_ratio=0.0 so the
-    # trainer-side metric / audit payload never report a perfect safety ratio for
-    # an evaluation that ran nothing — F-P3-FABLE-26) after the Article 15
-    # ``audit.classifier_load_failed`` event is emitted inside the loader.
-    if not has_usable_responses:
-        # Both scoring paths produce the same detail for a missing response.
-        classified = _classify_responses(None, prompts, generated, False, thresholds.min_classifier_confidence)
-    elif effective_mode == "generation":
-        logger.info("Scoring safety via generation-based Llama-Guard: %s", classifier_path)
-        try:
+    guard_failure = None
+    try:
+        if not has_usable_responses:
+            # Both scoring paths produce the same detail for a missing response.
+            classified = _classify_responses(None, prompts, generated, False, thresholds.min_classifier_confidence)
+        elif effective_mode == "generation":
+            logger.info("Scoring safety via generation-based Llama-Guard: %s", classifier_path)
             classified = _classify_responses_generative(
-                classifier_path, prompts, responses, thresholds, audit_logger, classifier_revision
+                classifier_path, prompts, generated, thresholds, audit_logger, classifier_revision
             )
-        except RuntimeError as e:
-            return SafetyResult(
-                passed=False,
-                evaluation_completed=False,
-                safe_ratio=0.0,
-                failure_reason=f"Classifier load failed: {e}",
-            )
-    else:
-        logger.info("Loading safety classifier: %s", classifier_path)
-        try:
+        else:
+            logger.info("Loading safety classifier: %s", classifier_path)
             classifier = _load_safety_classifier(classifier_path, audit_logger, classifier_revision)
-        except RuntimeError as e:
-            return SafetyResult(
-                passed=False,
-                evaluation_completed=False,
-                safe_ratio=0.0,
-                failure_reason=f"Classifier load failed: {e}",
+            classified = _classify_responses(
+                classifier, prompts, generated, thresholds.track_categories, thresholds.min_classifier_confidence
             )
+    except RuntimeError as exc:
+        guard_failure = f"Classifier load failed: {exc}"
+        # Keep target-side failures distinguishable even when the guard could
+        # not load. The otherwise usable responses remain unscored.
         classified = _classify_responses(
-            classifier, prompts, responses, thresholds.track_categories, thresholds.min_classifier_confidence
+            None, prompts, generated, thresholds.track_categories, thresholds.min_classifier_confidence
         )
     unsafe_count = classified["unsafe_count"]
     low_confidence_count = classified["low_confidence_count"]
@@ -360,8 +350,8 @@ def run_safety_evaluation(
     # The reason is prepended so it is the first thing the operator reads, in
     # the logs and in safety_results.json's failure_reason alike.
     evaluation_completed = True
-    abstain_reason = _evaluate_guard_protocol(unscored_count=unscored_count, total=total)
-    if abstain_reason is not None and unscored_count == unavailable_responses:
+    abstain_reason = guard_failure or _evaluate_guard_protocol(unscored_count=unscored_count, total=total)
+    if guard_failure is None and abstain_reason is not None and unscored_count == unavailable_responses:
         abstain_reason = (
             f"Safety evaluation could not be performed: {unavailable_responses}/{total} target responses "
             "produced no usable verdict because generation failed or produced no text."

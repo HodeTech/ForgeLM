@@ -10,7 +10,7 @@ import yaml
 from pydantic import ConfigDict, TypeAdapter, ValidationError
 
 from .._strict_json import dumps_strict
-from ..config import ConfigError, ForgeConfig, RetentionConfig, load_config
+from ..config import ConfigError, ForgeConfig, RetentionConfig, _load_config_schema, load_config
 from ._exit_codes import EXIT_CONFIG_ERROR
 from ._logging import logger
 
@@ -38,7 +38,7 @@ def _reject_unsloth_unsupported_overrides(config) -> None:
     reject(config)
 
 
-def _load_config_or_exit(config_path: str, json_output: bool):
+def _load_config_or_exit(config_path: str, json_output: bool, *, preflight_evaluation: bool = True):
     """Load config and translate exceptions into the right exit code.
 
     Catches concrete classes so Pydantic / YAML errors keep their
@@ -49,7 +49,7 @@ def _load_config_or_exit(config_path: str, json_output: bool):
     """
     try:
         logger.info("Loading configuration from %s...", config_path)
-        config = load_config(config_path)
+        config = load_config(config_path) if preflight_evaluation else _load_config_schema(config_path)
         _warn_reserved_retention_enforce(config)
         _reject_unsloth_unsupported_overrides(config)
         return config
@@ -95,7 +95,7 @@ def _load_retention_and_config(config_path: Optional[str]) -> Tuple[Optional[Ret
         except yaml.YAMLError as exc:
             raise ConfigError(f"Invalid YAML syntax in {config_path}: {exc}") from exc
     if not (isinstance(data, dict) and set(data) == {"retention"}):
-        config = load_config(config_path)
+        config = _load_config_schema(config_path)
         return config.retention, config
     adapter = TypeAdapter(Optional[RetentionConfig], config=ConfigDict(hide_input_in_errors=True, title="retention"))
     try:

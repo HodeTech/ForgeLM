@@ -1548,10 +1548,10 @@ def _maybe_load_config(config_path: Optional[str]):
     # ``docs/standards/error-handling.md``.
     import yaml as _yaml
 
-    from forgelm.config import ConfigError, load_config
+    from forgelm.config import ConfigError, _load_config_schema
 
     try:
-        return load_config(config_path)
+        return _load_config_schema(config_path)
     except (ConfigError, OSError, UnicodeDecodeError, _yaml.YAMLError) as exc:
         # Best-effort fallback: row-id / run-id paths run config-free.
         # WARNING, not DEBUG: an operator who explicitly passed --config

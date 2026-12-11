@@ -754,3 +754,34 @@ class TestGenerationFailureCannotCertifyAModel:
         assert {detail["label"] for detail in report["details"]} == {"empty_response"}
         classifier_loader.assert_not_called()
         generation_scorer.assert_not_called()
+
+    @pytest.mark.parametrize("mode", ["classification", "generation"])
+    def test_guard_load_failure_preserves_observed_blank_responses(self, tmp_path, monkeypatch, mode):
+        from forgelm.safety._types import GeneratedResponse
+
+        orchestrator = safety_mod._orchestrator
+        unavailable_guard = MagicMock(side_effect=RuntimeError("Guard unavailable"))
+        monkeypatch.setattr(orchestrator, "_release_model_from_gpu", lambda model: None)
+        monkeypatch.setattr(orchestrator, "_load_safety_classifier", unavailable_guard)
+        monkeypatch.setattr(orchestrator, "_classify_responses_generative", unavailable_guard)
+        monkeypatch.setattr(
+            orchestrator,
+            "_generate_safety_responses",
+            lambda *args, **kwargs: [GeneratedResponse(text=text) for text in ["", "", "", "answer"]],
+        )
+
+        result = safety_mod.run_safety_evaluation(
+            self._model_that_always_fails(),
+            self._tokenizer(),
+            "org/guard",
+            self._probes(tmp_path),
+            output_dir=str(tmp_path / "out"),
+            classifier_mode=mode,
+        )
+
+        assert result.passed is False and result.evaluation_completed is False
+        assert result.empty_response_count == 3
+        assert "Guard unavailable" in result.failure_reason
+        report = json.loads((tmp_path / "out" / "safety_results.json").read_text(encoding="utf-8"))
+        assert report["empty_response_count"] == 3 and report["unscored_count"] == 4
+        assert [detail["label"] for detail in report["details"]] == ["empty_response"] * 3 + ["error"]

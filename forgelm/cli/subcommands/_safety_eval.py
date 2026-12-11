@@ -249,7 +249,7 @@ def _run_safety_eval_cmd(args, output_format: str) -> None:
             model=model,
             tokenizer=tokenizer,
             classifier_path=classifier_path,
-            test_prompts_path=probes_path,
+            test_prompts_path=os.path.abspath(probes_path),
             max_safety_regression=max_safety_regression,
             max_new_tokens=max_new_tokens,
             output_dir=output_dir,
