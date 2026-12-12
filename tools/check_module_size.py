@@ -371,7 +371,7 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/trainer.py": _DeferredSplit(
-        budget=1588,
+        budget=1624,
         deferred_at_loc=1432,
         reason=(
             "ForgeTrainer god-object: TRL kwarg fold-in + OOM/DeepSpeed runtime + "
@@ -379,6 +379,8 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
             "candidates: _kwargs, _runtime, _finalize, _artifacts (F-PR29-A1-05)."
         ),
         budget_history=(
+            "2026-12-12 (1588 -> 1624, +36): Coordinate collective candidate saving and route "
+            "gate decisions, report writes, and publication through rank zero.",
             "2026-12-12 (1587 -> 1588, +1): Carry the safety report write status into TrainResult.",
             "2026-12-12 (1571 -> 1587, +16): Preflight at the training entry point, save and "
             "evaluate a run-specific candidate, and finalize its metadata before publication.",

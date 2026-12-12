@@ -223,7 +223,7 @@ Eğitim tamamlanamayan değerlendirme sonrasında ağırlıkları koruyup `2` ko
 
 Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir. `safety` bloğundaki `report_written` alanı, `safety_results.json` dosyasının kaydedilip kaydedilmediğini gösterir. Yazma denenmediyse değer `null` olur.
 
-**Exit code mapping:** `0` = başarı (promote edildi); `3` = `EXIT_EVAL_FAILURE` (bir kapı eğitimi durdurdu. Silme sonucunu `reverted` alanından okuyun); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
+**Exit code mapping:** `0` = başarı (promote edildi); `2` = `EXIT_TRAINING_ERROR` (değerlendirme tamamlanamadı, adayın ağırlıkları korundu); `3` = `EXIT_EVAL_FAILURE` (bir kapı eğitimi durdurdu. Silme sonucunu `reverted` alanından okuyun); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
 
 ## `forgelm approvals --pending`
 

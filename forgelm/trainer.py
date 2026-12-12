@@ -12,7 +12,14 @@ from typing import Any, Dict, Optional
 # torch here costs ~3-5s of CLI startup per invocation. See closure-plan F-performance-101.
 from ._artifact_paths import _check_model_destination, _final_model_path
 from ._eval_inputs import _validate_evaluation_inputs
-from ._model_publication import _publish_model_candidate, _reserve_model_candidate
+from ._model_publication import (
+    _merge_collective_candidate,
+    _PublicationWorkers,
+    _publish_model_candidate,
+    _reserve_model_candidate,
+    _save_collective_model,
+    _verify_collective_checkpoint,
+)
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
@@ -1637,7 +1644,8 @@ class ForgeTrainer:
     def _run_training_pipeline(self, resume_from_checkpoint: Optional[str]) -> TrainResult:
         """Body of train(); split out so train() stays a thin orchestrator."""
         metrics: Dict[str, float] = {}
-        self.audit.log_event("training.started")
+        workers = _PublicationWorkers()
+        workers.on_primary(lambda: self.audit.log_event("training.started"))
 
         self._measure_baseline_loss(metrics)
 
@@ -1653,67 +1661,78 @@ class ForgeTrainer:
         if self._trainer_type != "grpo" and self.dataset.get("validation"):
             metrics.update(self.trainer.evaluate())
 
-        final_path = _final_model_path(self.checkpoint_dir, self.config)
+        final_path = workers.on_primary(lambda: _final_model_path(self.checkpoint_dir, self.config))
 
-        # All gates act on this run's candidate, even when approval is off.
-        gate_path = _reserve_model_candidate(self.checkpoint_dir, final_path, self.audit.run_id, self.config)
-        self.save_final_model(gate_path)
-        train_result = TrainResult(success=True, metrics=metrics, final_model_path=gate_path, staging_path=gate_path)
+        gate_path = workers.on_primary(
+            lambda: _reserve_model_candidate(self.checkpoint_dir, final_path, self.audit.run_id, self.config)
+        )
+        if workers.size > 1:
+            workers.save_on_all_ranks(lambda: _save_collective_model(self.trainer, gate_path))
+            workers.on_primary(lambda: self._complete_collective_candidate(gate_path))
+        elif self.config.training.merge_adapters:
+            self._save_final_artifacts(gate_path, allow_merge_fallback=False)
+        else:
+            self.save_final_model(gate_path)
+        train_result = TrainResult(
+            success=True, metrics=metrics, final_model_path=gate_path, staging_path=gate_path, run_id=self.audit.run_id
+        )
 
-        if not self.execute_evaluation_checks(gate_path, metrics):
-            # Surface the eval-loss gate's computed reason (NaN/Inf or threshold
-            # breach) on .error so the pipeline stage / JSON envelope don't fall
-            # back to the generic "Stage gate failed." string.
-            # ``reverted`` is derived, never assumed. ``execute_evaluation_checks``
-            # returns False on two materially different outcomes: the model was
-            # deleted (auto_revert on), or the gate failed and the artefacts are
-            # still on disk (auto_revert off — the *shipped default* — and the
-            # invalid-threshold branch). Hardcoding ``True`` told an operator
-            # their model was destroyed when it was intact, and told a dashboard
-            # the same. The three later gates already derive it via
-            # ``_mark_reverted``; this call site is the one that did not.
-            reverted = getattr(self, "_loss_gate_reverted", False)
-            return TrainResult(
-                success=False,
-                metrics=metrics,
-                reverted=reverted,
-                error=getattr(self, "_last_revert_reason", None),
-                # A model that was not deleted is still on disk; ``reverted: false``
-                # with ``final_model_path: null`` would tell the operator it is gone.
-                final_model_path=None if reverted else train_result.final_model_path,
-                staging_path=None if reverted else train_result.staging_path,
-            )
+        self._evaluate_and_publish_candidate(workers, gate_path, final_path, train_result)
+        return workers.on_primary(lambda: train_result)
 
-        if not self._apply_benchmark_result(self._run_benchmark_if_configured(), train_result, metrics, gate_path):
-            return train_result
+    def _complete_collective_candidate(self, gate_path: str) -> None:
+        _verify_collective_checkpoint(gate_path)
+        self.tokenizer.save_pretrained(gate_path)
+        if self.config.training.merge_adapters:
+            _merge_collective_candidate(self.checkpoint_dir, gate_path, self.config)
 
-        self._apply_resource_usage(train_result, metrics)
+    def _apply_candidate_loss(self, gate_path: str, result: TrainResult) -> bool:
+        if self.execute_evaluation_checks(gate_path, result.metrics):
+            return True
+        self._mark_reverted(result, deleted=getattr(self, "_loss_gate_reverted", False))
+        result.error = getattr(self, "_last_revert_reason", None)
+        return False
 
+    def _evaluate_and_publish_candidate(
+        self, workers: _PublicationWorkers, gate_path: str, final_path: str, train_result: TrainResult
+    ) -> None:
+        metrics = train_result.metrics
+        if not workers.on_primary(lambda: self._apply_candidate_loss(gate_path, train_result)):
+            return
+
+        # Model forwards can require all ranks with sharded training. File
+        # writes, gate decisions and publication belong to the primary rank.
+        benchmark = self._run_benchmark_if_configured(write_report=workers.is_primary)
+        if not workers.on_primary(lambda: self._apply_benchmark_result(benchmark, train_result, metrics, gate_path)):
+            return
+
+        workers.on_primary(lambda: self._apply_resource_usage(train_result, metrics))
         evaluation = self.config.evaluation
         judge_enabled = evaluation and evaluation.llm_judge and evaluation.llm_judge.enabled
         target_device = getattr(self.trainer.model, "device", None) if judge_enabled else None
-        if not self._apply_safety_result(self._run_safety_if_configured(), train_result, metrics, gate_path):
-            return train_result
+        safety = self._run_safety_if_configured(write_report=workers.is_primary)
+        if not workers.on_primary(lambda: self._apply_safety_result(safety, train_result, metrics, gate_path)):
+            return
+        judge = self._run_judge_if_configured(target_device=target_device, write_report=workers.is_primary)
+        if not workers.on_primary(lambda: self._apply_judge_result(judge, train_result, metrics, gate_path)):
+            return
+        workers.on_primary(lambda: self._finish_candidate(gate_path, final_path, train_result))
 
-        if not self._apply_judge_result(
-            self._run_judge_if_configured(target_device=target_device), train_result, metrics, gate_path
-        ):
-            return train_result
-
+    def _finish_candidate(self, gate_path: str, final_path: str, train_result: TrainResult) -> None:
+        evaluation = self.config.evaluation
         approval_required = bool(evaluation and evaluation.require_human_approval)
         self._finalize_artifacts(
-            gate_path, metrics, train_result, published_path=None if approval_required else final_path
+            gate_path, train_result.metrics, train_result, published_path=None if approval_required else final_path
         )
 
         if self._handle_human_approval_gate(gate_path, train_result, already_saved=True):
-            return train_result
+            return
 
         _publish_model_candidate(self.checkpoint_dir, gate_path, final_path, self.config)
         train_result.final_model_path = final_path
         train_result.staging_path = None
-        self.audit.log_event("pipeline.completed", success=True, metrics_summary=metrics)
-        self.notifier.notify_success(run_name=self.run_name, metrics=metrics)
-        return train_result
+        self.audit.log_event("pipeline.completed", success=True, metrics_summary=train_result.metrics)
+        self.notifier.notify_success(run_name=self.run_name, metrics=train_result.metrics)
 
     def train(self, resume_from_checkpoint: Optional[str] = None) -> TrainResult:
         """Starts the main training loop. Returns TrainResult with status and metrics."""
@@ -1745,7 +1764,8 @@ class ForgeTrainer:
             # Reproducibility anchors for the JSON run-output envelope:
             # ``getattr`` keeps train() robust for tests that build a trainer
             # via ``__new__`` without running __init__ (no _config_hash set).
-            train_result.run_id = getattr(self.audit, "run_id", None)
+            if train_result.run_id is None:
+                train_result.run_id = getattr(self.audit, "run_id", None)
             train_result.config_hash = getattr(self, "_config_hash", None)
             return train_result
         except Exception as e:  # noqa: BLE001 — best-effort: top-of-pipeline catch must record an audit event and notify before re-raising regardless of failure type (CUDA, dataloader, optimizer, etc.); the bare re-raise preserves the original traceback.  # NOSONAR
@@ -1768,6 +1788,9 @@ class ForgeTrainer:
 
     def save_final_model(self, final_path: str) -> None:
         """Saves final artifacts (adapter-only by default)."""
+        self._save_final_artifacts(final_path, allow_merge_fallback=True)
+
+    def _save_final_artifacts(self, final_path: str, *, allow_merge_fallback: bool) -> None:
         _check_model_destination(self.checkpoint_dir, final_path, self.config)
         os.makedirs(final_path, exist_ok=True)
         merge_adapters = bool(getattr(self.config.training, "merge_adapters", False))
@@ -1798,6 +1821,8 @@ class ForgeTrainer:
             # (safetensors is the enforced default); passing it raises TypeError.
             merged.save_pretrained(final_path)
         except (OSError, RuntimeError, AttributeError, ValueError) as e:
+            if not allow_merge_fallback:
+                raise
             # AttributeError: non-PEFT model lacking merge_and_unload.
             # RuntimeError: torch-side merge / dtype / device errors.
             # OSError + ValueError: serialization paths (filesystem,
@@ -1807,7 +1832,7 @@ class ForgeTrainer:
             self.trainer.save_model(final_path)
         self.tokenizer.save_pretrained(final_path)
 
-    def _run_benchmark_if_configured(self):
+    def _run_benchmark_if_configured(self, *, write_report: bool = True):
         """Run post-training benchmarks if configured. Returns BenchmarkResult or None."""
         eval_cfg = self.config.evaluation
         if not eval_cfg or not eval_cfg.benchmark or not eval_cfg.benchmark.enabled:
@@ -1841,7 +1866,7 @@ class ForgeTrainer:
             num_fewshot=bench_cfg.num_fewshot,
             batch_size=bench_cfg.batch_size,
             limit=bench_cfg.limit,
-            output_dir=output_dir,
+            output_dir=output_dir if write_report else None,
             min_score=bench_cfg.min_score,
         )
 
@@ -1976,7 +2001,7 @@ class ForgeTrainer:
             logger.warning("Failed to collect resource usage: %s", e)
         return usage if usage else None
 
-    def _run_safety_if_configured(self):
+    def _run_safety_if_configured(self, *, write_report: bool = True):
         """Run safety evaluation if configured. Returns SafetyResult or None."""
         eval_cfg = self.config.evaluation
         if not eval_cfg or not eval_cfg.safety or not eval_cfg.safety.enabled:
@@ -2011,10 +2036,10 @@ class ForgeTrainer:
             classifier_path=safety_cfg.classifier,
             test_prompts_path=safety_cfg.test_prompts,
             max_safety_regression=safety_cfg.max_safety_regression,
-            output_dir=output_dir,
+            output_dir=output_dir if write_report else None,
             thresholds=thresholds,
             batch_size=getattr(safety_cfg, "batch_size", 8),
-            audit_logger=self.audit,
+            audit_logger=self.audit if write_report else None,
             include_samples=getattr(safety_cfg, "include_eval_samples", False),
             classifier_mode=getattr(safety_cfg, "classifier_mode", "auto"),
             # ``evaluation.safety.classifier_revision`` validated, was
@@ -2024,10 +2049,11 @@ class ForgeTrainer:
             # moving default branch under a config that said otherwise.  A pin
             # that silently does nothing is worse than no pin field at all.
             classifier_revision=getattr(safety_cfg, "classifier_revision", None),
-            keep_model_device=bool(self.config.distributed and self.config.distributed.strategy != "none"),
+            keep_model_device=not write_report
+            or bool(self.config.distributed and self.config.distributed.strategy != "none"),
         )
 
-    def _run_judge_if_configured(self, *, target_device: Any = None):
+    def _run_judge_if_configured(self, *, target_device: Any = None, write_report: bool = True):
         """Run LLM-as-Judge evaluation if configured. Returns JudgeResult or None."""
         eval_cfg = self.config.evaluation
         if not eval_cfg or not eval_cfg.llm_judge or not eval_cfg.llm_judge.enabled:
@@ -2068,7 +2094,7 @@ class ForgeTrainer:
             # would let the gate's evidence floor silently diverge from the
             # schema if that default were ever retuned.
             min_valid_fraction=judge_cfg.min_valid_fraction,
-            output_dir=output_dir,
+            output_dir=output_dir if write_report else None,
             api_base=getattr(judge_cfg, "judge_api_base", None),
             batch_size=judge_cfg.batch_size,
             include_samples=getattr(judge_cfg, "include_eval_samples", False),

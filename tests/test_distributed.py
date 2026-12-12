@@ -13,6 +13,138 @@ from forgelm.config import (
     load_config,
 )
 
+
+def _publication_worker(rank, root):
+    from datetime import timedelta
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    import torch.distributed as dist
+
+    from forgelm import trainer as trainer_module
+
+    root = Path(root)
+    dist.init_process_group(
+        "gloo", init_method=(root / "store").as_uri(), rank=rank, world_size=2, timeout=timedelta(seconds=30)
+    )
+    try:
+        for case in ("publish", "save-failure", "merge-failure", "recovery-only"):
+            output = root / case
+            trainer = trainer_module.ForgeTrainer.__new__(trainer_module.ForgeTrainer)
+            trainer.config = ForgeConfig(
+                model={"name_or_path": str(root / "base")},
+                lora={},
+                data={"dataset_name_or_path": "example/data"},
+                training={"output_dir": str(output), "merge_adapters": case == "merge-failure"},
+            )
+            trainer.checkpoint_dir = str(output)
+            trainer.run_name = "collective-save"
+            trainer.audit = MagicMock(run_id=f"fg-rank{rank}")
+            trainer.audit.log_event.return_value = None
+            trainer.notifier = MagicMock()
+            trainer.dataset = {"train": ["sample"]}
+            trainer.tokenizer = MagicMock()
+            trainer.trainer = SimpleNamespace(is_fsdp_enabled=False)
+            trainer._run_with_oom_recovery = lambda _: SimpleNamespace(metrics={})
+            trainer._apply_resource_usage = MagicMock(return_value=None)
+
+            def save_model(path, *, _internal_call, case=case):
+                target = Path(path)
+                assert target.name == "final_model.staging.fg-rank0"
+                assert _internal_call
+                if rank == 0:
+                    (target / "adapter_model.safetensors").write_bytes(b"collectively saved weights")
+                    (target / "adapter_config.json").write_text("{}", encoding="utf-8")
+                    if case == "recovery-only":
+                        (target / "latest").write_text("global_step1", encoding="utf-8")
+                if case == "save-failure" and rank == 1:
+                    raise OSError("worker save failed")
+                (target / f"saved-{rank}").touch()
+
+            def finalize(path, *_args, **_kwargs):
+                assert rank == 0
+                assert all((Path(path) / f"saved-{worker}").is_file() for worker in (0, 1))
+
+            trainer.trainer.save_model = save_model
+            trainer._finalize_artifacts = finalize
+            publish = trainer_module._publish_model_candidate
+
+            def record_publication(*args, output=output, publish=publish):
+                (output / f"published-by-{rank}").touch()
+                return publish(*args)
+
+            with (
+                patch.object(trainer_module, "_publish_model_candidate", record_publication),
+                patch("forgelm.inference.load_model", side_effect=OSError("merge did not finish")),
+            ):
+                try:
+                    result = trainer._run_training_pipeline(None)
+                    outcome = {"path": result.final_model_path, "run_id": result.run_id}
+                except RuntimeError as exc:
+                    outcome = {"error": str(exc)}
+            (output / f"result-{rank}.json").write_text(json.dumps(outcome), encoding="utf-8")
+    finally:
+        dist.destroy_process_group()
+
+
+def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_path):
+    import multiprocessing
+
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("PyTorch Gloo is unavailable")
+    (tmp_path / "base").mkdir()
+    for name in ("publish", "save-failure", "merge-failure", "recovery-only"):
+        previous = tmp_path / name / "final_model"
+        previous.mkdir(parents=True)
+        (previous / "previous.weights").write_bytes(b"previous weights")
+
+    workers = [
+        multiprocessing.get_context("spawn").Process(target=_publication_worker, args=(rank, str(tmp_path)))
+        for rank in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        for worker in workers:
+            worker.join(timeout=45)
+        assert [worker.exitcode for worker in workers] == [0, 0]
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+
+    success = tmp_path / "publish"
+    final = success / "final_model"
+    assert (final / "adapter_model.safetensors").read_bytes() == b"collectively saved weights"
+    assert not (final / "previous.weights").exists()
+    assert {p.name for p in success.glob("published-by-*")} == {"published-by-0"}
+    for rank in (0, 1):
+        assert json.loads((success / f"result-{rank}.json").read_text(encoding="utf-8")) == {
+            "path": str(final),
+            "run_id": "fg-rank0",
+        }
+
+    failures = {
+        "save-failure": "worker save failed",
+        "merge-failure": "merge did not finish",
+        "recovery-only": "wrote a DeepSpeed recovery checkpoint",
+    }
+    for case, message in failures.items():
+        failed = tmp_path / case
+        assert (failed / "final_model" / "previous.weights").read_bytes() == b"previous weights"
+        assert not list(failed.glob("published-by-*"))
+        candidate = failed / "final_model.staging.fg-rank0"
+        assert (candidate / "adapter_model.safetensors").is_file()
+        assert not (failed / "final_model.staging.fg-rank1").exists()
+        for rank in (0, 1):
+            outcome = json.loads((failed / f"result-{rank}.json").read_text(encoding="utf-8"))
+            assert message in outcome["error"]
+
+
 # --- DistributedConfig ---
 
 

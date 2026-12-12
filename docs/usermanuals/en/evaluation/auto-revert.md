@@ -1,11 +1,11 @@
 ---
 title: Auto-Revert
-description: Discard the candidate model and exit 3 when a measured quality or safety gate fails.
+description: With auto-revert enabled, a measured gate failure triggers candidate deletion and exit code 3.
 ---
 
 # Auto-Revert
 
-When `evaluation.auto_revert` is enabled and a measured threshold fails, ForgeLM attempts to delete the current candidate model, records the incident, and exits with code 3.
+When a gate establishes a measured threshold breach and `evaluation.auto_revert` is enabled, ForgeLM attempts to delete the current candidate, records the incident, and exits with code 3. If blank responses prevent a usable safety verdict, the candidate is kept and training exits with code 2. A breach established by the remaining scored responses still follows the configured auto-revert policy.
 
 :::warn
 **Auto-revert deletes the current candidate.** ForgeLM writes candidate weights to a run-specific staging directory. Publication follows successful evaluation and any required human approval. Auto-revert preserves the previous published model.

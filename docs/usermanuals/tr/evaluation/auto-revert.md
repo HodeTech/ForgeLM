@@ -1,11 +1,11 @@
 ---
 title: Otomatik Geri Alma
-description: Ölçülmüş kalite veya güvenlik eşiği ihlal edildiğinde aday modeli sil ve çıkış kodu 3 ile dur.
+description: Otomatik geri alma etkinken ölçülmüş eşik ihlali adayın silinmesini ve çıkış kodu 3 kullanımını tetikler.
 ---
 
 # Otomatik Geri Alma
 
-`evaluation.auto_revert` etkinken ölçülmüş bir eşik ihlali varsa ForgeLM bu koşunun aday modelini silmeye çalışır, olayı kaydeder ve 3 koduyla çıkar.
+Kapı ölçülmüş bir eşik ihlalini doğrularsa ve `evaluation.auto_revert` etkinse ForgeLM bu koşunun adayını silmeye çalışır, olayı kaydeder ve 3 koduyla çıkar. Boş yanıtlar kullanılabilir bir güvenlik kararını engellediğinde aday korunur ve eğitim 2 koduyla durur. Puanlanabilen diğer yanıtlar ihlali doğrularsa yapılandırılan geri alma politikası uygulanır.
 
 :::warn
 **Geri alma bu koşunun adayını siler.** ForgeLM aday ağırlıkları koşuma özgü bir staging dizinine yazar. Aday, değerlendirmeden ve varsa gereken insan onayından sonra yayınlanır. Geri alma sırasında önceki yayınlanmış model korunur.

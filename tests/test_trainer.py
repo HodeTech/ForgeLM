@@ -1664,7 +1664,7 @@ class TestRevertedFlagAtTheCallSite:
     the envelope claimed a deletion that never happened — and a commit message
     and CHANGELOG entry both announced the fix. Asserting a property in
     isolation is not establishing it at the point where it matters, so this
-    drives `_run_training_pipeline`'s construction directly.
+    calls the same loss result handler as training.
     """
 
     @staticmethod
@@ -1690,55 +1690,23 @@ class TestRevertedFlagAtTheCallSite:
             trainer.audit = MagicMock()
         return trainer
 
-    @staticmethod
-    def _result_from_call_site(trainer):
-        """Replay exactly what `_run_training_pipeline` builds on gate failure.
-
-        Read out of the source rather than restated, so a future edit to the
-        call site that reintroduces a literal cannot leave this test green.
-        """
-        import inspect
-        import re
-
-        from forgelm.results import TrainResult
-
-        source = inspect.getsource(trainer.__class__._run_training_pipeline)
-        match = re.search(
-            r"return TrainResult\(\s*success=False,\s*metrics=metrics,\s*reverted=(.+),\s*$", source, re.M
-        )
-        assert match, "the loss-gate failure TrainResult is no longer recognisable — update this test"
-        expression = match.group(1).strip()
-        if expression.isidentifier():
-            # ``reverted=reverted`` — the expression is the local assigned just above the call.
-            local = re.search(rf"^\s*{expression} = (.+)$", source, re.M)
-            assert local, f"`{expression}` is passed as reverted= but its assignment is not recognisable"
-            expression = local.group(1).strip()
-        assert expression != "True", (
-            "the loss-gate call site hardcodes reverted=True again. It must be derived from whether "
-            "_revert_model actually ran: execute_evaluation_checks returns False both when the model "
-            "was deleted and when it was left intact."
-        )
-        return TrainResult(
-            success=False,
-            metrics={},
-            reverted=eval(expression, {}, {"self": trainer, "getattr": getattr}),  # noqa: S307
-            error=getattr(trainer, "_last_revert_reason", None),
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_result_matches_the_gate_deletion_outcome(self, tmp_path, deleted):
+        trainer = self._trainer(auto_revert=deleted)
+        candidate = str(tmp_path / "candidate")
+        result = TrainResult(
+            success=True, final_model_path=candidate, staging_path=candidate, metrics={"eval_loss": 1.0}
         )
 
-    def test_detection_only_failure_reports_no_revert(self):
-        trainer = self._trainer(auto_revert=False)
-        assert trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 1.0}) is False
-        result = self._result_from_call_site(trainer)
-        assert result.reverted is False, "nothing was deleted, so the envelope must not claim it was"
-        assert result.error and "max_acceptable_loss" in result.error
-
-    def test_a_real_revert_reports_one(self):
-        trainer = self._trainer(auto_revert=True)
         with patch.object(
-            trainer, "_revert_model", side_effect=lambda *a, **k: setattr(trainer, "_loss_gate_reverted", True)
+            trainer, "_revert_model", side_effect=lambda *args, **kwargs: setattr(trainer, "_loss_gate_reverted", True)
         ):
-            assert trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 1.0}) is False
-        assert self._result_from_call_site(trainer).reverted is True
+            assert trainer._apply_candidate_loss(candidate, result) is False
+
+        assert result.success is False and result.reverted is deleted
+        assert result.error and "max_acceptable_loss" in result.error
+        expected_path = None if deleted else candidate
+        assert result.final_model_path == result.staging_path == expected_path
 
     def test_the_flag_does_not_leak_between_runs(self):
         """A library caller runs two trainings in one process.

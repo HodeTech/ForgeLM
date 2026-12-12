@@ -27,6 +27,8 @@ All notable changes to ForgeLM are documented here.
   `safety_results.json` was written (F-PR1079-A2-02, F-PR1079-A2-03, F-PR1079-A2-04).
 - A rejected filtered pipeline run emits a JSON error in JSON mode. Approval and rejection commands report
   lock-acquisition errors with exit `2`.
+- Distributed training saves to one shared candidate directory before rank zero can publish it. A failed
+  collective save or adapter merge leaves the previous publication in place.
 - **Post-training loads now honour base-model revisions.** `--merge` resolves
   `model.revision` and uses the same ref for model and tokenizer; if unset, it
   pins the default ref when resolution succeeds. `--benchmark-only` applies

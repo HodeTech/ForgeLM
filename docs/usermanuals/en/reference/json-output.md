@@ -222,7 +222,7 @@ When training keeps the weights after an incomplete evaluation and exits `2`, th
 
 Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran. In the `safety` block, `report_written` reports whether `safety_results.json` was saved. It is `null` if no write was attempted.
 
-**Exit code mapping:** `0` = success (promoted); `3` = `EXIT_EVAL_FAILURE` (a gate stopped training. Read `reverted` for the deletion outcome); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
+**Exit code mapping:** `0` = success (promoted); `2` = `EXIT_TRAINING_ERROR` (incomplete evaluation, candidate weights kept); `3` = `EXIT_EVAL_FAILURE` (a gate stopped training. Read `reverted` for the deletion outcome); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
 
 ## `forgelm approvals --pending`
 
