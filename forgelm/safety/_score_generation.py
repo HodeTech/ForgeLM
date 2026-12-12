@@ -293,6 +293,7 @@ def _classify_responses_generative(
     thresholds: "SafetyEvalThresholds",
     audit_logger: Any,
     classifier_revision: Optional[str] = None,
+    offline: bool = False,
 ) -> Dict[str, Any]:
     """Score (prompt, response) pairs with a generative Llama-Guard checkpoint.
 
@@ -316,7 +317,7 @@ def _classify_responses_generative(
         RuntimeError: if the guard checkpoint cannot be loaded (after emitting
             the Article 15 ``audit.classifier_load_failed`` event).
     """
-    model, tokenizer = _load_generative_guard(classifier_path, audit_logger, classifier_revision)
+    model, tokenizer = _load_generative_guard(classifier_path, audit_logger, classifier_revision, offline)
 
     unsafe_count = 0
     low_confidence_count = 0

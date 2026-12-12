@@ -7,7 +7,7 @@ description: Slack-format webhook notifications on training events — start, su
 
 ForgeLM fires structured webhooks on training milestones. Wire them into Slack, or into any incident tool or relay that accepts this JSON payload (Microsoft Teams and Discord need a relay; see below) — get the right context to the right humans without anyone watching a log.
 
-Offline training skips all webhook events, including pipeline events. No messages are queued for later delivery.
+`--offline` or root-level `model.offline: true` suppresses webhooks for every stage and the pipeline. Setting offline mode on one stage alone suppresses its training notifications. An online root can still send `pipeline.started`, `pipeline.stage_reverted` and `pipeline.completed`. Skipped messages are never queued.
 
 ## Quick example
 

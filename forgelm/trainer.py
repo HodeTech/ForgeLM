@@ -1111,12 +1111,6 @@ class ForgeTrainer:
     ):
         """Wrap an HF sequence-classification model as a TRL reward callable.
 
-        ``reward_model_revision`` is ``training.grpo_reward_model_revision``.
-        The reward model *is* the objective GRPO optimises against, so an
-        unpinned upstream re-tune changes what the run was trained to do with
-        no config diff to point at — a stronger reproducibility claim than the
-        base-model pin, not a weaker one.
-
         Model and tokenizer share one pin: scoring completions with weights
         from one commit under a tokenizer from another silently shifts the
         reward scale. Provenance is registered only after both loads return.
@@ -1125,7 +1119,7 @@ class ForgeTrainer:
         from transformers import AutoModelForSequenceClassification
         from transformers import AutoTokenizer as _AutoTok
 
-        from .model import _resolve_bnb_compute_dtype, prepare_revision_pin
+        from .model import _offline_load_kwargs, _resolve_bnb_compute_dtype, prepare_revision_pin
         from .model import record_loaded_revision as _record_revision
 
         _rw_pin, _rw_revision_record = prepare_revision_pin(
@@ -1140,7 +1134,8 @@ class ForgeTrainer:
         # at load time. Operators that genuinely need a custom architecture
         # can fork and pre-convert; this code path is the GRPO classifier
         # reward, which is always a SequenceClassification head.
-        _rw_tok = _AutoTok.from_pretrained(reward_model_path, trust_remote_code=False, revision=_rw_pin)
+        cache = _offline_load_kwargs(offline)
+        _rw_tok = _AutoTok.from_pretrained(reward_model_path, trust_remote_code=False, revision=_rw_pin, **cache)
         # Load the reward classifier at the same compute dtype the rest of the
         # pipeline resolves (bf16 if supported, else fp16) rather than the
         # checkpoint default (typically fp32). A full-precision reward model
@@ -1159,6 +1154,7 @@ class ForgeTrainer:
             trust_remote_code=False,
             dtype=_rw_dtype,
             revision=_rw_pin,
+            **cache,
         )
         _record_revision(_rw_revision_record)
 
@@ -2008,6 +2004,7 @@ class ForgeTrainer:
             # moving default branch under a config that said otherwise.  A pin
             # that silently does nothing is worse than no pin field at all.
             classifier_revision=getattr(safety_cfg, "classifier_revision", None),
+            offline=getattr(getattr(self.config, "model", None), "offline", False) is True,
             keep_model_device=not write_report
             or bool(self.config.distributed and self.config.distributed.strategy != "none"),
         )
@@ -2058,6 +2055,7 @@ class ForgeTrainer:
             batch_size=judge_cfg.batch_size,
             include_samples=getattr(judge_cfg, "include_eval_samples", False),
             judge_model_revision=getattr(judge_cfg, "judge_model_revision", None),
+            offline=getattr(getattr(self.config, "model", None), "offline", False) is True,
         )
 
     def _export_compliance_if_needed(

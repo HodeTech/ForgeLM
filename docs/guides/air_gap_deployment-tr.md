@@ -139,6 +139,8 @@ $ forgelm --config configs/run.yaml --offline
 Yerel HF kaynaklarını kullanır. Çevrimdışı eğitim webhook göndermez. API tabanlı judge ve teacher, W&B ve MLflow reddedilir.
 `training.report_to` için `tensorboard` veya `none` seçin. Bayrak HF çevrimdışı ortam değişkenlerini ayarlar. Ağ düzeyinde de yalıtım uygulayın.
 
+Kütüphane kullanımında `model.offline: true`, güvenlik sınıflandırıcısı, yerel hakem, yerel öğretmen ve GRPO ödül modeli için de yalnızca yerel önbelleği kullanır. Pipeline bildirimlerini kapatmak için çevrimdışı modu kök yapılandırmada etkinleştirin. Tek aşamanın ayarı yalnızca o aşamanın eğitim bildirimlerini kapatır.
+
 ## CI iş akışı entegrasyonu
 
 Hem staging hem target host kendi adımlarını CI'dan çalıştırabilir:

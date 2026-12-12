@@ -292,7 +292,7 @@ class TestRunSafetyEvaluationThreadsTheRevision:
         self._neutralize(monkeypatch)
         seen = {}
 
-        def _fake_generative(path, prompts, responses, thresholds, audit, revision=None):
+        def _fake_generative(path, prompts, responses, thresholds, audit, revision=None, offline=False):
             seen["revision"] = revision
             return {
                 "unsafe_count": 0,
@@ -318,7 +318,7 @@ class TestRunSafetyEvaluationThreadsTheRevision:
         self._neutralize(monkeypatch)
         seen = {}
 
-        def _fake_load(path, audit, revision=None):
+        def _fake_load(path, audit, revision=None, offline=False):
             seen["revision"] = revision
             return MagicMock()
 
@@ -349,7 +349,7 @@ class TestRunSafetyEvaluationThreadsTheRevision:
         self._neutralize(monkeypatch)
         seen = {}
 
-        def _fake_load(path, audit, revision=None):
+        def _fake_load(path, audit, revision=None, offline=False):
             seen["revision"] = revision
             return MagicMock()
 

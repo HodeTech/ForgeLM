@@ -1321,7 +1321,7 @@ class TestClassifierModeRouting:
 
         called = {}
 
-        def _fake_load(path, audit, revision=None):
+        def _fake_load(path, audit, revision=None, offline=False):
             called["path"] = path
             called["revision"] = revision
             return MagicMock()

@@ -291,20 +291,24 @@ class SyntheticDataGenerator:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
-        from .model import ROLE_TEACHER_MODEL, prepare_revision_pin, record_loaded_revision
+        from .model import ROLE_TEACHER_MODEL, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
 
         logger.info("Loading local teacher model: %s", self.synth_cfg.teacher_model)
+        offline = getattr(getattr(self.config, "model", None), "offline", False) is True
+        cache = _offline_load_kwargs(offline)
         pin, revision_record = prepare_revision_pin(
             self.synth_cfg.teacher_model,
             role=ROLE_TEACHER_MODEL,
             requested=getattr(self.synth_cfg, "teacher_revision", None),
-            offline=getattr(getattr(self.config, "model", None), "offline", False),
+            offline=offline,
         )
         # ``trust_remote_code=False`` is the secure default (Phase 7 acceptance):
         # synthetic-data generation must never execute repo-bundled code from
         # an arbitrary teacher checkpoint.  Operators that genuinely need a
         # custom architecture should fork and pre-convert.
-        tokenizer = AutoTokenizer.from_pretrained(self.synth_cfg.teacher_model, trust_remote_code=False, revision=pin)
+        tokenizer = AutoTokenizer.from_pretrained(
+            self.synth_cfg.teacher_model, trust_remote_code=False, revision=pin, **cache
+        )
         model = AutoModelForCausalLM.from_pretrained(
             self.synth_cfg.teacher_model,
             # ``dtype`` is the transformers-5 name for the former ``torch_dtype``.
@@ -312,6 +316,7 @@ class SyntheticDataGenerator:
             device_map="auto" if torch.cuda.is_available() else None,
             trust_remote_code=False,
             revision=pin,
+            **cache,
         )
         record_loaded_revision(revision_record)
         self._teacher = (model, tokenizer)

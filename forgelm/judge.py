@@ -482,7 +482,9 @@ def _load_eval_prompts(path: str) -> List[str]:
     return prompts
 
 
-def _load_local_judge(judge_model: str, judge_model_revision: Optional[str] = None) -> Tuple[Any, Any]:
+def _load_local_judge(
+    judge_model: str, judge_model_revision: Optional[str] = None, offline: bool = False
+) -> Tuple[Any, Any]:
     """Load a local judge model + tokenizer pair.
 
     ``judge_model_revision`` is ``evaluation.llm_judge.judge_model_revision``.
@@ -498,16 +500,21 @@ def _load_local_judge(judge_model: str, judge_model_revision: Optional[str] = No
     """
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from .model import prepare_revision_pin, record_loaded_revision
+    from .model import _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
 
     logger.info("Loading local judge model: %s", judge_model)
-    pin, revision_record = prepare_revision_pin(judge_model, role=ROLE_LLM_JUDGE, requested=judge_model_revision)
+    pin, revision_record = prepare_revision_pin(
+        judge_model, role=ROLE_LLM_JUDGE, requested=judge_model_revision, offline=offline
+    )
+    cache = _offline_load_kwargs(offline)
     # ``trust_remote_code=False`` is the secure default (Phase 7 acceptance): a
     # judge model is consulted by the auto-revert gate, so loading must not
     # execute arbitrary repo code at load time.  Operators with a custom
     # architecture should fork and pre-convert.
-    tok = AutoTokenizer.from_pretrained(judge_model, trust_remote_code=False, revision=pin)
-    mdl = AutoModelForCausalLM.from_pretrained(judge_model, device_map="auto", trust_remote_code=False, revision=pin)
+    tok = AutoTokenizer.from_pretrained(judge_model, trust_remote_code=False, revision=pin, **cache)
+    mdl = AutoModelForCausalLM.from_pretrained(
+        judge_model, device_map="auto", trust_remote_code=False, revision=pin, **cache
+    )
     record_loaded_revision(revision_record)
     return mdl, tok
 
@@ -697,6 +704,8 @@ def run_judge_evaluation(
     include_samples: bool = False,
     judge_model_revision: Optional[str] = None,
     min_valid_fraction: float = 0.8,
+    *,
+    offline: bool = False,
 ) -> JudgeResult:
     """Evaluate fine-tuned model outputs using an LLM judge.
 
@@ -705,6 +714,7 @@ def run_judge_evaluation(
         tokenizer: Tokenizer for the model.
         eval_dataset_path: Path to JSONL with evaluation prompts.
         judge_model: Judge model name (API model or local path).
+        offline: Require a cached local judge and skip remote revision lookup.
         judge_api_key: API key for API-based judges. None = use local model.
         rubric: Custom scoring rubric template. Uses default if None.
         min_score: Minimum average score to pass (1-10 scale).
@@ -723,6 +733,9 @@ def run_judge_evaluation(
     Returns:
         JudgeResult with scores and pass/fail status.
     """
+    is_api_judge = judge_api_key is not None
+    if offline and is_api_judge:
+        raise ValueError("Offline evaluation requires a local judge. Omit judge_api_key.")
     if not isinstance(batch_size, int) or batch_size < 1:
         # Library-API boundary check. The Pydantic ``JudgeConfig.batch_size``
         # already enforces ``ge=1`` for the YAML-fed path, but callers reaching
@@ -765,12 +778,11 @@ def run_judge_evaluation(
 
     logger.info("Running LLM-as-Judge evaluation with %d prompts (judge: %s)...", len(eval_prompts), judge_model)
 
-    is_api_judge = judge_api_key is not None
     local_judge_model = None
     local_judge_tokenizer = None
     if not is_api_judge:
         try:
-            local_judge_model, local_judge_tokenizer = _load_local_judge(judge_model, judge_model_revision)
+            local_judge_model, local_judge_tokenizer = _load_local_judge(judge_model, judge_model_revision, offline)
         except Exception as e:  # noqa: BLE001 — best-effort: HF AutoModel/AutoTokenizer load surface raises a wide error tail (OSError for filesystem/repo, ValueError for config drift, RuntimeError for dtype/device, ImportError for missing extras, HuggingFace-specific repo errors). The JudgeResult(passed=False) return is the documented hard-failure surface so the caller can react.  # NOSONAR
             logger.exception("Failed to load local judge model")
             return unavailable(f"Judge model load failed: {e}", len(eval_prompts))

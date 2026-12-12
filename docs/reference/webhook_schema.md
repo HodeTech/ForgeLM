@@ -3,7 +3,7 @@
 > **Audience:** Authors of webhook receivers — Slack / Teams / Discord adapters, Make.com / Zapier flows, custom HTTP endpoints, and any consumer that validates the `event` field against an enum.
 > **Mirror:** [webhook_schema-tr.md](webhook_schema-tr.md)
 
-Offline training skips all webhook events, including pipeline events. No messages are queued for later delivery.
+`--offline` or root-level `model.offline: true` suppresses webhooks for every stage and the pipeline. Setting offline mode on one stage alone suppresses its training notifications. An online root can still send `pipeline.started`, `pipeline.stage_reverted` and `pipeline.completed`. Skipped messages are never queued.
 
 This is the canonical, exhaustive description of what `WebhookNotifier` puts on the wire. It is written so a receiver author can implement against it without reading [`forgelm/webhook.py`](../../forgelm/webhook.py). Every statement below was verified against the shipped notifier, not against a design note.
 
