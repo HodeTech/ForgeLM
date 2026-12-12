@@ -42,14 +42,18 @@ surface mirrored in the
 
 | Event | When fired | Gated by |
 |---|---|---|
-| `training.start` | `train()` enters, before model load. | `webhook.notify_on_start` |
+| `training.start` | After model and data loading and successful preflight, before trainer construction. | `webhook.notify_on_start` |
 | `training.success` | Model published directly or after human approval. | `webhook.notify_on_success` |
 | `training.failure` | Runtime failure, incomplete evaluation, retained failed candidate, failed deletion, or human rejection. | `webhook.notify_on_failure` |
 | `training.reverted` | A post-training gate (eval / safety / judge / benchmark) rejected the run and `_revert_model` rolled adapters back. | `webhook.notify_on_failure` |
 | `approval.required` | Run succeeded, `evaluation.require_human_approval=true` is set, model staged for review (EU AI Act Article 14). | `webhook.notify_on_success` |
-| `pipeline.started` | A multi-stage pipeline run begins, before any stage executes. | `webhook.notify_on_start` |
-| `pipeline.completed` | A multi-stage pipeline run reaches its terminal state. | `webhook.notify_on_success` / `webhook.notify_on_failure` |
+| `pipeline.started` | A fresh pipeline starts before its first stage. Resumes skip this event. | `webhook.notify_on_start` |
+| `pipeline.completed` | The pipeline reaches `completed` or `stopped_at_stage`. A pending approval pauses delivery. | `webhook.notify_on_success` / `webhook.notify_on_failure` |
 | `pipeline.stage_reverted` | A pipeline stage auto-reverts, before downstream stages are skipped. | `webhook.notify_on_failure` |
+
+A retention block writes the `data.retention_checked` and `pipeline.failed` audit events.
+It emits no `training.*` webhook. Approval and rejection use only the report matching the selected
+candidate's `run_id`. Offline candidates have no webhook settings in their report.
 
 ## Payload shape
 
@@ -64,12 +68,12 @@ ForgeLM does **not** wrap it in provider-specific templates, and it has no top-l
   "run_name": "llama3-support-sft",
   "status": "reverted",
   "metrics": {},
-  "reason": "Safety gate failed: unsafe_rate 0.08 exceeds max_unsafe_rate 0.05",
+  "reason": "Unsafe ratio (8.00%) exceeds threshold (5.00%)",
   "model_path": null,
   "attachments": [
     {
       "title": "Training Reverted: llama3-support-sft",
-      "text": "Auto-revert fired. Generated artifacts were deleted because a post-training gate (evaluation, safety, judge, or benchmark) rejected the run.\n\nReason: Safety gate failed: unsafe_rate 0.08 exceeds max_unsafe_rate 0.05",
+      "text": "Auto-revert fired. Generated artifacts were deleted because a post-training gate (evaluation, safety, judge, or benchmark) rejected the run.\n\nReason: Unsafe ratio (8.00%) exceeds threshold (5.00%)",
       "color": "#ff9900"
     }
   ]
@@ -127,14 +131,12 @@ Real `WebhookConfig` (see `forgelm/config.py::WebhookConfig`):
 
 There is no `template:`, `events: [...]`, `headers: {...}`,
 `retries:`, `redact:`, `allow_private:`, `channel:`, or
-`mention_on_failure:` field. Header injection, retry strategy,
-redaction (the curated payload is already curated), and routing all
-live outside ForgeLM.
+`mention_on_failure:` field. Use a relay for custom headers, retries, additional masking and routing.
 
 ## Security considerations
 
 - **TLS strongly recommended.** ForgeLM permits both HTTPS and HTTP webhook URLs — HTTP destinations log a `Webhook URL uses HTTP (not HTTPS). Data will be sent unencrypted.` warning but are not rejected by default (see `forgelm/webhook.py` `_send`). On a regulated estate set `webhook.require_https: true` to make a plaintext `http://` URL a hard failure (the delivery is refused, not sent). Pin `https://` URLs in production.
-- **Curated payload.** ForgeLM never includes raw training data, full configs, or unredacted PII in webhook payloads. The notifier wraps a fixed-shape JSON; there is no `webhook.redact` toggle because there's nothing user-controllable to redact.
+- **Free text.** ForgeLM masks recognized secret patterns in free text. Personal information can remain visible. Keep personal data out of run and stage names, paths, error messages and review comments.
 - **Server-Side Request Forgery (SSRF) guard.** ForgeLM blocks webhook URLs pointing at internal IPs — RFC 1918, loopback, link-local (incl. cloud IMDS at `169.254.169.254`), RFC 6598 Shared Address Space / Carrier-Grade-NAT (`100.64.0.0/10`, which also covers Alibaba Cloud ECS's IMDS at `100.100.100.200` — the stdlib `ipaddress` predicates don't flag that block as private or reserved on their own), plus reserved and multicast destinations — unless you explicitly opt-in with `webhook.allow_private_destinations: true`. This prevents misconfigured runs from probing your internal network or leaking the payload to a cloud metadata service.
 - **No HMAC body signing.** ForgeLM does not sign webhook bodies — destination-side authenticity falls to TLS + URL secrecy via `url_env` plus whatever authentication the receiver applies itself. A Slack incoming webhook has none beyond its secret URL (Slack's signing secret verifies requests *from* Slack, not requests to a webhook URL), so put your own authentication in front of a custom relay: ForgeLM sends no signature.
 

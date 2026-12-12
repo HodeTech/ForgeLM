@@ -761,7 +761,10 @@ class TestWebhookPersistRoundTrip:
         compliance_dir.mkdir()
         (compliance_dir / "compliance_report.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-        notifier = cli_facade._build_approval_notifier(str(tmp_path))
+        notifier = cli_facade._build_approval_notifier(
+            json.loads((compliance_dir / "compliance_report.json").read_text())
+        )
+        assert notifier.config.url_env == "FORGELM_TEST_HOOK_UNSET"
         # Must not raise AttributeError on the rebuilt SimpleNamespace.
         notifier.notify_success(run_name="approved", metrics={"loss": 1.0})
 

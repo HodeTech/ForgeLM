@@ -34,7 +34,7 @@ Tam olarak **sekiz webhook olayı** vardır. Bir alıcı, sevk edilmiş bir Forg
 
 | `event` | Ne zaman tetiklenir | Kapı (gate) | `status` | Attachment `color` |
 |---|---|---|---|---|
-| `training.start` | Tek aşamalı bir koşu `train()`'e girdi, model yüklenmeden önce. | `webhook.notify_on_start` | `started` | `#0052cc` |
+| `training.start` | Model ve veri yüklendikten, eğitim öncesi kontroller geçildikten sonra, trainer oluşturulmadan önce. | `webhook.notify_on_start` | `started` | `#0052cc` |
 | `training.success` | Model yayımlandı. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
 | `training.failure` | Çalışma zamanı hatası, eksik değerlendirme, adayın korunduğu eşik ihlali, başarısız silme veya insan reddi. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
 | `training.reverted` | Eğitim başarılı oldu, ardından eğitim sonrası bir kapı (değerlendirme, güvenlik, hakem veya benchmark) koşuyu reddetti ve adaptörler silindi. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
@@ -42,6 +42,10 @@ Tam olarak **sekiz webhook olayı** vardır. Bir alıcı, sevk edilmiş bir Forg
 | `pipeline.started` | **Sıfırdan** başlayan çok aşamalı bir pipeline koşusu başlar, herhangi bir aşama çalışmadan önce. `--resume-from` ile emit edilmez — bkz. [Bu olayların emit edilmediği durumlar](#bu-olayların-emit-edilmediği-durumlar). | `webhook.notify_on_start` | `started` | `#0052cc` |
 | `pipeline.completed` | Çok aşamalı bir pipeline koşusu `completed` ya da `stopped_at_stage` durumuna ulaşır. Koşu `gated_pending_approval` ile bittiğinde **emit edilmez** — bkz. [Bu olayların emit edilmediği durumlar](#bu-olayların-emit-edilmediği-durumlar). | `final_status == "completed"` ise `webhook.notify_on_success`, aksi hâlde `webhook.notify_on_failure` | `final_status`'a eşittir | başarıda `#36a64f`, aksi hâlde `#cc0000` |
 | `pipeline.stage_reverted` | Bir aşama auto-revert olur; koşunun sonunda değil, tam o anda emit edilir. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
+
+Saklama politikası eğitimi engellerse `data.retention_checked` ve `pipeline.failed` denetim kayıtları yazılır.
+Bu girişim için `training.*` bildirimi gönderilmez. Onay ve ret bildirimleri yalnızca seçilen adayın
+`run_id` değeriyle eşleşen rapordaki ayarları kullanır. Çevrimdışı adayların raporlarında webhook ayarları bulunmaz.
 
 Alıcı yazarlarının genellikle yanlış anladığı dört nokta:
 
@@ -154,12 +158,12 @@ Attachment `text`'ine dikkat: **her** metrik listelenir ve her biri dört ondal�
   "run_name": "llama3-support-sft",
   "status": "reverted",
   "metrics": {},
-  "reason": "Safety gate failed: unsafe_rate 0.08 exceeds max_unsafe_rate 0.05",
+  "reason": "Unsafe ratio (8.00%) exceeds threshold (5.00%)",
   "model_path": null,
   "attachments": [
     {
       "title": "Training Reverted: llama3-support-sft",
-      "text": "Auto-revert fired. Generated artifacts were deleted because a post-training gate (evaluation, safety, judge, or benchmark) rejected the run.\n\nReason: Safety gate failed: unsafe_rate 0.08 exceeds max_unsafe_rate 0.05",
+      "text": "Auto-revert fired. Generated artifacts were deleted because a post-training gate (evaluation, safety, judge, or benchmark) rejected the run.\n\nReason: Unsafe ratio (8.00%) exceeds threshold (5.00%)",
       "color": "#ff9900"
     }
   ]
@@ -257,6 +261,8 @@ Erken duruş yolunda aynı olay; `status` ve `final_status` ikisi de `stopped_at
 ```
 
 ## Gizli bilgi maskeleme
+
+ForgeLM, serbest metinde tanıdığı gizli anahtar kalıplarını maskeler. Kişisel bilgiler görünür kalabilir. Koşu ve aşama adlarına, dosya yollarına, hata metinlerine ve inceleme yorumlarına kişisel bilgi yazmayın.
 
 Maskeleme **payload genelindedir**; serileştirmeden hemen önce, tam olarak birleştirilmiş nesneye bir kez uygulanır. Her serbest metin dizesi `forgelm.data_audit.mask_secrets`'ten geçer: `run_name`, `reason`, `model_path`, allowlist'teki her dize ek alanı ve attachment `title` ile `text`. Maskelenen aralıklar `[REDACTED-SECRET]` literaline dönüşür; kapsam AWS / GitHub / Slack / OpenAI / Google anahtarları, JWT'ler, özel anahtar blokları ve Azure storage bağlantı dizeleridir.
 
