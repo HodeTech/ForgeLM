@@ -1,11 +1,11 @@
 ---
 title: Otomatik Geri Alma
-description: Benchmark veya güvenlik gerilediğinde eğitilen artefaktları sil ve exit 3 ile çık.
+description: Ölçülmüş kalite veya güvenlik eşiği ihlal edildiğinde aday modeli sil ve çıkış kodu 3 ile dur.
 ---
 
 # Otomatik Geri Alma
 
-Başlangıç noktasından daha kötü güvenlik veya kalite skoru alan bir fine-tuned model, hiç fine-tune etmemekten beterdir. Otomatik geri alma ForgeLM'in güvenlik ağıdır: konfigüre edilmiş bir eşik eğitimden sonra başarısız olursa koşu **az önce ürettiği artefaktları siler**, yapılandırılmış bir olay kaydı bırakır ve exit 3 ile çıkar.
+`evaluation.auto_revert` etkinken ölçülmüş bir eşik ihlali varsa ForgeLM bu koşunun aday modelini silmeye çalışır, olayı kaydeder ve 3 koduyla çıkar.
 
 :::warn
 **Geri alma bu koşunun adayını siler.** ForgeLM aday ağırlıkları koşuma özgü bir staging dizinine yazar. Aday, değerlendirmeden ve varsa gereken insan onayından sonra yayınlanır. Geri alma sırasında önceki yayınlanmış model korunur.
@@ -73,10 +73,10 @@ Kayıp kapısı ölçüm elde edemezse ForgeLM, `evaluation.loss_gate_completed`
 
 Olay adı `model.reverted`'dır. Standart zincir alanlarının üzerine tam olarak iki payload alanı taşır — `reason` (tetiklenen kapı: `evaluation`, `benchmark`, `safety`, `judge`, `nan_inf`, `threshold`) ve `detail` (insan-okunur hata sebebi). `restored_from`, `regressed_categories`, `baseline_safety` veya `exit_code` alanı yoktur.
 
-2. Aday model dizinini `shutil.rmtree` ile siler. Silmenin kendisi başarısız olursa hata log'lanır ve elle temizlik gerekebilir.
-3. Sonuç nesnesindeki `final_model_path` ve `staging_path` alanlarını temizler, çünkü diskteki model artık yoktur.
-4. `training.reverted` webhook yaşam döngüsü olayını `"… Artifacts discarded."` sebebiyle fırlatır — bkz. [Webhook'lar](#/operations/webhooks).
-5. Exit kodu 3 ile çıkar.
+2. Aday dizinini `shutil.rmtree` ile siler.
+3. Silme başarılıysa veya dizin zaten yoksa `final_model_path` ve `staging_path` alanlarını temizler ve `training.reverted` [webhook bildirimini](#/operations/webhooks) gönderir.
+4. Silme başarısızsa hatayı günlüğe yazar, `model.revert_failed` olayını kaydeder, iki yolu da sonuçta tutar ve `training.failure` bildirimini gönderir. Elle temizlik gerekebilir.
+5. Her iki durumda da 3 koduyla çıkar.
 
 ## Konfigürasyon
 
@@ -140,7 +140,7 @@ Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi ya
 :::
 
 :::warn
-**Geri alınan adayı tekrar kullanmak.** Geri alma bu koşunun aday dizinini siler. Önceden yayınlanmış bir model varsa yayın dizininde kalır.
+**Geri alınan adayı tekrar kullanmak.** Başarılı bir geri alma aday dizinini siler. Önceden yayınlanmış model kendi yayın yolunda kalır ve `training.output_dir` altındaki `checkpoint-*` dizinleri kalabilir. İhtiyaç duyduğunuz checkpoint'leri yedekleyin. Kalan checkpoint dizinlerinin saklanmaması gerekiyorsa bunları kendiniz silin.
 :::
 
 :::warn

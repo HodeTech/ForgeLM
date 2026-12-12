@@ -727,7 +727,7 @@ class TestStageFilter:
         assert len(configs_seen) == 1
         assert configs_seen[0].model.name_or_path == override_path
 
-    def test_filter_refuses_the_published_path_after_an_incomplete_rerun(self, tmp_path, monkeypatch):
+    def test_filter_refuses_the_published_path_after_an_incomplete_rerun(self, tmp_path, monkeypatch, capsys):
         from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
 
         final = tmp_path / "stage1" / "final_model"
@@ -746,12 +746,18 @@ class TestStageFilter:
                 TrainResult(success=True),
             ],
         )
-        orch = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml")
+        orch = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml", output_format="json")
         assert orch.run(stage_filter="sft_stage") == EXIT_SUCCESS
         assert orch.run(stage_filter="sft_stage") == EXIT_TRAINING_ERROR
         assert final.is_dir()
 
+        capsys.readouterr()
         assert orch.run(stage_filter="dpo_stage") == EXIT_CONFIG_ERROR
+        error = json.loads(capsys.readouterr().out)
+        assert set(error) == {"success", "error"}
+        assert error["success"] is False
+        assert "requires a completed previous stage" in error["error"]
+        assert str(final) in error["error"]
         assert len(configs_seen) == 2
         assert orch.run(stage_filter="dpo_stage", input_model_override=str(final)) == EXIT_SUCCESS
         assert configs_seen[-1].model.name_or_path == str(final)

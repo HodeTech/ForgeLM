@@ -13,7 +13,8 @@ import json
 import os
 import sys
 import types
-from typing import Any, Dict, NoReturn, Optional
+from contextlib import ExitStack, contextmanager
+from typing import Any, Dict, Iterator, NoReturn, Optional
 
 import yaml
 
@@ -269,6 +270,17 @@ def _output_error_and_exit(output_format: str, msg: str, exit_code: int) -> NoRe
     sys.exit(exit_code)
 
 
+@contextmanager
+def _approval_decision_lock_or_exit(output_dir: str, output_format: str) -> Iterator[None]:
+    """Handle acquisition errors before either command can record a decision."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_approval_decision_lock(output_dir))
+        except OSError as exc:
+            _output_error_and_exit(output_format, f"Could not acquire the approval lock: {exc}", EXIT_TRAINING_ERROR)
+        yield
+
+
 def _construct_audit_logger_or_exit(output_dir: str, run_id: str, output_format: str):
     """Build the run's :class:`~forgelm.compliance.AuditLogger`, converting an
     operator-identity failure into a clean ``EXIT_CONFIG_ERROR`` instead of a
@@ -465,7 +477,7 @@ def _run_approve_cmd(args, output_format: str) -> None:
     # below through the human_approval.granted write makes {approve, reject}
     # mutually exclusive: the loser blocks, re-reads, and refuses on the
     # committed decision.
-    with _approval_decision_lock(output_dir):
+    with _approval_decision_lock_or_exit(output_dir, output_format):
         # Strict-mode parsing (Wave 2a Round-2 hardening): a corrupted decision
         # record that gets silently skipped looks identical to "no approval yet",
         # which would let an operator double-grant. ``_read_required_event_for_approve``
@@ -608,7 +620,7 @@ def _run_reject_cmd(args, output_format: str) -> None:
     # full TOCTOU rationale; the shared lock guarantees a concurrent approve that
     # promotes+deletes the staging dir cannot interleave with this rejection —
     # the loser re-reads the committed decision and refuses.
-    with _approval_decision_lock(output_dir):
+    with _approval_decision_lock_or_exit(output_dir, output_format):
         # Strict-mode parsing: surface audit-log corruption to the operator
         # rather than skip the line and produce a misleading "no decision yet"
         # result.  See _read_required_event_for_reject for the same hardening

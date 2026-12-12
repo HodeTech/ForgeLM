@@ -22,8 +22,11 @@ All notable changes to ForgeLM are documented here.
   at `staging_path` and preserves the previously published weights and integrity manifest. Pipeline preflight
   errors render structured output in JSON mode (F-PR1079-A1-01, F-PR1079-A1-03).
 - Safety evaluation distinguishes blank model responses from missing guard verdicts, preserves measured
-  threshold breaches and accepts an unsafe ratio exactly at the configured ceiling. A report-writing failure
-  leaves the evaluation result and counters available (F-PR1079-A2-02, F-PR1079-A2-03, F-PR1079-A2-04).
+  threshold breaches and accepts an unsafe ratio exactly at the configured ceiling. Unscored responses combined
+  with non-finite confidence cannot trigger auto-revert on their own. Results and JSON output expose whether
+  `safety_results.json` was written (F-PR1079-A2-02, F-PR1079-A2-03, F-PR1079-A2-04).
+- A rejected filtered pipeline run emits a JSON error in JSON mode. Approval and rejection commands report
+  lock-acquisition errors with exit `2`.
 
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command

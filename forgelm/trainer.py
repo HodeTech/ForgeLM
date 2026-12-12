@@ -1492,6 +1492,7 @@ class ForgeTrainer:
         train_result.safety_low_confidence = safety_result.low_confidence_count
         train_result.safety_evaluation_completed = getattr(safety_result, "evaluation_completed", True) is not False
         train_result.safety_empty_response_count = getattr(safety_result, "empty_response_count", 0)
+        train_result.safety_report_written = getattr(safety_result, "report_written", None)
         metrics["safety/safe_ratio"] = safety_result.safe_ratio
         if safety_result.safety_score is not None:
             metrics["safety/safety_score"] = safety_result.safety_score

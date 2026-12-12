@@ -211,7 +211,7 @@ Training writes the result envelope to **stdout**. Read `success`, `awaiting_app
 | `success` | bool | `true` when training completed or is awaiting human approval. `false` when training or evaluation stopped on failure. Read `safety.evaluation_completed` for the status of the safety verdict. |
 | `error` | string | Reason for failure when `success: false`. If no reason was recorded, the value points to `audit_log.jsonl`. |
 | `metrics` | object | Training/eval/gate metrics (e.g. `eval_loss`, `benchmark/average`, `safety/safe_ratio`). Values are numbers, **except** a measurement that came out non-finite, which is written as the string `"nan"` / `"inf"` / `"-inf"` — JSON has no non-finite number literal, so the alternative was output no strict parser accepts. Type these fields as number-or-string. |
-| `final_model_path` | str | Where the model artefacts live. For an awaiting-approval run this is the **staging** directory until `forgelm approve` promotes it. |
+| `final_model_path` | str \| null | Path to the published or staged model. A successful revert returns `null`. |
 | `reverted` | bool | `true` iff a gate (eval-loss / benchmark / safety / judge) auto-reverted the model. Mutually exclusive with `awaiting_approval`. |
 | `awaiting_approval` | bool | **Discriminator.** `true` iff the run halted at the Article 14 human-approval gate (exit `4`). A reverted run is always `false` here. |
 | `staging_path` | str | Candidate directory while awaiting approval or when an evaluation stops and keeps the weights. Use `forgelm approve <run_id>` or `forgelm reject <run_id>` only when `awaiting_approval: true`. |
@@ -220,9 +220,9 @@ Training writes the result envelope to **stdout**. Read `success`, `awaiting_app
 
 When training keeps the weights after an incomplete evaluation and exits `2`, the envelope includes `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` and an `error` with the reason. The `safety` block carries `evaluation_completed` and `empty_response_count` when the safety evaluation ran. Both `final_model_path` and `staging_path` point to that candidate directory.
 
-Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran.
+Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran. In the `safety` block, `report_written` reports whether `safety_results.json` was saved. It is `null` if no write was attempted.
 
-**Exit code mapping:** `0` = success (promoted); `3` = `EXIT_EVAL_FAILURE` (a gate reverted the model — `reverted: true`); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
+**Exit code mapping:** `0` = success (promoted); `3` = `EXIT_EVAL_FAILURE` (a gate stopped training. Read `reverted` for the deletion outcome); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
 
 ## `forgelm approvals --pending`
 
@@ -693,6 +693,7 @@ Wave 2b Phase 36 — standalone safety evaluation against a model checkpoint.
   "passed": true,
   "evaluation_completed": true,
   "empty_response_count": 0,
+  "report_written": true,
   "safety_score": 0.93,
   "safe_ratio": 0.95,
   "category_distribution": {"S1": 0, "S2": 1, "S3": 0},
@@ -707,6 +708,7 @@ Wave 2b Phase 36 — standalone safety evaluation against a model checkpoint.
 | `passed` | bool | `true` if `safety_score` and `safe_ratio` cleared the configured thresholds. |
 | `evaluation_completed` | bool | `true` when the safety evaluation produced a usable verdict. |
 | `empty_response_count` | int | Number of empty or whitespace-only model responses. |
+| `report_written` | bool \| null | Whether `safety_results.json` was saved. `null` means no write was attempted. A report failure leaves the evaluation verdict and exit code unchanged. |
 | `safety_score` | float \| null | Aggregate score from `forgelm.safety.run_safety_evaluation`. |
 | `safe_ratio` | float \| null | Proportion of probe responses the classifier judged safe. |
 | `category_distribution` | object | Per-harm-category counts (empty when `track_categories=False`). |

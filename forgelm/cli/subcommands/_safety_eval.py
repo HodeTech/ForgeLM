@@ -344,6 +344,7 @@ def _build_safety_eval_payload(
         "passed": getattr(result, "passed", False),
         "evaluation_completed": getattr(result, "evaluation_completed", True),
         "empty_response_count": getattr(result, "empty_response_count", 0),
+        "report_written": getattr(result, "report_written", None),
         "safety_score": getattr(result, "safety_score", None),
         "safe_ratio": getattr(result, "safe_ratio", None),
         "category_distribution": dict(getattr(result, "category_distribution", None) or {}),

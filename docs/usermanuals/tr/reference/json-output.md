@@ -212,7 +212,7 @@ Eğitim sonuç zarfını **stdout** akışına yazar. `success`, `awaiting_appro
 | `success` | bool | Koşu tamamlandıysa veya insan onayı için bekliyorsa `true`. Eğitim ya da değerlendirme başarısız olursa `false`. Güvenlik kararının durumunu `safety.evaluation_completed` alanından okuyun. |
 | `error` | string | `success: false` olduğunda başarısızlığın gerekçesi. Bir gerekçe kaydedilmediyse `audit_log.jsonl` dosyasına yönlendirir. |
 | `metrics` | object | Eğitim/eval/gate metrikleri (ör. `eval_loss`, `benchmark/average`, `safety/safe_ratio`). Değerler sayıdır; **istisna**, sonlu çıkmayan bir ölçüm `"nan"` / `"inf"` / `"-inf"` string'i olarak yazılır — JSON'da sonlu olmayan sayı literali yoktur, alternatifi hiçbir katı ayrıştırıcının kabul etmediği bir çıktıydı. Bu alanları sayı-veya-string olarak tipleyin. |
-| `final_model_path` | str | Model artefactlarının yaşadığı yer. Onay-bekleyen bir çalışma için bu, `forgelm approve` promote edene kadar **staging** dizinidir. |
+| `final_model_path` | str \| null | Yayınlanan veya staging dizininde tutulan modelin yolu. Başarılı bir geri alma `null` döndürür. |
 | `reverted` | bool | Bir gate (eval-loss / benchmark / safety / judge) modeli auto-revert ettiyse `true`. `awaiting_approval` ile karşılıklı dışlayıcıdır. |
 | `awaiting_approval` | bool | **Discriminator.** Çalışma Article 14 insan-onay gate'inde durakladıysa (exit `4`) `true`. Revert edilmiş bir çalışma burada her zaman `false`'tur. |
 | `staging_path` | str | Onay bekleyen veya değerlendirme durduğunda korunan adayın dizini. Yalnızca `awaiting_approval: true` iken `forgelm approve <run_id>` veya `forgelm reject <run_id>` kullanın. |
@@ -221,9 +221,9 @@ Eğitim sonuç zarfını **stdout** akışına yazar. `success`, `awaiting_appro
 
 Eğitim tamamlanamayan değerlendirme sonrasında ağırlıkları koruyup `2` koduyla çıktığında JSON zarfında `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` ve gerekçeyi içeren `error` yer alır. Güvenlik değerlendirmesi çalıştıysa `safety` bloğunda `evaluation_completed` ve `empty_response_count` alanları bulunur. Bu durumda `final_model_path` ve `staging_path` aynı aday dizinini gösterir.
 
-Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir.
+Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir. `safety` bloğundaki `report_written` alanı, `safety_results.json` dosyasının kaydedilip kaydedilmediğini gösterir. Yazma denenmediyse değer `null` olur.
 
-**Exit code mapping:** `0` = başarı (promote edildi); `3` = `EXIT_EVAL_FAILURE` (bir gate modeli revert etti — `reverted: true`); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
+**Exit code mapping:** `0` = başarı (promote edildi); `3` = `EXIT_EVAL_FAILURE` (bir kapı eğitimi durdurdu. Silme sonucunu `reverted` alanından okuyun); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
 
 ## `forgelm approvals --pending`
 
@@ -698,6 +698,7 @@ Wave 2b Phase 36 — bir model checkpoint'ine karşı standalone safety evaluati
   "passed": true,
   "evaluation_completed": true,
   "empty_response_count": 0,
+  "report_written": true,
   "safety_score": 0.93,
   "safe_ratio": 0.95,
   "category_distribution": {"S1": 0, "S2": 1, "S3": 0},
@@ -712,6 +713,7 @@ Wave 2b Phase 36 — bir model checkpoint'ine karşı standalone safety evaluati
 | `passed` | bool | `safety_score` ve `safe_ratio` configured threshold'ları geçtiyse `true`. |
 | `evaluation_completed` | bool | Güvenlik değerlendirmesi kullanılabilir bir karar ürettiyse `true`. |
 | `empty_response_count` | int | Modelin boş veya yalnızca boşluk içeren yanıtlarının sayısı. |
+| `report_written` | bool \| null | `safety_results.json` dosyasının kaydedilip kaydedilmediği. `null`, yazmanın denenmediği anlamına gelir. Rapor yazılamazsa değerlendirme kararı ve çıkış kodu değişmez. |
 | `safety_score` | float \| null | `forgelm.safety.run_safety_evaluation`'dan agregate skor. |
 | `safe_ratio` | float \| null | Sınıflandırıcının güvenli saydığı probe yanıtlarının oranı. |
 | `category_distribution` | object | Per-harm-category sayımları (`track_categories=False` ise boş). |

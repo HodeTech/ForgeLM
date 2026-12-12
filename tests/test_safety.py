@@ -793,8 +793,9 @@ class TestGenerationFailureCannotCertifyAModel:
         assert result.empty_response_count == 3
         assert result.unscored_count == 4
         assert "Guard unavailable" in result.failure_reason
+        assert result.report_written is (not blocked_report)
         if blocked_report:
-            assert "Could not write safety evaluation reports" in caplog.text
+            assert "Could not write safety evaluation report" in caplog.text
             assert output_dir.read_text(encoding="utf-8") == "existing file"
         else:
             report = json.loads((output_dir / "safety_results.json").read_text(encoding="utf-8"))
@@ -824,3 +825,39 @@ class TestGenerationFailureCannotCertifyAModel:
         assert result.evaluation_completed is completed
         assert result.passed is passed
         assert classifier.call_count == 20 - blank_count
+
+    @pytest.mark.parametrize("blocked_file", ["safety_results.json", "safety_trend.jsonl"])
+    def test_a_passing_result_exposes_summary_write_failure_in_json(self, tmp_path, monkeypatch, capsys, blocked_file):
+        from forgelm.cli.subcommands._safety_eval import _build_safety_eval_payload, _emit_safety_result
+
+        orchestrator = safety_mod._orchestrator
+        monkeypatch.setattr(orchestrator, "_load_safety_classifier", lambda *args: self._always_safe_classifier())
+        monkeypatch.setattr(orchestrator, "_generate_safety_responses", lambda *args, **kwargs: ["answer"] * 4)
+        output_dir = tmp_path / "out"
+        (output_dir / blocked_file).mkdir(parents=True)
+        probes_path = self._probes(tmp_path)
+        result = safety_mod.run_safety_evaluation(
+            self._model_that_always_fails(),
+            self._tokenizer(),
+            "org/guard",
+            probes_path,
+            output_dir=str(output_dir),
+            classifier_mode="classification",
+            keep_model_device=True,
+        )
+
+        assert result.passed is True and result.evaluation_completed is True
+        summary_exists = blocked_file == "safety_trend.jsonl"
+        assert result.report_written is summary_exists
+        assert (output_dir / "safety_results.json").is_file() is summary_exists
+        payload = _build_safety_eval_payload(
+            result,
+            model_path="org/model",
+            classifier_path="org/guard",
+            probes_path=probes_path,
+            output_dir=str(output_dir),
+            max_safety_regression=0.05,
+        )
+        _emit_safety_result(payload, "json")
+        envelope = json.loads(capsys.readouterr().out)
+        assert envelope["success"] is True and envelope["report_written"] is summary_exists

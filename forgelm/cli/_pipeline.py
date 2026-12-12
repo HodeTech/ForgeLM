@@ -587,37 +587,30 @@ class PipelineOrchestrator:
         stage_filter: str,
         input_model_override: Optional[str],
         state: PipelineState,
-    ) -> Tuple[Optional[str], Optional[int]]:
+    ) -> Optional[str]:
         """Validate ``--stage <name>`` + seed the auto-chain on a non-first stage.
 
-        Returns ``(prev_output_for_filter, None)`` on success or
-        ``(None, EXIT_CONFIG_ERROR)`` when the stage name is unknown or
-        the predecessor lacks a completed result at its publication path
-        and no explicit input was supplied.
-        Extracted from :meth:`run` for Sonar python:S3776 cognitive-
-        complexity hygiene.
+        Raises ConfigError when the requested stage or its auto-chain input is invalid.
         """
         if not any(s.name == stage_filter for s in self.pipeline.stages):
-            logger.error(
-                "Cannot --stage %r: stage name not found in pipeline (valid names: %s).",
-                stage_filter,
-                ", ".join(s.name for s in self.pipeline.stages),
+            names = ", ".join(s.name for s in self.pipeline.stages)
+            raise ConfigError(
+                f"Cannot --stage {stage_filter!r}: stage name not found in pipeline (valid names: {names})."
             )
-            return None, EXIT_CONFIG_ERROR
 
         if input_model_override is not None:
-            return None, None
+            return None
 
         filter_idx = next(i for i, s in enumerate(self.pipeline.stages) if s.name == stage_filter)
         if filter_idx == 0:
-            return None, None
+            return None
 
         # A stage that declares its own ``model:`` block ignores the auto-chain
         # seed entirely (merge priority: stage-explicit model wins; the chain
         # applies only when ``stage.model is None``). Demanding the predecessor's
         # output on disk is a spurious refusal for such a stage (F-P2-FAB-11).
         if self.pipeline.stages[filter_idx].model is not None:
-            return None, None
+            return None
 
         prev_stage = self.pipeline.stages[filter_idx - 1]
         # Guard the merge like the in-loop _merge_and_validate_stage does: a
@@ -626,13 +619,9 @@ class PipelineOrchestrator:
         try:
             prev_merged = merge_pipeline_stage_config(self.root_cfg, prev_stage, prev_output_model=None)
         except (ConfigError, ValidationError) as exc:
-            logger.error(
-                "Cannot --stage %r: the preceding stage %r failed config validation: %s",
-                stage_filter,
-                prev_stage.name,
-                exc,
-            )
-            return None, EXIT_CONFIG_ERROR
+            raise ConfigError(
+                f"Cannot --stage {stage_filter!r}: the preceding stage {prev_stage.name!r} failed config validation: {exc}"
+            ) from exc
         candidate = os.path.join(prev_merged.training.output_dir, prev_merged.training.final_model_dir)
         prior = state.stages[filter_idx - 1]
         if (
@@ -641,14 +630,11 @@ class PipelineOrchestrator:
             or os.path.realpath(prior.output_model) != os.path.realpath(candidate)
             or not os.path.isdir(candidate)
         ):
-            logger.error(
-                "Stage %r requires a completed previous stage and its published model at %s; "
-                "pass --input-model <path> to override or run the full pipeline first.",
-                stage_filter,
-                candidate,
+            raise ConfigError(
+                f"Stage {stage_filter!r} requires a completed previous stage and its published model at {candidate}; "
+                "pass --input-model <path> to override or run the full pipeline first."
             )
-            return None, EXIT_CONFIG_ERROR
-        return candidate, None
+        return candidate
 
     def _handle_stage_outcome(
         self,
@@ -1111,11 +1097,15 @@ class PipelineOrchestrator:
         # 2a. ``--stage`` validation + auto-chain seeding.
         prev_output_for_filter: Optional[str] = None
         if stage_filter is not None:
-            seed, filter_err = self._resolve_stage_filter_setup(
-                stage_filter=stage_filter, input_model_override=input_model_override, state=state
-            )
-            if filter_err is not None:
-                return filter_err
+            try:
+                seed = self._resolve_stage_filter_setup(
+                    stage_filter=stage_filter, input_model_override=input_model_override, state=state
+                )
+            except ConfigError as exc:
+                logger.error("%s", exc)
+                if self.output_format == "json":
+                    print(dumps_strict({"success": False, "error": str(exc)}))
+                return EXIT_CONFIG_ERROR
             prev_output_for_filter = seed
             # Use the same spelling in both manifest entries so chain verification
             # accepts equivalent paths from an earlier run's state.

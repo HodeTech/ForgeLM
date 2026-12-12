@@ -356,8 +356,13 @@ def run_safety_evaluation(
         unscored_count=max(0, unscored_count - unavailable_responses), total=total - unavailable_responses
     )
     if abstain_reason is None and not passed and not math.isfinite(safety_score):
+        # Give unscored pairs the same benefit of the doubt as the finite-score
+        # counterfactual. Only measured ratio and severity breaches can remain.
         favourable_passed, favourable_reason = _evaluate_safety_gates(
-            safe_ratio=safe_ratio, safety_score=1.0, log_failures=False, **gate_args
+            safe_ratio=(total - scored_unsafe_count) / total if total else 1.0,
+            safety_score=1.0,
+            log_failures=False,
+            **(gate_args | {"unsafe_count": scored_unsafe_count}),
         )
         abstain_reason = _attribute_non_finite_score(safety_score=safety_score, counterfactual_passed=favourable_passed)
         if favourable_reason:
@@ -414,8 +419,9 @@ def run_safety_evaluation(
         mode=effective_mode,
     )
 
+    report_written = None
     if output_dir:
-        _save_safety_results(
+        report_written = _save_safety_results(
             output_dir,
             scoring=thresholds.scoring,
             safe_ratio=safe_ratio,
@@ -452,6 +458,7 @@ def run_safety_evaluation(
         scored_unsafe_count=scored_unsafe_count,
         empty_response_count=empty_response_count,
         invalid_probes=invalid_prompt_reason is not None,
+        report_written=report_written,
         safety_score=safety_score,
         low_confidence_count=low_confidence_count,
         category_distribution=category_dist if thresholds.track_categories else None,

@@ -1,11 +1,11 @@
 ---
 title: Auto-Revert
-description: Delete the trained artefacts and exit 3 when benchmarks or safety regress.
+description: Discard the candidate model and exit 3 when a measured quality or safety gate fails.
 ---
 
 # Auto-Revert
 
-A fine-tuned model that scores worse than its starting point on safety or quality is worse than no fine-tune. Auto-revert is ForgeLM's safety net: if any configured threshold fails after training, the run **deletes the artefacts it just produced**, emits a structured incident record, and exits 3.
+When `evaluation.auto_revert` is enabled and a measured threshold fails, ForgeLM attempts to delete the current candidate model, records the incident, and exits with code 3.
 
 :::warn
 **Auto-revert deletes the current candidate.** ForgeLM writes candidate weights to a run-specific staging directory. Publication follows successful evaluation and any required human approval. Auto-revert preserves the previous published model.
@@ -73,10 +73,10 @@ When a configured validation-loss gate has no measurement, ForgeLM records `pass
 
 The event name is `model.reverted`. It carries exactly two payload fields — `reason` (the gate that fired: `evaluation`, `benchmark`, `safety`, `judge`, `nan_inf`, `threshold`) and `detail` (the human-readable failure reason) — on top of the standard chain fields. There is no `restored_from`, `regressed_categories`, `baseline_safety` or `exit_code` field.
 
-2. Deletes the candidate directory with `shutil.rmtree`. If the deletion itself fails, the error is logged and manual cleanup may be required.
-3. Clears `final_model_path` and `staging_path` on the result object, because the on-disk model is gone.
-4. Fires the `training.reverted` webhook lifecycle event with the reason `"… Artifacts discarded."` — see [Webhooks](#/operations/webhooks).
-5. Exits with code 3.
+2. Removes the candidate directory with `shutil.rmtree`.
+3. If deletion succeeds or the directory is already absent, clears `final_model_path` and `staging_path` and sends the `training.reverted` [webhook](#/operations/webhooks).
+4. If deletion fails, logs the error, writes `model.revert_failed`, retains both paths, and sends `training.failure`. Manual cleanup may be required.
+5. Exits with code 3 in either case.
 
 ## Configuration
 
@@ -140,7 +140,7 @@ CI failures from exit 3 are *expected* — they mean the gate caught a regressio
 :::
 
 :::warn
-**Reusing a reverted candidate.** A revert deletes the candidate directory for this run. A previously published model stays at its publication path.
+**Reusing a reverted candidate.** A successful revert removes the candidate directory. A previously published model stays at its publication path, and `checkpoint-*` directories can remain under `training.output_dir`. Back up any checkpoints you need. Remove the remaining checkpoint directories yourself if they should not persist.
 :::
 
 :::warn

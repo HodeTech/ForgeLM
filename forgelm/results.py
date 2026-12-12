@@ -54,3 +54,4 @@ class TrainResult:
     evaluation_incomplete: bool = False
     safety_evaluation_completed: Optional[bool] = None
     safety_empty_response_count: int = 0
+    safety_report_written: Optional[bool] = None

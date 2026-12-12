@@ -92,7 +92,8 @@
         "config_hash",
         "evaluation_incomplete",
         "safety_evaluation_completed",
-        "safety_empty_response_count"
+        "safety_empty_response_count",
+        "safety_report_written"
       ],
       "kind": "dataclass"
     },

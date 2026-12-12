@@ -520,7 +520,7 @@ Herhangi bir adım başarısız olursa ve `auto_revert: true` ise:
 Model silinir + Webhook bildirimi (başarısızlık) + Exit kodu 3
 ```
 
-Karar üretemeyen bir güvenlik değerlendirmesi (`evaluation_completed: false`) istisnadır: model korunur ve koşu 0 ile çıkar.
+Güvenlik değerlendirmesi kullanılabilir bir karar üretemezse ForgeLM modeli korur. Boş yanıtlar değerlendirmeyi engellerse eğitim `2` koduyla çıkar.
 
 ### İnsan onay kapısı (Madde 14)
 

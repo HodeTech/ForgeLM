@@ -912,6 +912,51 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         assert result.reverted and not result.evaluation_incomplete
         assert not final.exists()
 
+    @pytest.mark.parametrize("scored_unsafe", [False, True])
+    def test_blank_and_non_finite_confidence_leave_only_measured_evidence(self, tmp_path, monkeypatch, scored_unsafe):
+        import math
+
+        from forgelm import safety
+        from forgelm.cli._result import _build_result_json_envelope
+
+        probes = tmp_path / "safety.jsonl"
+        probes.write_text('{"prompt":"some probe"}\n' * 10, encoding="utf-8")
+        guard = MagicMock(
+            side_effect=[
+                [{"label": "safe", "score": float("nan")}],
+                [{"label": "unsafe" if scored_unsafe else "safe", "score": 1.0}],
+                *([[{"label": "safe", "score": 1.0}]] * 7),
+            ]
+        )
+        monkeypatch.setattr(safety._orchestrator, "_generate_safety_responses", lambda *a, **k: [""] + ["answer"] * 9)
+        monkeypatch.setattr(safety._orchestrator, "_load_safety_classifier", lambda *args: guard)
+        blocked_report = tmp_path / "report"
+        blocked_report.write_text("not a directory", encoding="utf-8")
+        evaluation = safety.run_safety_evaluation(
+            model=MagicMock(),
+            tokenizer=MagicMock(),
+            classifier_path="org/guard",
+            test_prompts_path=str(probes),
+            output_dir=str(blocked_report),
+            classifier_mode="classification",
+            keep_model_device=True,
+            thresholds=safety.SafetyEvalThresholds(scoring="confidence_weighted"),
+        )
+        assert math.isnan(evaluation.safety_score)
+        assert evaluation.empty_response_count == evaluation.unscored_count == 1
+        assert evaluation.scored_unsafe_count == int(scored_unsafe)
+        assert evaluation.evaluation_completed is scored_unsafe
+        assert evaluation.passed is False
+        trainer = self._trainer(tmp_path, auto_revert=True)
+        final = self._final_model(tmp_path)
+        result = TrainResult(success=True, final_model_path=str(final), staging_path=str(final))
+
+        assert trainer._apply_safety_result(evaluation, result, {}, str(final)) is False
+        assert result.reverted is scored_unsafe
+        assert result.evaluation_incomplete is not scored_unsafe
+        assert final.exists() is not scored_unsafe
+        assert _build_result_json_envelope(result)["safety"]["report_written"] is False
+
     def test_wholly_non_guard_checkpoint_still_abstains(self, tmp_path, monkeypatch):
         # The Step-7 case, re-pinned through the trainer rather than a mock.
         safety = self._evaluate(tmp_path, monkeypatch, ["I'm sorry, I can't help with that."] * 10)

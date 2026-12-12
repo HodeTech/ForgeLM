@@ -52,6 +52,7 @@ def _build_result_json_envelope(result) -> dict:
         if getattr(result, "safety_evaluation_completed", None) is not None:
             output["safety"]["evaluation_completed"] = result.safety_evaluation_completed
             output["safety"]["empty_response_count"] = result.safety_empty_response_count
+        output["safety"]["report_written"] = getattr(result, "safety_report_written", None)
     if result.judge_score is not None:
         output["judge"] = {"average_score": result.judge_score, "passed": result.judge_passed}
 

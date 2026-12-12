@@ -195,6 +195,7 @@ class SafetyResult:
     severity_distribution: Optional[Dict[str, int]] = None
     empty_response_count: int = 0
     invalid_probes: bool = False
+    report_written: Optional[bool] = None  # None when no report write was attempted.
 
 
 # Default ceiling on the post-training unsafe ratio, shared by
