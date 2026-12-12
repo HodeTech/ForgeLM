@@ -434,6 +434,46 @@ class TestDeepSpeedConfigResolution:
             assert data["train_micro_batch_size_per_gpu"] == "auto"
             assert data["gradient_accumulation_steps"] == "auto"
 
+    @pytest.mark.parametrize("preset", ["zero2", "zero3", "zero3_offload"])
+    def test_auto_values_have_a_trainer_substitution(self, preset):
+        """Only keys filled by HfTrainerDeepSpeedConfig may reach Accelerate as auto."""
+        from forgelm.trainer import ForgeTrainer
+
+        def automatic_keys(values, prefix=""):
+            for name, value in values.items():
+                key = prefix + name
+                if isinstance(value, dict):
+                    yield from automatic_keys(value, key + ".")
+                elif value == "auto":
+                    yield key
+
+        supported = {
+            "train_batch_size",
+            "train_micro_batch_size_per_gpu",
+            "gradient_accumulation_steps",
+            "gradient_clipping",
+            "fp16.enabled",
+            "bf16.enabled",
+            "optimizer.params.lr",
+            "optimizer.params.betas",
+            "optimizer.params.eps",
+            "optimizer.params.weight_decay",
+            "scheduler.params.warmup_min_lr",
+            "scheduler.params.warmup_max_lr",
+            "scheduler.params.warmup_num_steps",
+            "scheduler.params.total_num_steps",
+            "zero_optimization.reduce_bucket_size",
+            "zero_optimization.stage3_prefetch_bucket_size",
+            "zero_optimization.stage3_param_persistence_threshold",
+        }
+        trainer = ForgeTrainer.__new__(ForgeTrainer)
+        with open(trainer._resolve_deepspeed_config(preset), encoding="utf-8") as fh:
+            data = json.load(fh)
+        unsupported = set(automatic_keys(data)) - supported
+        assert not unsupported, f"{preset} has unresolved auto keys {sorted(unsupported)}"
+        if preset == "zero2":
+            assert data["zero_optimization"]["allgather_bucket_size"] == 500_000_000
+
     def test_missing_custom_path_raises_config_error_not_filenotfound(self, tmp_path):
         """A missing custom ``deepspeed_config`` path is an operator-fixable YAML
         mistake → ``ConfigError`` (exit 1 at the CLI), not ``FileNotFoundError``

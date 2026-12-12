@@ -57,10 +57,6 @@ yapılandırma hatasıyla (exit 1) başarısız olur. Deponun `configs/deepspeed
 (çalışma dizinindeki bir `configs/deepspeed/` dizinine ya da `deepspeed_config`'i yoluna yönelttiğiniz herhangi bir yere)
 veya kendinizinkini yazın.
 
-**Bilinen sorun ([#410](https://github.com/HodeTech/ForgeLM/issues/410)):** `deepspeed_config` ayarlanmadığında da
-kullanılan `zero2` ön ayarı `allgather_bucket_size` değerini `"auto"` yapar; transformers'ın DeepSpeed entegrasyonu bu
-değeri doldurmaz, bu yüzden onunla bir ZeRO-2 koşusu durur. Düzelene kadar kendi ZeRO-2 JSON'unuzu kullanın.
-
 ### Ön Ayarlar (Presets)
 
 | Ön Ayar | ZeRO Aşaması | Offload | En Uygun |

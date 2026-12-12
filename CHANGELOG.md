@@ -22,6 +22,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- The default DeepSpeed ZeRO-2 preset now uses a numeric all-gather bucket size so Accelerate can finish startup (#410, CR-A16-007).
+
 - Offline training skips webhooks and rejects API teachers, API judges, W&B and MLflow before dispatch.
   Cached snapshots and prepared datasets apply to individual offline stages and benchmark tasks.
   Approval notifications use the selected candidate’s own report.

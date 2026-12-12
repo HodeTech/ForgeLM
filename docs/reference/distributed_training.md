@@ -57,10 +57,6 @@ so there a preset name fails with a configuration error (exit 1). Copy the JSON 
 `configs/deepspeed/` folder (into a `configs/deepspeed/` directory in the working directory, or anywhere if you point
 `deepspeed_config` at the path), or write your own.
 
-**Known issue ([#410](https://github.com/HodeTech/ForgeLM/issues/410)):** the `zero2` preset, which is also used when
-`deepspeed_config` is unset, sets `allgather_bucket_size` to `"auto"`, a value transformers' DeepSpeed integration does
-not fill in, so a ZeRO-2 run with it aborts. Use your own ZeRO-2 JSON until that is fixed.
-
 ### Presets
 
 | Preset | ZeRO Stage | Offload | Best For |
