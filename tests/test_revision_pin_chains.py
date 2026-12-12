@@ -1005,6 +1005,12 @@ def test_library_offline_reaches_auxiliary_checkpoints_without_cli(tmp_path, mon
     else:
         loader = hf.AutoModelForSequenceClassification if role == "reward" else hf.AutoModelForCausalLM
         calls = [hf.AutoTokenizer.from_pretrained, loader.from_pretrained]
+    model_kwargs = calls[-1].call_args.kwargs
+    if role == "classification":
+        model_kwargs = model_kwargs["model_kwargs"]
+    assert model_kwargs["adapter_kwargs"]["local_files_only"] is True
+    if role in {"judge", "teacher", "reward"}:
+        assert model_kwargs["adapter_kwargs"]["revision"] == SHA
     for call in calls:
         assert call.call_args.kwargs["local_files_only"] is True
         assert call.call_args.kwargs["revision"] == SHA

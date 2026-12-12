@@ -305,6 +305,7 @@ class TestWithSlidingWindow:
     def test_qwen2_loads_local_weights_with_documented_scaling(self, tmp_path, scaling):
         import torch
         from transformers import AutoModelForCausalLM
+        from transformers.models.auto import auto_factory
 
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(123)
@@ -316,7 +317,11 @@ class TestWithSlidingWindow:
             )
             kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
             assert kwargs["local_files_only"] is True
-            model = AutoModelForCausalLM.from_pretrained(tmp_path, **kwargs)
+            with patch.object(
+                auto_factory, "find_adapter_config_file", wraps=auto_factory.find_adapter_config_file
+            ) as probe:
+                model = AutoModelForCausalLM.from_pretrained(tmp_path, **kwargs)
+            assert probe.call_args.kwargs["local_files_only"] is True
             params = model.config.rope_parameters
             assert params["rope_type"] == scaling.get("type", scaling.get("rope_type"))
             assert params["rope_theta"] == original.rope_parameters["rope_theta"]

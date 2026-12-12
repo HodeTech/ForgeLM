@@ -291,7 +291,13 @@ class SyntheticDataGenerator:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
-        from .model import ROLE_TEACHER_MODEL, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
+        from .model import (
+            ROLE_TEACHER_MODEL,
+            _model_cache_kwargs,
+            _offline_load_kwargs,
+            prepare_revision_pin,
+            record_loaded_revision,
+        )
 
         logger.info("Loading local teacher model: %s", self.synth_cfg.teacher_model)
         offline = getattr(getattr(self.config, "model", None), "offline", False) is True
@@ -316,7 +322,7 @@ class SyntheticDataGenerator:
             device_map="auto" if torch.cuda.is_available() else None,
             trust_remote_code=False,
             revision=pin,
-            **cache,
+            **_model_cache_kwargs(cache, pin),
         )
         record_loaded_revision(revision_record)
         self._teacher = (model, tokenizer)

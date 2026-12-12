@@ -500,7 +500,7 @@ def _load_local_judge(
     """
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from .model import _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
+    from .model import _model_cache_kwargs, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
 
     logger.info("Loading local judge model: %s", judge_model)
     pin, revision_record = prepare_revision_pin(
@@ -513,7 +513,7 @@ def _load_local_judge(
     # architecture should fork and pre-convert.
     tok = AutoTokenizer.from_pretrained(judge_model, trust_remote_code=False, revision=pin, **cache)
     mdl = AutoModelForCausalLM.from_pretrained(
-        judge_model, device_map="auto", trust_remote_code=False, revision=pin, **cache
+        judge_model, device_map="auto", trust_remote_code=False, revision=pin, **_model_cache_kwargs(cache, pin)
     )
     record_loaded_revision(revision_record)
     return mdl, tok

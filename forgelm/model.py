@@ -98,6 +98,16 @@ def _offline_load_kwargs(offline: bool = False) -> Dict[str, bool]:
     return {"local_files_only": True} if offline or _hf_offline_mode() else {}
 
 
+def _model_cache_kwargs(cache: Dict[str, bool], revision: Optional[str]) -> Dict[str, Any]:
+    """Transformers probes adapter_config.json separately using only adapter_kwargs."""
+    if not cache:
+        return {}
+    adapter: Dict[str, Any] = dict(cache)
+    if revision is not None:
+        adapter["revision"] = revision
+    return {**cache, "adapter_kwargs": adapter}
+
+
 def _cached_adapter_path(path: str, *, offline: bool) -> str:
     """Resolve cached adapter files locally before PEFT can probe the Hub."""
     if not offline:
@@ -661,7 +671,11 @@ def _build_model_kwargs(config: Any, trust_remote_code: bool, revision: Optional
     is_distributed = bool(dist_cfg and dist_cfg.strategy)
 
     offline = getattr(config.model, "offline", False) is True
-    kwargs: dict = {"trust_remote_code": trust_remote_code, "revision": revision, **_offline_load_kwargs(offline)}
+    kwargs: dict = {
+        "trust_remote_code": trust_remote_code,
+        "revision": revision,
+        **_model_cache_kwargs(_offline_load_kwargs(offline), revision),
+    }
     device_map = _device_map_for(config, is_distributed)
     if device_map is not None:
         kwargs["device_map"] = device_map

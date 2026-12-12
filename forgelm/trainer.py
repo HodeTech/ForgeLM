@@ -1119,7 +1119,7 @@ class ForgeTrainer:
         from transformers import AutoModelForSequenceClassification
         from transformers import AutoTokenizer as _AutoTok
 
-        from .model import _offline_load_kwargs, _resolve_bnb_compute_dtype, prepare_revision_pin
+        from .model import _model_cache_kwargs, _offline_load_kwargs, _resolve_bnb_compute_dtype, prepare_revision_pin
         from .model import record_loaded_revision as _record_revision
 
         _rw_pin, _rw_revision_record = prepare_revision_pin(
@@ -1154,7 +1154,7 @@ class ForgeTrainer:
             trust_remote_code=False,
             dtype=_rw_dtype,
             revision=_rw_pin,
-            **cache,
+            **_model_cache_kwargs(cache, _rw_pin),
         )
         _record_revision(_rw_revision_record)
 
