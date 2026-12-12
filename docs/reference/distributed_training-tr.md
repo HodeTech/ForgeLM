@@ -54,6 +54,11 @@ ForgeLM'in wheel paketinde ve Docker derlemesinde üç ön ayar bulunur. `strate
 Özel ayarlar için JSON dosyasının yolunu açıkça belirtin. ForgeLM yalnızca pakette ilgili dosya eksikse
 çalışma dizinindeki `configs/deepspeed/<ad>.json` dosyasına bakar ve o dosyayı kullanırsa uyarı verir.
 
+Yükseltme sırasında eski `configs/deepspeed/zero2.json`, `configs/deepspeed/zero3.json` ve
+`configs/deepspeed/zero3_offload.json` yollarını sırasıyla `zero2`, `zero3` ve `zero3_offload` ile değiştirin.
+Bu yollarda dosya yoksa ForgeLM uyarı vererek paketteki ön ayarı kullanır. Açıkça seçilen mevcut dosya
+önceliklidir. Geçersiz JSON, `NaN` ve sonsuz sayılar yapılandırma hatasıdır.
+
 Modeli yüklemeden önce dosyanın bulunabildiğini ve JSON yapısını `python -m forgelm --config my_config.yaml --dry-run`
 ile denetleyin. Eğitim için Windows dışındaki desteklenen bir sistemde `distributed` ek paketiyle DeepSpeed kurun.
 
@@ -211,11 +216,10 @@ torchrun \
 ## Docker + Çoklu GPU
 
 ```bash
-docker run --gpus all \
-  -v $(pwd)/my_config.yaml:/workspace/config.yaml \
-  --shm-size=16g \
-  forgelm:full \
-  torchrun --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
+docker build --build-arg INSTALL_DISTRIBUTED=true -t forgelm:distributed .
+docker run --rm --gpus all --shm-size=16g --entrypoint torchrun \
+  -v "$PWD:/workspace" forgelm:distributed \
+  --nproc_per_node=4 -m forgelm.cli --config /workspace/my_config.yaml
 ```
 
 > **Not**: `--shm-size=16g` çoklu GPU eğitimi için önemlidir. PyTorch, süreçler arası iletişim için paylaşılan bellek kullanır ve Docker'ın varsayılan paylaşılan belleği (64MB) yetersizdir.

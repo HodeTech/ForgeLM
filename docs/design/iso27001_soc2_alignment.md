@@ -413,7 +413,7 @@ package URLs, available archive hashes and declared license metadata. A missing 
 requires manual review. Check model and dataset terms separately.
 
 After the PyPI job succeeds, `release-sboms` attaches all 12 files to the GitHub Release.
-Earlier releases through `v0.11.1` used temporary Actions artifacts containing the runner's
+Before `v0.5.5` the workflow produced no SBOM. Releases from `v0.5.5` through `v0.11.1` used temporary Actions artifacts containing the runner's
 installed packages, including test tooling. Once these expire, a new installation cannot
 establish what the original runner contained. Follow the [supply-chain guide](../reference/supply_chain_security.md)
 for retrieval and comparison.

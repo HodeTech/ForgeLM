@@ -80,6 +80,13 @@ jobs:
           python -m pip check
           python tools/generate_sbom.py --install-report install-report.json > sbom-${{ matrix.os }}-py${{ matrix.python }}.json
 
+      - name: Smoke-test the recorded base wheel outside the checkout
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          python -I -m forgelm --version
+          python -I -m forgelm --config "$GITHUB_WORKSPACE/config_template.yaml" --dry-run
+
       - name: Install Linux-only extras (qlora, ingestion, eval)
         if: runner.os == 'Linux'
         shell: bash
@@ -174,32 +181,50 @@ jobs:
             done
           done
 
-          if gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | [.name,.state,.size,.id] | @tsv' > assets.tsv; then
-            for file in "${files[@]}"; do
-              name="${file##*/}"
-              while IFS=$'\t' read -r asset state size id; do
-                if [[ "$asset" != "$name" ]]; then
-                  continue
-                fi
-                if [[ "$state" == uploaded ]]; then
-                  gh release download "$TAG" --pattern "$name" --dir existing
-                  cmp "$file" "existing/$name"
-                  continue 2
-                fi
-                # A failed upload can leave a zero-byte starter. Never replace completed evidence.
-                if [[ "$state" != starter || "$size" != 0 || -z "$id" || "$id" == *[!0-9]* ]]; then
-                  echo "Unexpected release asset state for $name" >&2
-                  exit 1
-                fi
-                gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"
-                break
-              done < assets.tsv
-              gh release upload "$TAG" "$file"
-            done
-          else
+          # The tag endpoint hides drafts. A failed list is never evidence of absence.
+          api="repos/$GH_REPO/releases"
+          gh api --paginate --slurp "$api?per_page=100" > releases.json
+          release=$(jq -er --arg tag "$TAG" '
+            if length == 0 or any(.[]; type != "array") then error("Invalid release list") end |
+            [.[][] | select(.tag_name == $tag)] |
+            if length == 0 then "new"
+            elif length == 1 and (.[0].id | type == "number") then .[0].id
+            else error("Ambiguous or invalid release for \($tag)") end' releases.json)
+          if [[ "$release" == new ]]; then
             flags=(--verify-tag --generate-notes --title "$TAG")
             if [[ "${TAG#v}" == *[[:alpha:]]* ]]; then
               flags+=(--prerelease)
             fi
             gh release create "$TAG" "${flags[@]}" "${files[@]}"
+            exit 0
           fi
+
+          # Compare every existing file before the first write, including on a draft.
+          gh api --paginate --slurp "$api/$release/assets?per_page=100" > assets.json
+          : > pending.tsv
+          for file in "${files[@]}"; do
+            name="${file##*/}"
+            asset=$(jq -er --arg name "$name" '
+              if length == 0 or any(.[]; type != "array") then error("Invalid asset list") end |
+              [.[][] | select(.name == $name)] |
+              if length == 0 then "missing"
+              elif length != 1 or (.[0].id | type != "number") then error("Ambiguous asset \($name)")
+              elif .[0].state == "uploaded" then "uploaded:\(.[0].id)"
+              elif .[0].state == "starter" and .[0].size == 0 then "starter:\(.[0].id)"
+              else error("Unexpected asset state for \($name)") end' assets.json)
+            if [[ "$asset" == uploaded:* ]]; then
+              gh api -H 'Accept: application/octet-stream' "$api/assets/${asset#*:}" > existing.json
+              cmp "$file" existing.json
+            else
+              printf '%s\t%s\n' "$name" "$asset" >> pending.tsv
+            fi
+          done
+
+          # Reuse the exact release ID and preserve notes, draft status and completed evidence.
+          while IFS=$'\t' read -r name asset; do
+            if [[ "$asset" == starter:* ]]; then
+              gh api --method DELETE "$api/assets/${asset#*:}"
+            fi
+            gh api --method POST "https://uploads.github.com/$api/$release/assets?name=$name" \
+              -H 'Content-Type: application/json' --input "evidence/$name" --silent
+          done < pending.tsv

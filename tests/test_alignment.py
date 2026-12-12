@@ -4,6 +4,7 @@ import importlib
 import logging
 import sys
 import warnings
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -146,7 +147,7 @@ class TestConfigTemplateAlignment:
             assert cfg.training.trainer_type == "sft"
 
 
-def _tiny_cpu_model(monkeypatch):
+def _tiny_cpu_model(monkeypatch, positions=64):
     import torch
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
@@ -164,7 +165,7 @@ def _tiny_cpu_model(monkeypatch):
     model = GPT2LMHeadModel(
         GPT2Config(
             vocab_size=len(vocab),
-            n_positions=64,
+            n_positions=positions,
             n_embd=8,
             n_layer=1,
             n_head=1,
@@ -174,6 +175,99 @@ def _tiny_cpu_model(monkeypatch):
         )
     )
     return model, tokenizer
+
+
+def _grpo_manual_config(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "docs/usermanuals"
+    examples = [
+        yaml.safe_load(
+            (root / lang / "training/grpo.md").read_text(encoding="utf-8").split("```yaml")[1].split("```")[0]
+        )
+        for lang in ("en", "tr")
+    ]
+    assert examples[0] == examples[1]
+    cfg = ForgeConfig.model_validate(examples[0])
+    cfg.training.output_dir = str(tmp_path)
+    cfg.model.offline = True
+    return cfg
+
+
+def test_grpo_conversation_manual_step_and_effective_governance(tmp_path, monkeypatch):
+    import json
+
+    from datasets import Dataset
+    from peft import LoraConfig, get_peft_model
+
+    from forgelm.results import TrainResult
+    from forgelm.trainer import ForgeTrainer
+
+    cfg = _grpo_manual_config(tmp_path)
+    assert cfg.training.grpo_reward_model is None
+    model, tokenizer = _tiny_cpu_model(monkeypatch)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["c_attn"], task_type="CAUSAL_LM"))
+    tokenizer.chat_template = (
+        "{% for message in messages %}{{ message.content }} {% endfor %}{% if add_generation_prompt %}good{% endif %}"
+    )
+
+    def row(n):
+        return {"prompt": [{"role": "user", "content": "Hello " * n}], "gold_answer": "2"}
+
+    # At the real context boundary keep the prefix and reserve every generated token.
+    limit = model.config.max_position_embeddings - cfg.training.grpo_max_completion_length
+    train = Dataset.from_list([row(limit - 1), row(limit), row(1), row(limit + 1)])
+    wrapper = ForgeTrainer(model, tokenizer, cfg, {"train": train, "validation": train.select([0])})
+    wrapper._build_trainer([])
+    trainer = wrapper.trainer
+    assert len(trainer.train_dataset) == 2
+    assert len(trainer.reward_funcs) == 2
+    assert trainer.train().global_step == 1
+    wrapper._export_compliance_if_needed({}, TrainResult(success=True))
+    gov = json.loads((tmp_path / "compliance/data_governance_report.json").read_text(encoding="utf-8"))
+    assert gov["splits"]["train"]["sample_count"] == 2
+    assert "validation" not in gov["splits"]
+    assert gov["grpo"] == {
+        "input_train_rows": 4,
+        "retained_train_rows": 2,
+        "excluded_train_rows": 2,
+        "input_validation_rows": 1,
+        "validation_used": False,
+    }
+
+
+@pytest.mark.parametrize("case", ["incomplete", "exact", "zero_steps", "no_context"])
+def test_grpo_group_and_publication_boundary(case, tmp_path, monkeypatch):
+    from datasets import Dataset
+    from peft import LoraConfig, get_peft_model
+
+    from forgelm.config import ConfigError
+    from forgelm.trainer import ForgeTrainer
+
+    cfg = _grpo_manual_config(tmp_path)
+    cfg.training.per_device_train_batch_size = 2
+    cfg.training.gradient_accumulation_steps = 4
+    cfg.training.grpo_num_generations = 2
+    cfg.training.grpo_max_completion_length = 8 if case == "no_context" else 4
+    model, tokenizer = _tiny_cpu_model(monkeypatch, positions=8)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["c_attn"], task_type="CAUSAL_LM"))
+    rows = [{"prompt": "Hello " * 4}] * (3 if case == "incomplete" else 4)
+    train = Dataset.from_list(rows + [{"prompt": "Hello " * 5}])
+    wrapper = ForgeTrainer(model, tokenizer, cfg, {"train": train})
+    if case == "exact":
+        wrapper._build_trainer([])
+        assert len(wrapper.trainer.train_dataset) == 4
+        assert wrapper.trainer.train().global_step == 1
+        return
+    if case == "zero_steps":
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(wrapper, "_run_with_oom_recovery", lambda _: SimpleNamespace(global_step=0, metrics={}))
+    expected = {"incomplete": "at least 4", "zero_steps": "optimizer step", "no_context": "context"}
+    with pytest.raises(RuntimeError if case == "zero_steps" else ConfigError, match=expected[case]):
+        wrapper.train()
+    assert not (tmp_path / "final_model").exists()
+    assert not list(tmp_path.rglob("adapter_model.*"))
+    audit = (tmp_path / "audit_log.jsonl").read_text(encoding="utf-8")
+    assert "pipeline.failed" in audit and "pipeline.completed" not in audit
 
 
 @pytest.mark.parametrize("trainer_type", ["sft", "dpo", "kto", "orpo", "simpo", "grpo"])

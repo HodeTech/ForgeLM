@@ -11,6 +11,12 @@ GGUF (GPT-Generated Unified Format), `llama.cpp` üzerinden yerel CPU/GPU infere
 
 ## Hızlı örnek
 
+Aşağıdaki örnekler tam bir yerel model dizini kullanır. Yalnızca LoRA adaptörü kaydettiyseniz eğitimdeki temel modeli ve adaptörü ayrı verin. Önce [dönüştürücüyü kurun](#/getting-started/installation).
+
+```shell
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output merged.gguf --quant q8_0
+```
+
 ```shell
 $ forgelm export ./checkpoints/customer-support \
     --output model.gguf \

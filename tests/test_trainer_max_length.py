@@ -23,13 +23,13 @@ def test_grpo_filters_whole_rows_at_token_boundary(caplog):
     from forgelm.data import _filter_grpo_prompts
 
     class Tokenizer:
-        def __call__(self, prompt, *, truncation):
+        def __call__(self, *, text, truncation):
             assert not truncation
-            return {"input_ids": prompt.split()}
+            return {"input_ids": [text[0].split()]}
 
         def apply_chat_template(self, prompt, *, tokenize, add_generation_prompt, return_dict, truncation):
             assert tokenize and add_generation_prompt and return_dict and not truncation
-            return {"input_ids": ["user", prompt[0]["content"], "assistant"]}
+            return {"input_ids": [["user", prompt[0][0]["content"], "assistant"]]}
 
     rows = [
         {"prompt": "one two three", "gold_answer": "1"},

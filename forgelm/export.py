@@ -17,6 +17,7 @@ Usage (CLI):
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import logging
@@ -88,21 +89,39 @@ class ExportResult:
 # ---------------------------------------------------------------------------
 
 
+def _imports_conversion(script: Path) -> bool:
+    """Distinguish split converters from older single-file scripts without executing them."""
+    try:
+        tree = ast.parse(script.read_bytes(), filename=str(script))
+    except SyntaxError as exc:
+        raise OSError(f"Cannot parse the GGUF converter {script}: {exc}") from exc
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").partition(".")[0] == "conversion":
+            return True
+        if isinstance(node, ast.Import) and any(alias.name.partition(".")[0] == "conversion" for alias in node.names):
+            return True
+    return False
+
+
 def _find_converter_script() -> str:
     """Validate the external converter layout without importing or running it."""
     configured = os.environ.get("FORGELM_GGUF_CONVERTER")
     hint = f"Set FORGELM_GGUF_CONVERTER=/path/to/llama.cpp/{_CONVERTER_SCRIPT} inside a trusted llama.cpp checkout."
     if not configured:
         raise FileNotFoundError(f"GGUF converter not found. {hint}")
-    script = Path(os.path.expanduser(configured))
+    try:
+        script = Path(os.path.expanduser(configured)).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise OSError(f"Cannot resolve the GGUF converter: {exc}. {hint}") from exc
     if script.suffix.casefold() != ".py":
         raise ValueError(f"FORGELM_GGUF_CONVERTER must point to a Python (.py) script. {hint}")
     if not script.is_file():
         raise FileNotFoundError(f"GGUF converter file does not exist: {script}. {hint}")
-    for module in ("conversion/__init__.py", "gguf-py/gguf/__init__.py"):
-        if not (script.parent / module).is_file():
-            raise FileNotFoundError(f"GGUF converter is missing {module} beside the script. {hint}")
-    return str(script.absolute())
+    if not (script.parent / "gguf-py/gguf/__init__.py").is_file():
+        raise FileNotFoundError(f"GGUF converter is missing gguf-py/gguf/__init__.py beside the script. {hint}")
+    if not (script.parent / "conversion/__init__.py").is_file() and _imports_conversion(script):
+        raise FileNotFoundError(f"GGUF converter is missing conversion/__init__.py beside the script. {hint}")
+    return str(script)
 
 
 # ---------------------------------------------------------------------------

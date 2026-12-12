@@ -25,6 +25,7 @@ import uuid
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 
 def _installed_packages() -> list[dict[str, str]]:
@@ -68,7 +69,7 @@ def _purl(name: str, ver: str) -> str:
     # PEP 503 canonical form: collapse any run of [-_.] to a single dash,
     # then lowercase — equivalent to packaging.utils.canonicalize_name().
     normalized = re.sub(r"[-_.]+", "-", name).lower()
-    return f"pkg:pypi/{normalized}@{ver}"
+    return f"pkg:pypi/{normalized}@{quote(ver, safe='')}"
 
 
 def _component(pkg: dict[str, str]) -> dict[str, Any]:

@@ -20,9 +20,11 @@
 ISO / SOC 2 denetçisinin en çok önem verdiği dört sütun, doğrudan
 ForgeLM kanıtına sahip:
 
-1. **Audit trail** — eğitim koşumu başına `audit_log.jsonl`,
-   append-only HMAC + SHA-256 hash chain + genesis manifest sidecar.
-   `forgelm verify-audit` zinciri uçtan uca doğrular.
+1. **Denetim izi** — `audit_log.jsonl` eklemeli bir SHA-256 zinciri ve başlangıç manifesti içerir.
+   HMAC için ilk kayıttan itibaren her yazma işleminde ve doğrulamada aynı `FORGELM_AUDIT_SECRET`
+   değerini sağlayın. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` ile tüm satırları denetleyin.
+   Anahtarsız doğrulama zincirin tutarlılığını sınar. Kaynağın kimliğini kanıtlamaz.
+   Bu seçenekle anahtar eksikse çıkış kodu `1`, doğrulamada etiket eksik veya hatalıysa `6` olur.
 2. **Change control** — Madde 14 staging gate (`forgelm approve` /
    `reject`) + `human_approval.required/granted/rejected` audit
    olayları + koşum başına damgalanan `config_hash` (manifest sidecar
@@ -214,12 +216,13 @@ yeniden üretmez. Sürümler arasında aynı işletim sistemi ve Python sürüm�
 ortamını belgelemek için o ortamda kaynak dizininden `python3 tools/generate_sbom.py` çalıştırın.
 Bu tanılama modu `pip list` ile tüm araçları kapsar ve arşiv özeti ya da lisans bilgisi vermez.
 
-`v0.11.1` ve önceki sürümlerde geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+`v0.5.5` öncesinde yayın iş akışı SBOM üretmiyordu.
+`v0.5.5` ile `v0.11.1` arasındaki sürümlerde (ikisi dahil) geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
 listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
 kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
 
 ```bash
-# For older tags, find the successful run and set RUN_ID to its databaseId.
+# For v0.5.5 through v0.11.1, find the successful run and set RUN_ID to its databaseId.
 gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
 gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
 ```

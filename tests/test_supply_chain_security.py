@@ -200,6 +200,11 @@ def test_invalid_install_report_fails_without_falling_back(tmp_path, report):
         tool.build_sbom(path)
 
 
+def test_version_in_package_url_is_percent_encoded():
+    tool = _load_tool_module(_SBOM_TOOL, "generate_sbom_version")
+    assert tool._purl("A.b", "1!2.3+cpu") == "pkg:pypi/a-b@1%212.3%2Bcpu"
+
+
 def test_release_inventory_precedes_test_tooling_and_extras():
     jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
     script = "\n".join(s.get("run", "") for s in jobs["cross-os-tests"]["steps"])
@@ -208,16 +213,41 @@ def test_release_inventory_precedes_test_tooling_and_extras():
     assert (
         script.index("--report install-report.json")
         < generate
+        < script.index("python -I -m forgelm --version")
+        < script.index('python -I -m forgelm --config "$GITHUB_WORKSPACE/config_template.yaml" --dry-run')
         < script.index("[qlora,ingestion,eval]")
         < script.index("install pytest")
     )
+    [smoke] = [step for step in jobs["cross-os-tests"]["steps"] if "python -I -m forgelm" in step.get("run", "")]
+    assert smoke["working-directory"] == "${{ runner.temp }}"
+    assert "if" not in smoke
     assert jobs["release-sboms"]["needs"] == "publish"
     assert jobs["release-sboms"]["permissions"] == {"contents": "write"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Release attachment runs under Bash on Ubuntu")
 @pytest.mark.parametrize(
-    "scenario", ["create", "prerelease", "partial", "missing", "conflict", "retry", "starter", "nonempty", "unexpected"]
+    "scenario",
+    [
+        "create",
+        "prerelease",
+        "partial",
+        "draft",
+        "missing",
+        "conflict",
+        "draft-conflict",
+        "late-conflict",
+        "retry",
+        "starter",
+        "nonempty",
+        "unexpected",
+        "ambiguous",
+        "404",
+        "503",
+        "asset-failure",
+        "download-failure",
+        "upload-failure",
+    ],
 )
 def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(tmp_path, scenario):
     jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
@@ -229,43 +259,50 @@ def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(
         (evidence / name).write_text("{}", encoding="utf-8")
     if scenario == "missing":
         (evidence / names[-1]).unlink()
-    # Shadow gh with a shell function. No network or release credentials are needed.
+    tag = "v1.0.0rc1" if scenario == "prerelease" else "v1.0.0"
+    releases = [{"id": 71, "draft": scenario.startswith("draft"), "tag_name": tag}]
+    if scenario == "ambiguous":
+        releases.append({"id": 72, "draft": True, "tag_name": tag})
+    elif scenario in ("create", "prerelease"):
+        releases = []
+    assets = [{"id": 42 + i, "name": name, "state": "uploaded", "size": 2} for i, name in enumerate(names)]
+    if scenario in ("starter", "nonempty", "unexpected", "late-conflict"):
+        assets[0].update(
+            state="other" if scenario == "unexpected" else "starter", size=2 if scenario == "nonempty" else 0
+        )
+    if scenario == "late-conflict":
+        assets = [assets[0], assets[-1]]
+    elif scenario != "retry":
+        assets = assets[:1]
+    # --slurp encloses the pages in an array. Put the target release and final asset on page two.
+    (tmp_path / "releases").write_text(json.dumps([[{"id": 70, "tag_name": "other"}], releases]))
+    (tmp_path / "assets").write_text(json.dumps([assets[:-1], assets[-1:]]))
+    # Exercise the workflow itself, with no network or credentials.
     fake = r"""
     GH_REPO=example/repo
     gh() {
       echo "$@" >> calls
-      if [[ "$1" == api ]]; then
-        if [[ "$2" == --method ]]; then
-          [[ "$SCENARIO" == starter && "$3" == DELETE && "$4" == repos/example/repo/releases/assets/42 ]]
-          return
-        fi
-        case "$SCENARIO" in
-          create|prerelease) return 1 ;;
-          retry)
-            for f in evidence/*; do
-              printf '%s\tuploaded\t2\t42\n' "${f##*/}"
-            done ;;
-          starter) printf 'sbom-ubuntu-latest-py3.10.json\tstarter\t0\t42\n' ;;
-          nonempty) printf 'sbom-ubuntu-latest-py3.10.json\tstarter\t2\t42\n' ;;
-          unexpected) printf 'sbom-ubuntu-latest-py3.10.json\tother\t0\t42\n' ;;
-          *) printf 'sbom-ubuntu-latest-py3.10.json\tuploaded\t2\t42\n' ;;
-        esac
-        return
-      fi
-      case "$2" in
-        download)
-          mkdir -p existing
-          if [[ "$SCENARIO" == conflict ]]; then
-            echo changed > "existing/$5"
-          else
-            cp "evidence/$5" "existing/$5"
-          fi ;;
-        upload|create) return 0 ;;
+      case "$*" in
+        "api --paginate --slurp repos/example/repo/releases?per_page=100")
+          if [[ $SCENARIO == 404 || $SCENARIO == 503 ]]; then echo "HTTP $SCENARIO" >&2; return 1; fi
+          cat releases ;;
+        "api --paginate --slurp repos/example/repo/releases/71/assets?per_page=100")
+          if [[ $SCENARIO == asset-failure ]]; then return 1; fi
+          cat assets ;;
+        "api -H Accept: application/octet-stream repos/example/repo/releases/assets/"*)
+          case "$SCENARIO" in
+            download-failure) return 1 ;;
+            *conflict) printf 'XX' ;;
+            *) printf '{}' ;;
+          esac ;;
+        "api --method DELETE repos/example/repo/releases/assets/42") [[ $SCENARIO == starter ]] ;;
+        "api --method POST https://uploads.github.com/repos/example/repo/releases/71/assets?name="*)
+          [[ $SCENARIO != upload-failure && "$*" == *"--input evidence/"* ]] ;;
+        "release create "*) return 0 ;;
         *) return 2 ;;
       esac
     }
     """
-    tag = "v1.0.0rc1" if scenario == "prerelease" else "v1.0.0"
     script = jobs["release-sboms"]["steps"][-1]["run"]
     result = subprocess.run(
         ["bash", "-c", f"TAG={tag}\nSCENARIO={scenario}\n" + fake + script],
@@ -278,22 +315,46 @@ def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(
         assert result.returncode != 0 and not (tmp_path / "calls").exists()
         return
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    assert "--clobber" not in calls
     assert calls.count("--method DELETE") == (1 if scenario == "starter" else 0)
-    if scenario in ("conflict", "nonempty", "unexpected"):
-        assert result.returncode != 0 and "release upload" not in calls
+    assert "release upload" not in calls
+    if scenario in (
+        "conflict",
+        "draft-conflict",
+        "late-conflict",
+        "nonempty",
+        "unexpected",
+        "ambiguous",
+        "404",
+        "503",
+        "asset-failure",
+        "download-failure",
+    ):
+        assert result.returncode != 0
+        assert "--method" not in calls and "release create" not in calls
+        if scenario.endswith("conflict"):
+            assert "releases/assets/" in calls
+        return
+    if scenario == "upload-failure":
+        assert result.returncode != 0 and calls.count("--method POST") == 1
         return
     assert result.returncode == 0, result.stderr
-    assert all(name in calls for name in names)
-    assert "--clobber" not in calls
     if scenario in ("create", "prerelease"):
         assert f"release create {tag} --verify-tag" in calls
+        assert all(name in calls for name in names)
         assert ("--prerelease" in calls) == (scenario == "prerelease")
-    elif scenario == "starter":
-        assert calls.count("release upload") == len(names)
-        assert calls.index("--method DELETE") < calls.index("release upload")
     else:
         assert "release create" not in calls
-        assert calls.count("release upload") == (0 if scenario == "retry" else len(names) - 1)
+        if scenario == "starter":
+            assert calls.index("--method DELETE") < calls.index("--method POST")
+        completed = len(names) if scenario == "retry" else int(scenario != "starter")
+        assert calls.count("--method POST") == len(names) - completed
+        for i, name in enumerate(names):
+            if i < completed:
+                assert f"releases/assets/{42 + i}\n" in calls
+                assert name not in calls
+            else:
+                assert f"releases/71/assets?name={name} " in calls and f"--input evidence/{name}" in calls
 
 
 # ---------------------------------------------------------------------------

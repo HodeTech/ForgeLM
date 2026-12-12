@@ -197,7 +197,6 @@ def test_reward_func_used_when_no_classifier(tmp_path):
 
     with (
         patch("trl.GRPOTrainer", side_effect=fake_grpo_trainer),
-        patch("trl.GRPOConfig", return_value=MagicMock()),
     ):
         trainer._build_trainer(callbacks=[])
 
@@ -244,7 +243,6 @@ def test_reward_func_uses_classifier_when_configured(tmp_path):
 
     with (
         patch("trl.GRPOTrainer", side_effect=fake_grpo_trainer),
-        patch("trl.GRPOConfig", return_value=MagicMock()),
         patch(
             "transformers.AutoModelForSequenceClassification.from_pretrained",
             return_value=mock_rw_model,
@@ -259,8 +257,23 @@ def test_reward_func_uses_classifier_when_configured(tmp_path):
     assert callable(reward_funcs[0])
 
     # The closure must reference the loaded reward model — calling it should
-    # invoke our mock_rw_model exactly once.
+    # score flat and conversational completions identically.
     out = reward_funcs[0](["hello", "world"])
+    chat = [[{"role": "assistant", "content": text}] for text in ("hello", "world")]
+    assert reward_funcs[0](chat) == out
+    assert mock_rw_tok.call_args.args[0] == ["hello", "world"]
     assert isinstance(out, list)
     assert len(out) == 2
     assert mock_rw_model.called, "classifier-backed reward closure must call the loaded reward model"
+
+
+def test_grpo_text_and_assistant_rewards_match():
+    from forgelm.trainer import _math_reward_fn
+
+    answers = ["Answer: 4", "bad", ""]
+    chat = [[{"role": "user", "content": "Answer: 1"}, {"role": "assistant", "content": s}] for s in answers]
+    for reward in (format_match_reward, length_shaping_reward, combined_format_length_reward, _math_reward_fn):
+        assert reward(chat, gold_answer=["4"] * 3) == reward(answers, gold_answer=["4"] * 3)
+    assert length_shaping_reward(chat)[0] == 9 / 200
+    blocks = [[{"role": "assistant", "content": [{"type": "text", "text": "Answer: 4"}]}]]
+    assert _math_reward_fn(blocks, gold_answer=[4]) == [1.0]

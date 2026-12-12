@@ -146,10 +146,10 @@ forgelm chat ./checkpoints/final_model --system "You are a helpful assistant." -
 
 # Export to GGUF (for Ollama, LM Studio, llama.cpp)
 # Use a trusted, compatible llama.cpp checkout with its Python dependencies.
-export FORGELM_GGUF_CONVERTER="$PWD/llama.cpp/convert_hf_to_gguf.py"
+export FORGELM_GGUF_CONVERTER="$(realpath "${FORGELM_GGUF_CONVERTER:-$PWD/llama.cpp/convert_hf_to_gguf.py}")"
 python "$FORGELM_GGUF_CONVERTER" --help
-forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m
-forgelm export ./checkpoints/final_model --output model.gguf --quant q8_0 --adapter ./adapter
+forgelm export ./full_model --output model.gguf --quant q8_0
+forgelm export ./base_model --adapter ./checkpoints/final_model --output merged.gguf --quant q8_0
 
 # Generate deployment config files
 forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile
@@ -408,6 +408,8 @@ docker run --gpus all \
   forgelm --config /workspace/config.yaml
 
 # Multi-GPU
-docker run --gpus all --shm-size=16g forgelm \
-  torchrun --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
+docker build --build-arg INSTALL_DISTRIBUTED=true -t forgelm:distributed .
+docker run --rm --gpus all --shm-size=16g --entrypoint torchrun \
+  -v "$PWD:/workspace" forgelm:distributed \
+  --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
 ```

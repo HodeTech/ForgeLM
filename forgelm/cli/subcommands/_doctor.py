@@ -104,6 +104,7 @@ _OPTIONAL_EXTRAS: Tuple[Tuple[str, str, str], ...] = (
     ("tracking-mlflow", "mlflow", "MLflow experiment tracking"),
     # NOTE: model merging is implemented natively (peft + torch core deps); the
     # `merging` extra is a no-op and intentionally has no probe row here.
+    ("export", "llama_cpp", "Optional llama.cpp Python runtime bindings"),
     ("ingestion", "pypdf", "PDF / DOCX / EPUB ingestion"),
     ("ingestion-pii-ml", "presidio_analyzer", "Presidio ML-NER PII detection in audit"),
     ("ingestion-scale", "datasketch", "MinHash LSH for >50K-row dedup"),
@@ -431,10 +432,10 @@ def _check_converter() -> _CheckResult:
             "Found the llama.cpp converter and sibling modules. Python dependencies untested.",
         )
     return _CheckResult(
-        name="extras.export",
+        name="gguf.converter",
         status=status,
         detail=detail,
-        extras={"extra": "export", "module": "convert_hf_to_gguf.py", "installed": status == _STATUS_PASS},
+        extras={"layout_valid": status == _STATUS_PASS},
     )
 
 
@@ -1027,7 +1028,7 @@ def _build_check_plan(*, offline: bool) -> List[Tuple[str, Callable[[], _CheckRe
     ]
     for extra_name, module, purpose in _OPTIONAL_EXTRAS:
         plan.append((f"extras.{extra_name}", _make_extra_probe(extra_name, module, purpose)))
-    plan.append(("extras.export", _check_converter))
+    plan.append(("gguf.converter", _check_converter))
     # Phase 15 Task 3: pypdf font-fallback normalisation probe sits next to
     # the [ingestion] extras probe so operators can correlate "the extra is
     # missing" with "...so the profile cannot apply" in a single glance.

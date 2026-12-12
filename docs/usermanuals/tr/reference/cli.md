@@ -380,7 +380,7 @@ $ forgelm approve RUN_ID --output-dir ./checkpoints --comment "İnceledim."   # 
 
 ```shell
 $ forgelm --config configs/run.yaml                                             # 1. eğit (./checkpoints/final_model'a yazar)
-$ forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m   # 2. GGUF'a export et
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output model.gguf --quant q8_0   # 2. GGUF'a export et
 $ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile # 3. Ollama Modelfile'ını üret
 ```
 

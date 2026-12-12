@@ -52,15 +52,15 @@ contribution → deployer-side action.
 | A.5.23 Information security for use of cloud services | YES | Cloud provider security configuration | Cloud-specific controls |
 | A.5.24 Information security incident management planning and preparation | YES | `sop_incident_response.md`; audit chain preserves state | Establish IR team |
 | A.5.25 Assessment and decision on information security events | YES | `data.erasure_failed`, `pipeline.failed`, `audit.classifier_load_failed` events with `error_class` + `error_message` | Triage runbook |
-| A.5.26 Response to information security incidents | YES | Audit chain HMAC preserves before/after | Document runbook |
+| A.5.26 Response to information security incidents | YES | SHA-256 chain with optional HMAC for incident review | Document runbook |
 | A.5.27 Learning from information security incidents | YES | `model.reverted` events accumulate post-mortem evidence | Weekly post-mortem cadence |
-| A.5.28 Collection of evidence | YES | `audit_log.jsonl` forensic-grade; `forgelm verify-audit` validates | Ship to write-once storage |
-| A.5.29 Information security during disruption | YES | `auto_revert` baseline-flip; `model.reverted` event | Document base-model retention |
+| A.5.28 Collection of evidence | YES | Archive `audit_log.jsonl` and its manifest together and verify before use | Ship to write-once storage |
+| A.5.29 Information security during disruption | YES | `evaluation.auto_revert` attempts to delete a rejected, unpublished candidate. The previous publication is left in place. Check `model.reverted` and `model.revert_failed` | Document base-model retention |
 | A.5.30 ICT readiness for business continuity | YES | DR planning | Adopt |
 | A.5.31 Identification of legal, statutory, regulatory and contractual requirements | YES | EU AI Act + GDPR mappings; Annex IV bundle | Track rule changes |
 | A.5.32 Intellectual property rights | YES | Declared Python package licenses when available in the release SBOM. Review model and dataset licenses separately. | Per-model license review |
-| A.5.33 Protection of records | YES | Append-only + HMAC + manifest; off-site replica | Off-site backup |
-| A.5.34 Privacy and protection of PII | YES | `forgelm reverse-pii` Article 15; `forgelm purge` Article 17; `forgelm audit` PII detection + masking | DSAR workflow + DPIA |
+| A.5.33 Protection of records | YES | Append-only log, optional HMAC and genesis manifest | Off-site backup |
+| A.5.34 Privacy and protection of PII | YES | `forgelm audit` detects PII. Mask during `forgelm ingest --pii-mask`. Use `reverse-pii` and `purge` for data requests | DSAR workflow + DPIA |
 | A.5.35 Independent review of information security | YES | Annual external audit | Adopt |
 | A.5.36 Compliance with policies, rules and standards for information security | YES | Pydantic validation; CI gates; `forgelm doctor` | Org-wide enforcement |
 | A.5.37 Documented operating procedures | YES | QMS templates (5 Wave 0 SOPs + 4 Wave 4 / Faz 23 additions) | Adapt + adopt |
@@ -110,29 +110,29 @@ ForgeLM-specific control inventory.
 | A.8.2 Privileged access rights | YES | Operator attribution; approval gate records the approver identity | RBAC at IdP |
 | A.8.3 Information access restriction | YES | Salted identifier hashing; `forgelm reverse-pii` Article 15 | DSAR workflow |
 | A.8.4 Access to source code | YES | `model.trust_remote_code=False` default; `model.revision` pins the base-model repo, bounding the repo-bundled code `trust_remote_code: true` would run.  `_fingerprint_hf_revision` covers the **dataset** repo only | VCS access control; require `model.revision` wherever `trust_remote_code: true` is approved |
-| A.8.5 Secure authentication | YES | `safe_post` rejects auth headers on non-HTTPS; webhook secret discipline | MFA + token rotation |
+| A.8.5 Secure authentication | YES | Use HTTPS endpoints and set `webhook.require_https: true` for webhooks | MFA + token rotation |
 | A.8.6 Capacity management | YES | `forgelm doctor` resource report; `resource_usage` manifest block | Quota / autoscaling |
 | A.8.7 Protection against malware | YES | Antivirus on training hosts | Adopt |
 | A.8.8 Management of technical vulnerabilities | YES | SBOM; `pip-audit` nightly; `bandit` CI; Pydantic config validation | OS patch management |
 | A.8.9 Configuration management | YES | YAML validated via Pydantic; `forgelm --dry-run` gate; `config_hash` (per-run manifest sidecar field) in audit | Version-control configs |
 | A.8.10 Information deletion | YES | `forgelm purge` Article 17; salted hash audit; `data.erasure_warning_memorisation` flag | DSAR workflow |
-| A.8.11 Data masking | YES | `forgelm audit` regex + Presidio ML-NER; `_SECRET_PATTERNS` credentials scan | Masking policy |
+| A.8.11 Data masking | YES | `forgelm ingest` supports `--pii-mask`, `--secrets-mask` and `--all-mask` | Masking policy |
 | A.8.12 Data leakage prevention | YES | `forgelm reverse-pii` plaintext residual scan; webhook never carries raw rows | Egress DLP |
 | A.8.13 Information backup | YES | `audit_log.jsonl` + `.manifest.json` backupable; `forgelm --compliance-export` ZIP | Off-site backup |
 | A.8.14 Redundancy of information processing facilities | YES | Multi-AZ infra | Adopt |
-| A.8.15 Logging | YES | `audit_log.jsonl` JSON Lines + HMAC + genesis manifest; `forgelm verify-audit` validates | Ship to SIEM |
+| A.8.15 Logging | YES | Supply the same `FORGELM_AUDIT_SECRET` for every write and `forgelm verify-audit --require-hmac`. Unkeyed chains check consistency only | Ship to SIEM |
 | A.8.16 Monitoring activities | YES | Webhook lifecycle events; `safety_trend.jsonl` cross-run trend | Alert thresholds |
 | A.8.17 Clock synchronisation | YES | All audit entries ISO-8601 UTC | NTP on training hosts |
 | A.8.18 Use of privileged utility programs | YES | OS-level privilege management | Adopt |
 | A.8.19 Installation of software on operational systems | YES | `forgelm doctor` reports installed packages; `pyproject.toml` pins; `pip install forgelm==X.Y.Z` | Package allowlist |
-| A.8.20 Networks security | YES | `safe_post` HTTPS-only / SSRF guard / no-redirect; `model.trust_remote_code=False` | Egress firewall |
-| A.8.21 Security of network services | YES | TLS-only webhooks (HTTPS-only with SSRF guard); audit-log chain HMAC via `FORGELM_AUDIT_SECRET` (note: webhook **bodies** are not HMAC-signed — destination-side authenticity is the receiving system's responsibility) | TLS 1.2+ enforcement |
+| A.8.20 Networks security | YES | `safe_post` checks destinations and blocks redirects. Webhooks permit HTTP by default | Egress firewall |
+| A.8.21 Security of network services | YES | `webhook.require_https: true` enforces HTTPS. Webhook bodies carry no HMAC signature. Authenticate at the destination | TLS 1.2+ enforcement |
 | A.8.22 Segregation of networks | YES | VPC / subnet design | Adopt |
 | A.8.23 Web filtering | YES | Egress proxy | Adopt |
-| A.8.24 Use of cryptography | YES | SHA-256 + HMAC-SHA-256 (audit chain key = `SHA-256(FORGELM_AUDIT_SECRET ‖ run_id)`, see `AuditLogger.__init__` in `forgelm/compliance.py`); separately, salted SHA-256 identifier hashing for `forgelm purge` / `forgelm reverse-pii` (`_purge._resolve_salt`, distinct concern — does not participate in chain-key derivation) | KMS for `FORGELM_AUDIT_SECRET` |
+| A.8.24 Use of cryptography | YES | SHA-256 + optional HMAC-SHA-256 (audit chain key = `SHA-256(FORGELM_AUDIT_SECRET ‖ run_id)`, see `AuditLogger.__init__` in `forgelm/compliance.py`); separately, salted SHA-256 identifier hashing for `forgelm purge` / `forgelm reverse-pii` (`_purge._resolve_salt`, distinct concern — does not participate in chain-key derivation) | KMS for `FORGELM_AUDIT_SECRET` |
 | A.8.25 Secure development life cycle | YES | `docs/standards/code-review.md`, `release.md`, CI gates | SDLC framework |
 | A.8.26 Application security requirements | YES | F-compliance-110 strict gate; Pydantic validation; ReDoS guard in `_reverse_pii` | App-level threat modelling |
-| A.8.27 Secure system architecture and engineering principles | YES | Append-only audit log architecture; HMAC chain; lazy import; SSRF guard | Defence-in-depth |
+| A.8.27 Secure system architecture and engineering principles | YES | Append-only audit log architecture; optional HMAC, lazy import; SSRF guard | Defence-in-depth |
 | A.8.28 Secure coding | YES | `docs/standards/coding.md`; type hints; CommonMark escaping in `_sanitize_md_list` | Custom-extension review |
 | A.8.29 Security testing in development and acceptance | YES | `pytest` ~1493 tests; `bandit` static analysis; `forgelm safety-eval` standalone gate | E2E security tests |
 | A.8.30 Outsourced development | YES | Third-party-developer security | Adopt |

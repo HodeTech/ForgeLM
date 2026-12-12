@@ -438,7 +438,30 @@ class TestDeepSpeedConfigResolution:
             result = resolve_deepspeed_config("zero3")
         assert result == {"zero_optimization": {"stage": 3}}
 
-    @pytest.mark.parametrize("content", [None, "[", "[]", "{}"])
+    @pytest.mark.parametrize("preset", ["zero2", "zero3", "zero3_offload"])
+    def test_upgrade_from_explicit_repo_path(self, preset, monkeypatch, tmp_path, caplog):
+        from pathlib import Path
+
+        from forgelm.config import ConfigError
+        from forgelm.deepspeed_presets import resolve_deepspeed_config
+
+        monkeypatch.chdir(tmp_path)
+        path = Path("configs", "deepspeed", f"{preset}.json")
+        for legacy in (str(path), f"./{path}", str(tmp_path / path)):
+            assert resolve_deepspeed_config(legacy) == resolve_deepspeed_config(preset)
+        assert preset in caplog.text
+        with pytest.raises(ConfigError, match="not found"):
+            resolve_deepspeed_config(f"elsewhere/{path}")
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+        assert Path(resolve_deepspeed_config(str(path))) == path
+        path.write_text("[")
+        with pytest.raises(ConfigError, match="as JSON"):
+            resolve_deepspeed_config(str(path))
+
+    @pytest.mark.parametrize(
+        "content", [None, "[", "[]", "{}", '{"a":[NaN]}', '{"a":Infinity}', '{"a":-Infinity}', '{"a":1e999}']
+    )
     def test_custom_json_preflight(self, content, tmp_path, minimal_config, capsys):
         from forgelm.cli._config_load import _load_config_or_exit
         from forgelm.cli._exit_codes import EXIT_CONFIG_ERROR

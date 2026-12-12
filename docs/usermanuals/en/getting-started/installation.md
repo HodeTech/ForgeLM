@@ -71,16 +71,19 @@ Adds MinHash LSH (via `datasketch`) for near-duplicate detection on corpora bigg
 
 ### GGUF export (`[export]`)
 
-The optional `[export]` extra installs `llama-cpp-python` bindings on Linux and macOS. Conversion runs a separate script with ForgeLM's Python and works without those bindings. Choose a trusted llama.cpp revision compatible with your model and environment. Keep `conversion/` and `gguf-py/` beside the script.
+The optional `[export]` extra installs the `llama_cpp` bindings on Linux and macOS. Conversion runs independently. This example installs the additional dependencies for a small Llama checkpoint in ForgeLM's environment and extracts a known llama.cpp revision from the verified source archive.
 
 ```shell
-$ git clone https://github.com/ggml-org/llama.cpp
-$ export FORGELM_GGUF_CONVERTER="$PWD/llama.cpp/convert_hf_to_gguf.py"
+$ python -m pip install "sentencepiece==0.2.3" "protobuf>=4.21"
+$ archive=llama_cpp_python-0.3.38.tar.gz
+$ curl -fsSL -o "$archive" "https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/$archive"
+$ echo "0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f  $archive" | shasum -a 256 -c - && tar -xzf "$archive" llama_cpp_python-0.3.38/vendor/llama.cpp
+$ export FORGELM_GGUF_CONVERTER="$PWD/llama_cpp_python-0.3.38/vendor/llama.cpp/convert_hf_to_gguf.py"
 $ forgelm doctor
 $ python "$FORGELM_GGUF_CONVERTER" --help
 ```
 
-`forgelm doctor` checks the files without executing the converter. Use `--help` to test imports. Install missing dependencies such as `sentencepiece` in the same environment, checking the checkout's requirements for conflicts with ForgeLM's Transformers range. A missing script or incomplete checkout stops export with exit 2. K-quants also require `llama-quantize` (see [GGUF export](#/deployment/gguf-export)).
+Other trusted revisions work too. Keep `gguf-py/` beside the real script and include `conversion/` for versions that import it. Monolithic versions such as b4000 and b6000 need only `gguf-py/` alongside the script. Symlinks resolve to their targets. The `gguf.converter` row in `forgelm doctor` checks files. Test imports with `--help`. Preserve ForgeLM's Transformers version when adding model-specific dependencies. Missing scripts or packages on disk stop export with exit 2. K-quants also require `llama-quantize` (see [GGUF export](#/deployment/gguf-export)).
 
 ### Distributed training (`[distributed]`)
 
@@ -107,7 +110,7 @@ If you'd rather not install Python dependencies on your host, the official Docke
 ```shell
 $ docker pull ghcr.io/hodetech/forgelm:latest
 $ docker run --gpus all -v $PWD:/workspace ghcr.io/hodetech/forgelm:latest \
-    forgelm --config /workspace/configs/run.yaml
+    --config /workspace/configs/run.yaml
 ```
 
 A `docker-compose.yml` is also published; see [Docker Operations](#/operations/docker) for the multi-service pattern (training + experiment tracking + webhook receiver).

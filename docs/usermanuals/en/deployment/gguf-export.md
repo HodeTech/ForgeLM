@@ -11,6 +11,12 @@ GGUF (GPT-Generated Unified Format) is the de facto file format for local CPU/GP
 
 ## Quick example
 
+These examples assume a complete local model directory. For a LoRA-only checkpoint supply the training base and adapter separately. [Set up the converter](#/getting-started/installation) first.
+
+```shell
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output merged.gguf --quant q8_0
+```
+
 ```shell
 $ forgelm export ./checkpoints/customer-support \
     --output model.gguf \

@@ -60,6 +60,12 @@ RUN if [ "$INSTALL_EVAL" = "true" ]; then \
     python3 -m pip install --no-cache-dir -e ".[eval]"; \
     fi
 
+# Opt in to DeepSpeed for the torchrun entrypoint.
+ARG INSTALL_DISTRIBUTED=false
+RUN if [ "$INSTALL_DISTRIBUTED" = "true" ]; then \
+    python3 -m pip install --no-cache-dir -e ".[distributed]" && python3 -c "import deepspeed"; \
+    fi
+
 # Optional: Unsloth backend
 ARG INSTALL_UNSLOTH=false
 RUN if [ "$INSTALL_UNSLOTH" = "true" ]; then \

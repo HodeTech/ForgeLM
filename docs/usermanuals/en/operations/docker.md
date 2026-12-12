@@ -18,7 +18,7 @@ $ docker run --gpus all \
     -v $HOME/.cache/huggingface:/root/.cache/huggingface \
     -e HF_TOKEN \
     ghcr.io/hodetech/forgelm:latest \
-    forgelm --config /workspace/configs/run.yaml
+    --config /workspace/configs/run.yaml
 ```
 
 The `--gpus all` flag requires NVIDIA Container Toolkit on the host. Mount your project as `/workspace` and the HuggingFace cache so model downloads persist across runs.
@@ -58,7 +58,7 @@ services:
       - HF_TOKEN
       - WANDB_API_KEY
       - SLACK_WEBHOOK
-    command: forgelm --config /workspace/configs/run.yaml
+    command: ["--config", "/workspace/configs/run.yaml"]
 
   mlflow:
     image: ghcr.io/mlflow/mlflow:latest
@@ -84,7 +84,7 @@ If you need custom modifications:
 $ git clone https://github.com/HodeTech/ForgeLM
 $ cd ForgeLM
 $ docker build -t forgelm:custom -f Dockerfile .
-$ docker run --gpus all forgelm:custom forgelm --version
+$ docker run --gpus all forgelm:custom --version
 ```
 
 The `Dockerfile` is multi-stage: a builder stage installs heavy dependencies (CUDA, PyTorch, bitsandbytes), then a runtime stage copies in the compiled artefacts. Total build time: ~15 minutes on a fast connection.

@@ -488,7 +488,7 @@ class TestDatasetHasGoldAnswers:
         ]
 
         def tokenizer(text, **kwargs):
-            return {"input_ids": list(text)}
+            return {"input_ids": [list(text[0])]}
 
         for train in (rows, Dataset.from_list(rows)):
             retained = _filter_grpo_prompts(train, tokenizer, 1)

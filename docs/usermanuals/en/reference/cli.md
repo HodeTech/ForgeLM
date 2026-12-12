@@ -379,7 +379,7 @@ There is no `output:` or `deployment:` top-level YAML key — `ForgeConfig` reje
 
 ```shell
 $ forgelm --config configs/run.yaml                                    # 1. train (writes ./checkpoints/final_model)
-$ forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m   # 2. export to GGUF
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output model.gguf --quant q8_0   # 2. export to GGUF
 $ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile # 3. generate the Ollama Modelfile
 ```
 

@@ -173,7 +173,7 @@ under [Release prep workflow](#release-prep-workflow) below):
 1. **`build`** — produce wheel + sdist, verify with `twine check`, upload
    as the `dist` artifact.
 2. **`cross-os-tests`** — 3 OS × 4 Python = 12 combos install the packaged
-   wheel (not editable), run pytest, generate a per-combo CycloneDX SBOM.
+   wheel, generate the CycloneDX SBOM, smoke-test the base environment and run pytest with test dependencies.
 3. **`publish`** — OIDC trusted publishing to PyPI; only runs after every
    matrix combo is green.
 4. **`release-sboms`** — attach the runtime inventories to the release after PyPI publication.
@@ -236,9 +236,10 @@ Each combo:
    `python -m pip install --ignore-installed --report install-report.json dist/*.whl`.
 3. Checks installed dependencies and emits a CycloneDX 1.5 SBOM from that report using
    `python tools/generate_sbom.py --install-report install-report.json`.
-4. Installs the Linux extras from the same wheel where supported, then installs the test tools.
-5. Runs `pytest tests/ -q -m 'not fixture_drift and not requires_editable_install'`.
-6. Uploads `sbom-<os>-py<version>.json` as an Actions artifact. Each of the 12 cells
+4. Runs `python -I -m forgelm --version` and the template dry-run outside the checkout.
+5. Installs the Linux extras from the same wheel where supported, then installs the test tools.
+6. Runs `pytest tests/ -q -m 'not fixture_drift and not requires_editable_install'`.
+7. Uploads `sbom-<os>-py<version>.json` as an Actions artifact. Each of the 12 cells
    must supply its own file.
 
 All steps that may run on Windows declare `shell: bash` so the same
@@ -261,10 +262,15 @@ the workflow itself does not gate beyond the `needs:` chain.
 ### Job 4 — `release-sboms` (`ubuntu-latest`)
 
 Only this job has `contents: write`. After successful PyPI publication, it collects
-all 12 inventories and creates a GitHub Release for the existing tag or adds missing
-assets to an existing release. Matching files are preserved. Retries remove only zero-byte `starter` placeholders left by failed uploads. A different completed file with
-the same name stops the job for review. For a delivery failure, retry only the
-failed job with the original artifacts. The wheel is already on PyPI.
+all 12 inventories and lists every page of releases, including drafts. Only a successful
+lookup with no match creates a new release. A single match is reused by ID. Notes and draft
+status are preserved. Verify the assets and publish any remaining draft after review.
+
+Before uploading anything, the job compares every completed inventory by asset ID. A
+failed lookup, ambiguous match, conflicting file or unexpected state stops the job.
+Retries keep completed evidence and remove only zero-byte `starter` placeholders for
+expected names. If delivery fails, retry only the failed job with the original artifacts.
+The wheel is already on PyPI.
 
 ### Failure semantics
 

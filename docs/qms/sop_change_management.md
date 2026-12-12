@@ -137,7 +137,8 @@ resolution. Compare the same OS and Python across releases. To inventory a deplo
 run `python3 tools/generate_sbom.py` from a checkout in that environment. This diagnostic mode
 uses `pip list` and includes all installed tools without archive hashes or licenses.
 
-Earlier tags through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
+Before `v0.5.5` the release workflow produced no SBOM.
+Tags from `v0.5.5` through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
 including test tools. These can only be downloaded while retained (normally 90 days). If an artifact
 has expired, record the evidence gap. A fresh install can resolve different versions.
 

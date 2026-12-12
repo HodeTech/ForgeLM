@@ -54,6 +54,11 @@ ForgeLM includes three presets in the wheel and the Docker build. With `strategy
 To customise a preset, set an explicit JSON file path. Only if the package resource is missing does ForgeLM
 check `configs/deepspeed/<name>.json` in the working directory and warn when it uses that fallback.
 
+When upgrading, replace `configs/deepspeed/zero2.json`, `configs/deepspeed/zero3.json` and
+`configs/deepspeed/zero3_offload.json` with `zero2`, `zero3` and `zero3_offload` respectively.
+If one of these paths is missing, ForgeLM warns and uses the corresponding packaged preset.
+An existing explicit file takes precedence. Invalid JSON, `NaN` and infinities are configuration errors.
+
 Run `python -m forgelm --config my_config.yaml --dry-run` to check resolution and JSON structure before
 loading a model. Training also needs DeepSpeed from the `distributed` extra on a supported non-Windows host.
 
@@ -203,11 +208,10 @@ torchrun \
 ## Docker + Multi-GPU
 
 ```bash
-docker run --gpus all \
-  -v $(pwd)/my_config.yaml:/workspace/config.yaml \
-  --shm-size=16g \
-  forgelm:full \
-  torchrun --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
+docker build --build-arg INSTALL_DISTRIBUTED=true -t forgelm:distributed .
+docker run --rm --gpus all --shm-size=16g --entrypoint torchrun \
+  -v "$PWD:/workspace" forgelm:distributed \
+  --nproc_per_node=4 -m forgelm.cli --config /workspace/my_config.yaml
 ```
 
 > **Note**: `--shm-size=16g` is important for multi-GPU training. PyTorch uses shared memory for inter-process communication, and the default Docker shared memory (64MB) is insufficient.

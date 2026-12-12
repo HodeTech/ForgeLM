@@ -28,7 +28,7 @@ from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
 from .deepspeed_presets import resolve_deepspeed_config
-from .grpo_rewards import ANSWER_EXTRACT_PATTERN
+from .grpo_rewards import ANSWER_EXTRACT_PATTERN, _completion_text
 
 # Re-export: the GRPO reward-model role constant is declared beside the other
 # five roles in ``forgelm.model`` (one registry, one key space, one file to
@@ -277,6 +277,7 @@ def _math_reward_fn(completions, **kwargs):
         # that proposes-then-revises ("Answer: 5 … Answer: 7") would be graded
         # on its discarded candidate while the end-anchored format reward
         # scored its final one — a reward-hacking divergence.
+        completion = _completion_text(completion)
         matches = list(ANSWER_EXTRACT_PATTERN.finditer(completion or ""))
         if not matches:
             rewards.append(0.0)
@@ -967,9 +968,18 @@ class ForgeTrainer:
         logger.info("Initializing TRL GRPOTrainer (reasoning RL)...")
         from trl import GRPOTrainer
 
-        from .data import _filter_grpo_prompts
+        from .data import _filter_grpo_prompts, _grpo_prompt_limit
 
-        train = _filter_grpo_prompts(trainer_kwargs["train_dataset"], self.tokenizer, self.config.model.max_length)
+        args = trainer_kwargs["args"]
+        limit = _grpo_prompt_limit(self.model.config, self.config.model.max_length, args.max_completion_length)
+        train = _filter_grpo_prompts(trainer_kwargs["train_dataset"], self.tokenizer, limit)
+        # TRL's RepeatSampler drops partial groups. Its generation batch already includes all ranks.
+        required = args.generation_batch_size // args.num_generations
+        if len(train) < required:
+            raise ConfigError(
+                f"GRPO needs at least {required} prompt rows per generation batch, but only {len(train)} fit. "
+                "Add shorter prompts or reduce the effective generation batch size."
+            )
         self._grpo_prompts_excluded = len(trainer_kwargs["train_dataset"]) - len(train)
         trainer_kwargs["train_dataset"] = train
 
@@ -1089,7 +1099,8 @@ class ForgeTrainer:
         def _reward_fn(completions, **kwargs):
             import torch as _t
 
-            inputs = _rw_tok(completions, return_tensors="pt", truncation=True, padding=True, max_length=512)
+            texts = [_completion_text(item) for item in completions]
+            inputs = _rw_tok(texts, return_tensors="pt", truncation=True, padding=True, max_length=512)
             inputs = {k: v.to(_rw_model.device) for k, v in inputs.items()}
             with _t.no_grad():
                 logits = _rw_model(**inputs).logits
@@ -1512,6 +1523,8 @@ class ForgeTrainer:
 
         logger.info("Starting training...")
         hf_train_result = self._run_with_oom_recovery(resume_from_checkpoint)
+        if self._trainer_type == "grpo" and not hf_train_result.global_step:
+            raise RuntimeError("GRPO completed without an optimizer step. Refusing to publish an untrained candidate.")
         metrics.update(hf_train_result.metrics)
 
         # GRPO trains on generation-based rewards, not validation loss, so
@@ -2068,7 +2081,18 @@ class ForgeTrainer:
             # has already been written and is the load-bearing artefact.
             governance_ok = False
             try:
-                governance = generate_data_governance_report(self.config, self.dataset)
+                if hasattr(self, "_grpo_prompts_excluded"):
+                    retained = self.trainer.train_dataset
+                    governance = generate_data_governance_report(self.config, {"train": retained})
+                    governance["grpo"] = {
+                        "input_train_rows": len(self.dataset["train"]),
+                        "retained_train_rows": len(retained),
+                        "excluded_train_rows": self._grpo_prompts_excluded,
+                        "input_validation_rows": len(self.dataset.get("validation") or []),
+                        "validation_used": False,
+                    }
+                else:
+                    governance = generate_data_governance_report(self.config, self.dataset)
                 gov_path = os.path.join(compliance_dir, "data_governance_report.json")
                 with open(gov_path, "w", encoding="utf-8") as fh:
                     fh.write(dumps_strict(governance, indent=2))

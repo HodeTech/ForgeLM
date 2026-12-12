@@ -134,7 +134,7 @@ ForgeLM'in `forgelm export`'u doğru yapar.
 :::
 
 :::tip
-**Sadece adapter kaydet.** Varsayılan davranış: ForgeLM sadece adapter ağırlıklarını kaydeder (~50-200 MB) + base'i işaret eden model card. Deployment için merge: `forgelm export ./checkpoints/run --merge`.
+**Sadece adapter kaydet.** Varsayılan davranış: ForgeLM sadece adapter ağırlıklarını kaydeder (~50-200 MB) + base'i işaret eden model card. Deployment için merge: `forgelm export ./base_model --adapter ./checkpoints/run --output model.gguf --quant q8_0`.
 :::
 
 ## Bkz.

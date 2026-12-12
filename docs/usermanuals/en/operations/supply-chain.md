@@ -43,12 +43,13 @@ curl --fail-with-body -H "X-Api-Key: $DT_KEY" \
   "$DT_URL/api/v1/bom"
 ```
 
-Earlier tags through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
+Before `v0.5.5` the release workflow produced no SBOM.
+Tags from `v0.5.5` through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
 including test tools. These can only be downloaded while retained (normally 90 days). If an artifact
 has expired, record the evidence gap. A fresh install can resolve different versions.
 
 ```bash
-# For older tags, find the successful run and set RUN_ID to its databaseId.
+# For v0.5.5 through v0.11.1, find the successful run and set RUN_ID to its databaseId.
 gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
 gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
 ```

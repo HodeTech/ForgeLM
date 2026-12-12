@@ -140,7 +140,7 @@ def converter_checkout(tmp_path_factory, monkeypatch):
         path.parent.mkdir(parents=True)
         path.touch()
     script = root / "convert_hf_to_gguf.py"
-    script.write_text("raise AssertionError('doctor must not run me')")
+    script.write_text("raise AssertionError('doctor must not run me')\nfrom conversion import Model")
     monkeypatch.setenv("FORGELM_GGUF_CONVERTER", str(script))
     return script
 
@@ -149,7 +149,11 @@ def test_converter_probe_matches_export(converter_checkout, monkeypatch):
     from forgelm.cli.subcommands._doctor import _build_check_plan
     from forgelm.export import _find_converter_script
 
-    probe = dict(_build_check_plan(offline=True))["extras.export"]
+    checks = dict(_build_check_plan(offline=True))
+    probe = checks["gguf.converter"]
+    assert probe().extras == {"layout_valid": True}
+    with patch("importlib.util.find_spec", return_value=None):
+        assert checks["extras.export"]().extras == {"extra": "export", "module": "llama_cpp", "installed": False}
     assert probe().status == "pass"
     assert _find_converter_script() == str(converter_checkout)
     (converter_checkout.parent / "gguf-py/gguf/__init__.py").unlink()
@@ -158,7 +162,33 @@ def test_converter_probe_matches_export(converter_checkout, monkeypatch):
     monkeypatch.setenv("FORGELM_GGUF_CONVERTER", "invalid.exe")
     assert probe().status == "warn"
     monkeypatch.delenv("FORGELM_GGUF_CONVERTER")
-    assert probe().extras["installed"] is False
+    assert probe().extras == {"layout_valid": False}
+    with patch("importlib.util.find_spec", return_value=object()):
+        assert checks["extras.export"]().extras["installed"] is True
+
+
+@pytest.mark.parametrize("script", ["import gguf", "import conversion.models", "from conversion import Model"])
+def test_converter_requires_only_its_own_layout(converter_checkout, script):
+    from forgelm.export import _find_converter_script
+
+    (converter_checkout.parent / "conversion/__init__.py").unlink()
+    (converter_checkout.parent / "conversion").rmdir()
+    converter_checkout.write_text(script)
+    if script == "import gguf":
+        assert _find_converter_script() == str(converter_checkout.resolve())
+    else:
+        with pytest.raises(FileNotFoundError, match="conversion"):
+            _find_converter_script()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Symlinks require privileges on Windows")
+def test_converter_resolves_script_link_before_probing(converter_checkout, monkeypatch, tmp_path):
+    from forgelm.export import _find_converter_script
+
+    link = tmp_path / "converter"
+    link.symlink_to(converter_checkout)
+    monkeypatch.setenv("FORGELM_GGUF_CONVERTER", str(link))
+    assert _find_converter_script() == str(converter_checkout.resolve())
 
 
 @pytest.mark.usefixtures("converter_checkout")

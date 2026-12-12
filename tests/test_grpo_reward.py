@@ -64,7 +64,7 @@ class TestGrpoRewardCallable:
         config = _make_grpo_config("org/reward-model", output_dir=str(tmp_path))
 
         model = MagicMock()
-        tokenizer = MagicMock()
+        tokenizer = MagicMock(return_value={"input_ids": [[1]]})
         dataset = {"train": [{"prompt": "Hello"}] * 10}
 
         # Build trainer skeleton without heavy init
@@ -110,7 +110,6 @@ class TestGrpoRewardCallable:
             patch("trl.SFTTrainer"),
             patch("trl.SFTConfig"),
             patch("trl.GRPOTrainer", side_effect=fake_grpo_trainer),
-            patch("trl.GRPOConfig", return_value=MagicMock()),
             patch(
                 "transformers.AutoModelForSequenceClassification.from_pretrained",
                 return_value=mock_rw_model,
@@ -138,7 +137,7 @@ class TestGrpoRewardCallable:
 
         trainer = ForgeTrainer.__new__(ForgeTrainer)
         trainer.model = MagicMock()
-        trainer.tokenizer = MagicMock()
+        trainer.tokenizer = MagicMock(return_value={"input_ids": [[1]]})
         trainer.config = config
         trainer.dataset = {"train": [{"prompt": "Hello"}] * 10}
         trainer.checkpoint_dir = str(tmp_path)
@@ -168,7 +167,6 @@ class TestGrpoRewardCallable:
 
         with (
             patch("trl.GRPOTrainer", side_effect=fake_grpo_trainer),
-            patch("trl.GRPOConfig", return_value=MagicMock()),
             patch(
                 "transformers.AutoModelForSequenceClassification.from_pretrained",
                 return_value=mock_rw_model,
@@ -208,7 +206,7 @@ class TestGrpoRewardCallable:
 
         trainer = ForgeTrainer.__new__(ForgeTrainer)
         trainer.model = MagicMock()
-        trainer.tokenizer = MagicMock()
+        trainer.tokenizer = MagicMock(return_value={"input_ids": [[1]]})
         trainer.config = config
         # Prompt rows without a `gold_answer` field.
         trainer.dataset = {"train": [{"prompt": "Hello"}] * 10}
@@ -225,7 +223,6 @@ class TestGrpoRewardCallable:
 
         with (
             patch("trl.GRPOTrainer", side_effect=fake_grpo_trainer),
-            patch("trl.GRPOConfig", return_value=MagicMock()),
         ):
             trainer._build_trainer(callbacks=[])
 
@@ -254,7 +251,7 @@ class TestGrpoRewardCallable:
 
         trainer = ForgeTrainer.__new__(ForgeTrainer)
         trainer.model = MagicMock()
-        trainer.tokenizer = MagicMock()
+        trainer.tokenizer = MagicMock(return_value={"input_ids": [[1]]})
         trainer.config = config
         trainer.dataset = {
             "train": [
@@ -275,7 +272,6 @@ class TestGrpoRewardCallable:
 
         with (
             patch("trl.GRPOTrainer", side_effect=fake_grpo_trainer),
-            patch("trl.GRPOConfig", return_value=MagicMock()),
         ):
             trainer._build_trainer(callbacks=[])
 

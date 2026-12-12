@@ -47,12 +47,13 @@ file="$TAG/sbom-ubuntu-latest-py3.11.json"
 jq '.metadata.component, .components[]' "$file"
 ```
 
-`v0.11.1` ve önceki sürümlerde geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+`v0.5.5` öncesinde yayın iş akışı SBOM üretmiyordu.
+`v0.5.5` ile `v0.11.1` arasındaki sürümlerde (ikisi dahil) geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
 listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
 kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
 
 ```bash
-# For older tags, find the successful run and set RUN_ID to its databaseId.
+# For v0.5.5 through v0.11.1, find the successful run and set RUN_ID to its databaseId.
 gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
 gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
 ```

@@ -140,7 +140,8 @@ yeniden üretmez. Sürümler arasında aynı işletim sistemi ve Python sürüm�
 ortamını belgelemek için o ortamda kaynak dizininden `python3 tools/generate_sbom.py` çalıştırın.
 Bu tanılama modu `pip list` ile tüm araçları kapsar ve arşiv özeti ya da lisans bilgisi vermez.
 
-`v0.11.1` ve önceki sürümlerde geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+`v0.5.5` öncesinde yayın iş akışı SBOM üretmiyordu.
+`v0.5.5` ile `v0.11.1` arasındaki sürümlerde (ikisi dahil) geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
 listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
 kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
 

@@ -53,12 +53,10 @@ docker compose up tensorboard
 ### Multi-GPU with Docker
 
 ```bash
-docker run --gpus all \
-  --shm-size=16g \
-  -v $(pwd)/config.yaml:/workspace/config.yaml:ro \
-  -v $(pwd)/output:/workspace/output \
-  forgelm:full \
-  torchrun --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
+docker build --build-arg INSTALL_DISTRIBUTED=true -t forgelm:distributed .
+docker run --rm --gpus all --shm-size=16g --entrypoint torchrun \
+  -v "$PWD:/workspace" forgelm:distributed \
+  --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
 ```
 
 > `--shm-size=16g` is required for multi-GPU — PyTorch's inter-process communication needs more shared memory than Docker's 64MB default.

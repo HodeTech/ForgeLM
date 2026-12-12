@@ -71,16 +71,19 @@ $ pip install 'forgelm[ingestion-scale]'
 
 ### GGUF export (`[export]`)
 
-İsteğe bağlı `[export]` paketi Linux ve macOS'ta `llama-cpp-python` bağlayıcılarını kurar. Dönüştürme işlemi ForgeLM'in Python ortamında ayrı bir betikle çalışır ve bu bağlayıcıları gerektirmez. Modelinizle ve ortamınızla uyumlu, güvendiğiniz bir llama.cpp sürümü seçin. `conversion/` ve `gguf-py/` dizinlerini betiğin yanında tutun.
+İsteğe bağlı `[export]` paketi Linux ve macOS'ta `llama_cpp` bağlayıcılarını kurar. Dönüştürücü bunlardan bağımsız çalışır. Aşağıdaki örnek ForgeLM'in Python ortamında, doğrulanmış kaynak arşivindeki llama.cpp ile küçük bir Llama modelini dönüştürmek için gereken ek bağımlılıkları kurar.
 
 ```shell
-$ git clone https://github.com/ggml-org/llama.cpp
-$ export FORGELM_GGUF_CONVERTER="$PWD/llama.cpp/convert_hf_to_gguf.py"
+$ python -m pip install "sentencepiece==0.2.3" "protobuf>=4.21"
+$ archive=llama_cpp_python-0.3.38.tar.gz
+$ curl -fsSL -o "$archive" "https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/$archive"
+$ echo "0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f  $archive" | shasum -a 256 -c - && tar -xzf "$archive" llama_cpp_python-0.3.38/vendor/llama.cpp
+$ export FORGELM_GGUF_CONVERTER="$PWD/llama_cpp_python-0.3.38/vendor/llama.cpp/convert_hf_to_gguf.py"
 $ forgelm doctor
 $ python "$FORGELM_GGUF_CONVERTER" --help
 ```
 
-`forgelm doctor` dosyaları betiği çalıştırmadan denetler. İçe aktarmaları `--help` ile sınayın. `sentencepiece` gibi eksik bağımlılıkları aynı ortama kurarken llama.cpp gereksinimlerinin ForgeLM'in desteklediği Transformers sürümleriyle uyumunu kontrol edin. Betik veya dizinler eksikse dışa aktarma 2 koduyla durur. K-kuantizasyon için ayrıca `llama-quantize` gerekir ([GGUF export](#/deployment/gguf-export)).
+Başka bir güvenilir sürüm de seçebilirsiniz. Betiğin gerçek konumunda `gguf-py/` dizinini ve `conversion` içe aktaran sürümlerde `conversion/` dizinini koruyun. b4000 ve b6000 gibi tek dosyalı sürümler yalnızca `gguf-py/` gerektirir. Sembolik bağlantılar hedeflerine göre denetlenir. `forgelm doctor` içindeki `gguf.converter` dosyaları denetler. `--help` ile içe aktarmaları sınayın. Modele özel bağımlılıkları kurarken ForgeLM'in Transformers sürümünü koruyun. Eksik betik veya dizin çıkış kodu 2 üretir. K-kuantizasyon için ayrıca `llama-quantize` gerekir ([GGUF export](#/deployment/gguf-export)).
 
 ### Dağıtık eğitim (`[distributed]`)
 
@@ -107,7 +110,7 @@ Python bağımlılıklarını ana makinenize kurmak istemiyorsanız resmi Docker
 ```shell
 $ docker pull ghcr.io/hodetech/forgelm:latest
 $ docker run --gpus all -v $PWD:/workspace ghcr.io/hodetech/forgelm:latest \
-    forgelm --config /workspace/configs/run.yaml
+    --config /workspace/configs/run.yaml
 ```
 
 Bir `docker-compose.yml` de yayınlanmıştır; çoklu-servis pattern (eğitim + deney takibi + webhook receiver) için bkz. [Docker Operasyonu](#/operations/docker).
