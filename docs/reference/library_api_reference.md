@@ -161,7 +161,7 @@ print(f"verified {result.entries_count} entries")
 from forgelm import ForgeConfig, ForgeTrainer, get_model_and_tokenizer, prepare_dataset
 
 config = ForgeConfig(
-    model={"name_or_path": "TinyLlama/TinyLlama-1.1B-Chat-v1.0"},
+    model={"name_or_path": "TinyLlama/TinyLlama-1.1B-Chat-v1.0", "load_in_4bit": False},
     lora={"r": 8, "alpha": 16, "target_modules": ["q_proj", "v_proj"]},
     data={"dataset_name_or_path": "data/train.jsonl"},
     training={
@@ -177,9 +177,14 @@ dataset = prepare_dataset(config, tokenizer)
 trainer = ForgeTrainer(model, tokenizer, config, dataset)
 result = trainer.train()
 
-print(f"success={result.success}  output={result.final_model_path}")
-if not result.success and result.reverted:
-    print(f"reverted; reason: {result.error}")
+if result.awaiting_approval:
+    print(f"Approval pending for {result.staging_path}")
+elif not result.success:
+    print(f"Training failed (published={result.published}, reverted={result.reverted}): {result.error}")
+elif result.published:
+    print(f"Published {result.final_model_path}")
+else:
+    print("Training finished without publication.")
 ```
 
 Supply the `model`, `lora`, `data` and `training` blocks. An empty `training` mapping selects SFT defaults.
