@@ -685,7 +685,9 @@ class TestExportModelAdapter:
             "transformers": transformers,
             "peft": peft,
         }
-        with patch.dict(sys.modules, mods), patch("subprocess.run", side_effect=fake_run):
+        for name, module in mods.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        with patch("subprocess.run", side_effect=fake_run):
             result = export_model("org/base", str(output), adapter=str(adapter), revision=revision, quant="q8_0")
 
         assert result.success is True

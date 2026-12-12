@@ -18,6 +18,7 @@ standard (mock at the network/heavy-import boundary, use real config objects).
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -820,8 +821,8 @@ class TestUnslothRevisionSupport:
             get_peft_model = MagicMock(side_effect=lambda model, **kwargs: model)
 
         cfg = _cfg(model={"name_or_path": "org/model", "backend": "unsloth"})
-        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
-            model_mod._load_unsloth(cfg)
+        monkeypatch.setitem(sys.modules, "unsloth", MagicMock(FastLanguageModel=_Loader))
+        model_mod._load_unsloth(cfg)
 
         query.assert_not_called()
         assert captured == {"revision": None, "use_exact_model_name": False}
@@ -883,14 +884,13 @@ class TestUnslothRevisionSupport:
 
         other_role = model_mod.ROLE_SAFETY_CLASSIFIER
         model_mod.record_loaded_revision({"role": other_role, "repo_id": repo, "revision_resolved": SHA_A})
-        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
-            model_mod.get_model_and_tokenizer(pinned)
-            assert (
-                generate_training_manifest(pinned, {})["model_lineage"]["base_model_revision"]["revision_resolved"]
-                == SHA_A
-            )
-            assert _base_model_revision_arg(pinned) == f', revision="{SHA_A}"'
-            model_mod.get_model_and_tokenizer(unpinned)
+        monkeypatch.setitem(sys.modules, "unsloth", MagicMock(FastLanguageModel=_Loader))
+        model_mod.get_model_and_tokenizer(pinned)
+        assert (
+            generate_training_manifest(pinned, {})["model_lineage"]["base_model_revision"]["revision_resolved"] == SHA_A
+        )
+        assert _base_model_revision_arg(pinned) == f', revision="{SHA_A}"'
+        model_mod.get_model_and_tokenizer(unpinned)
 
         lineage = generate_training_manifest(unpinned, {})["model_lineage"]
         assert lineage["base_model_revision"]["revision_resolved"] is None
@@ -916,8 +916,8 @@ class TestUnslothRevisionSupport:
             get_peft_model = staticmethod(lambda model, **kwargs: model)
 
         cfg = _cfg(model={"name_or_path": repo, "backend": "unsloth", "revision": sha.upper()})
-        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
-            model_mod.get_model_and_tokenizer(cfg)
+        monkeypatch.setitem(sys.modules, "unsloth", MagicMock(FastLanguageModel=_Loader))
+        model_mod.get_model_and_tokenizer(cfg)
 
         record = generate_training_manifest(cfg, {})["model_lineage"]["base_model_revision"]
         assert record == {
@@ -938,9 +938,9 @@ class TestUnslothRevisionSupport:
                 pytest.fail("Unsloth cannot prove a symbolic ref is immutable")
 
         cfg = _cfg(model={"name_or_path": "org/model", "backend": "unsloth", "revision": "moving-tag"})
-        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
-            with pytest.raises(RuntimeError, match="could not be resolved to a commit SHA"):
-                model_mod._load_unsloth(cfg)
+        monkeypatch.setitem(sys.modules, "unsloth", MagicMock(FastLanguageModel=_Loader))
+        with pytest.raises(RuntimeError, match="could not be resolved to a commit SHA"):
+            model_mod._load_unsloth(cfg)
         assert model_mod.get_loaded_model_revision("org/model") is None
 
 

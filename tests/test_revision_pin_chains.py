@@ -17,6 +17,7 @@ the transformers entry points are mocked.
 from __future__ import annotations
 
 import json
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -946,11 +947,12 @@ def test_offline_classifier_preserves_cache_only_model_and_tokenizer_loads(monke
     monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: SHA)
     query = MagicMock()
     monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
-    with patch.dict("sys.modules", {"transformers": transformers, "torch": torch_mock}):
-        if generative:
-            _classifier._load_generative_guard("org/guard", None)
-        else:
-            _classifier._load_safety_classifier("org/guard", None)
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    monkeypatch.setitem(sys.modules, "torch", torch_mock)
+    if generative:
+        _classifier._load_generative_guard("org/guard", None)
+    else:
+        _classifier._load_safety_classifier("org/guard", None)
 
     query.assert_not_called()
     if generative:

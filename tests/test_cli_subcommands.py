@@ -325,9 +325,11 @@ def test_standalone_revision_offline_uses_only_cached_inputs(command, tmp_path, 
         args.extend(["--output", str(output), "--quant", "q8_0"])
 
     monkeypatch.setattr(sys, "argv", args)
-    with patch.dict(sys.modules, {"transformers": transformers, "peft": peft, "torch": torch}):
-        with pytest.raises(SystemExit) as exc:
-            main()
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    monkeypatch.setitem(sys.modules, "peft", peft)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    with pytest.raises(SystemExit) as exc:
+        main()
 
     assert exc.value.code == EXIT_SUCCESS
     assert all(os.environ[var] == "1" for var in _HF_OFFLINE_ENV_VARS)

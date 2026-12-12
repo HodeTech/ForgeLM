@@ -425,8 +425,10 @@ class TestLoadModel:
         peft = MagicMock()
         torch = MagicMock()
         torch.cuda.is_available.return_value = False
-        with patch.dict(sys.modules, {"torch": torch, "transformers": transformers, "peft": peft}):
-            load_model("org/base", adapter=str(tmp_path), revision="release-tag")
+        monkeypatch.setitem(sys.modules, "torch", torch)
+        monkeypatch.setitem(sys.modules, "transformers", transformers)
+        monkeypatch.setitem(sys.modules, "peft", peft)
+        load_model("org/base", adapter=str(tmp_path), revision="release-tag")
 
         hub_query.assert_called_once_with("org/base", "release-tag")
         model_args = transformers.AutoModelForCausalLM.from_pretrained.call_args
@@ -588,14 +590,14 @@ class TestLoadModel:
 
             for_inference = MagicMock()
 
-        with patch.dict(sys.modules, {"unsloth": MagicMock(FastLanguageModel=Loader)}):
-            if loaded_sha:
-                assert load_model("org/base", backend="unsloth", revision="release-tag") == (model, tokenizer)
-                Loader.for_inference.assert_called_once_with(model)
-            else:
-                with pytest.raises(RuntimeError, match="did not verify"):
-                    load_model("org/base", backend="unsloth", revision="release-tag")
-                Loader.for_inference.assert_not_called()
+        monkeypatch.setitem(sys.modules, "unsloth", MagicMock(FastLanguageModel=Loader))
+        if loaded_sha:
+            assert load_model("org/base", backend="unsloth", revision="release-tag") == (model, tokenizer)
+            Loader.for_inference.assert_called_once_with(model)
+        else:
+            with pytest.raises(RuntimeError, match="did not verify"):
+                load_model("org/base", backend="unsloth", revision="release-tag")
+            Loader.for_inference.assert_not_called()
 
     def test_unsloth_backend_raises_without_package(self, monkeypatch):
         """``_load_unsloth`` must surface a clear ImportError when the
