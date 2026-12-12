@@ -58,6 +58,8 @@ What the regulator asks vs. how ForgeLM answers:
 
 ## Where ForgeLM meets each requirement
 
+The model directory carries its own `compliance/` evidence bundle, including while it is staged for approval. Publication moves the candidate and its evidence together. The output directory's legacy `compliance/` copy refreshes after publication.
+
 ### Safety evaluation + auto-revert
 
 - Implementation: `forgelm.trainer` post-training evaluation chain;

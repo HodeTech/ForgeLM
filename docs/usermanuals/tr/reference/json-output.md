@@ -227,7 +227,7 @@ Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `saf
 
 **Exit code mapping:** `0` = başarı (promote edildi); `2` = `EXIT_TRAINING_ERROR` (değerlendirme tamamlanamadı, adayın ağırlıkları korundu); `3` = `EXIT_EVAL_FAILURE` (bir kapı eğitimi durdurdu. Silme sonucunu `reverted` alanından okuyun); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
 
-Başarısız aşamanın `staging_path` alanı saklanan adayı gösterir. Başarısız bir `--stage` tekrarında `output_model`, varsa daha önce kaydedilen yayımı gösterir. Diğer tekrarlarda aşama yayım yapamadan başarısız olursa `output_model` değeri `null` olur. Aday sonraki aşamaya aktarılmaz. Başarısız silme kalıntıları `cleanup_path` alanındadır. Denetim kaydı yazılamazsa `audit_error` ve `published` alanlarını kontrol edin. Yayım tamamlanıp denetim kaydı yazılamadıysa kod 2 döner.
+Başarısız aşamanın `staging_path` alanı saklanan adayı gösterir. Başarısız bir `--stage` tekrarında `output_model`, varsa daha önce kaydedilen yayımı gösterir. Diğer tekrarlarda aşama yayım yapamadan başarısız olursa `output_model` değeri `null` olur. Aday sonraki aşamaya aktarılmaz. Başarısız silme kalıntıları `cleanup_path` alanındadır. Denetim kaydı yazılamazsa aşamanın `audit_error`, `published` ve `evaluation_passed` alanlarını kontrol edin. Bu alanlar güncel denemeyi anlatır. Onay bekleyen aday da `staging_path` alanında gösterilir. Yayım tamamlanıp denetim kaydı yazılamadıysa kod 2 döner.
 
 ## `forgelm approvals --pending`
 

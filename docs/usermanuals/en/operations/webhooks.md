@@ -41,8 +41,8 @@ surface mirrored in the
 | Event | When fired | Gated by |
 |---|---|---|
 | `training.start` | `train()` enters, before model load. | `webhook.notify_on_start` |
-| `training.success` | All gates pass; no human-approval requirement. | `webhook.notify_on_success` |
-| `training.failure` | Runtime failure, incomplete evaluation, or a failed gate with the candidate retained. | `webhook.notify_on_failure` |
+| `training.success` | Model published directly or after human approval. | `webhook.notify_on_success` |
+| `training.failure` | Runtime failure, incomplete evaluation, retained failed candidate, failed deletion, or human rejection. | `webhook.notify_on_failure` |
 | `training.reverted` | A post-training gate (eval / safety / judge / benchmark) rejected the run and `_revert_model` rolled adapters back. | `webhook.notify_on_failure` |
 | `approval.required` | Run succeeded, `evaluation.require_human_approval=true` is set, model staged for review (EU AI Act Article 14). | `webhook.notify_on_success` |
 | `pipeline.started` | A multi-stage pipeline run begins, before any stage executes. | `webhook.notify_on_start` |

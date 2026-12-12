@@ -29,6 +29,7 @@ import os
 import shutil
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1640,6 +1641,48 @@ def test_filtered_rerun_distinguishes_configured_destination_from_legacy_staging
     prior.stages[0].output_model = path
     fresh = orchestrator._init_state_preserving(prior, stage_filter="sft_stage")
     assert fresh.stages[0].output_model == (None if suffix else path)
+
+
+def test_filtered_pending_candidate_keeps_publication_across_a_failed_retry(tmp_path, monkeypatch):
+    config = _three_stage_config(tmp_path)
+    orchestrator = PipelineOrchestrator(config, b"yaml bytes")
+    published = str(tmp_path / "stage1" / "release.staging.v1")
+    candidate = str(tmp_path / "stage1" / "release.staging.v2.staging.fg-pending")
+    config.pipeline.stages[0].training.final_model_dir = "release.staging.v2"
+    prior = orchestrator._init_state()
+    prior.stages[0].status = "completed"
+    prior.stages[0].output_model = published
+    orchestrator._save_state(prior)
+    _install_trainer_mocks(
+        monkeypatch,
+        [
+            TrainResult(success=True, awaiting_approval=True, staging_path=candidate),
+            TrainResult(success=False, staging_path=candidate + "-failed"),
+        ],
+    )
+
+    assert orchestrator.run(stage_filter="sft_stage") == EXIT_AWAITING_APPROVAL
+    staged = orchestrator._load_state_file().stages[0]
+    assert staged.output_model == published and staged.staging_path == candidate
+    assert staged.evaluation_passed is True and staged.published is False
+    assert orchestrator.run(stage_filter="sft_stage") == EXIT_EVAL_FAILURE
+    failed = orchestrator._load_state_file().stages[0]
+    assert failed.output_model == published and failed.staging_path != published
+
+
+def test_pipeline_keeps_published_and_evaluation_verdict_on_audit_failure(tmp_path, monkeypatch):
+    published = str(tmp_path / "stage1" / "final_model")
+    _install_trainer_mocks(
+        monkeypatch,
+        [TrainResult(success=False, published=True, final_model_path=published, audit_error="completion unavailable")],
+    )
+    orchestrator = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml bytes")
+    assert orchestrator.run() == EXIT_TRAINING_ERROR
+    for key in ("state_file", "manifest_file"):
+        stage = json.loads(Path(orchestrator.paths[key]).read_text())["stages"][0]
+        assert stage["output_model"] == published and stage["published"] is True
+        assert stage["evaluation_passed"] is True and stage["gate_decision"] is None
+        assert stage["status"] == "failed" and stage["audit_error"] == "completion unavailable"
 
 
 class TestPerStageTrainingErrorRouting:

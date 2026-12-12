@@ -132,6 +132,8 @@ class PipelineStageState:
     staging_path: Optional[str] = None
     cleanup_path: Optional[str] = None
     audit_error: Optional[str] = None
+    published: Optional[bool] = None
+    evaluation_passed: Optional[bool] = None
 
 
 @dataclass
@@ -329,6 +331,9 @@ def _deserialise_state(payload: Dict[str, Any]) -> PipelineState:
             value = kwargs.get(field_name)
             if value is not None and not isinstance(value, str):
                 raise ValueError(f"stage field {field_name!r} must be a string or null, got {type(value).__name__}")
+        for field_name in ("published", "evaluation_passed"):
+            if kwargs.get(field_name) is not None and not isinstance(kwargs[field_name], bool):
+                raise ValueError(f"stage field {field_name!r} must be a boolean or null")
         stages.append(PipelineStageState(**kwargs))
     return PipelineState(
         pipeline_run_id=payload["pipeline_run_id"],
@@ -472,16 +477,26 @@ class PipelineOrchestrator:
         for stage, stage_state, prior in zip(self.pipeline.stages, fresh.stages, existing.stages):
             if stage_state.name == stage_filter:
                 path = prior.output_model
-                if path and path != prior.staging_path and prior.status != "gated_pending_approval":
+                if path and path != prior.staging_path:
                     training = stage.training or self.root_cfg.training
                     destination = os.path.join(training.output_dir, training.final_model_dir)
                     legacy_staging = _STAGING_SUFFIX[1:] in os.path.basename(os.path.normpath(path)).split(".")[1:]
-                    if os.path.abspath(path) == os.path.abspath(destination) or not legacy_staging:
+                    if (
+                        prior.published is not None
+                        or prior.status == "completed"
+                        or (
+                            prior.status != "gated_pending_approval"
+                            and (os.path.abspath(path) == os.path.abspath(destination) or not legacy_staging)
+                        )
+                    ):
                         stage_state.output_model = path
+                        stage_state.training_manifest = prior.training_manifest
                 continue
             stage_state.staging_path = prior.staging_path
             stage_state.cleanup_path = prior.cleanup_path
             stage_state.audit_error = prior.audit_error
+            stage_state.published = prior.published
+            stage_state.evaluation_passed = prior.evaluation_passed
             stage_state.status = prior.status
             stage_state.output_model = prior.output_model
             stage_state.input_model = prior.input_model
@@ -544,7 +559,7 @@ class PipelineOrchestrator:
         stages_to_skip_completed: List[str] = []
         for prior_state in state.stages[:resume_idx]:
             if prior_state.status == "gated_pending_approval":
-                staging_path = prior_state.output_model
+                staging_path = prior_state.staging_path or prior_state.output_model
                 promoted_path = _derive_promoted_path(staging_path) if staging_path else None
                 approved = bool(
                     staging_path and promoted_path and not os.path.isdir(staging_path) and os.path.isdir(promoted_path)
@@ -557,6 +572,13 @@ class PipelineOrchestrator:
                     # ``completed`` so the persisted state stops claiming the
                     # stage is still pending approval after a successful resume.
                     prior_state.output_model = promoted_path
+                    from ..compliance import ANNEX_IV_ARTEFACT_BASENAME
+
+                    bound_manifest = os.path.join(promoted_path, "compliance", ANNEX_IV_ARTEFACT_BASENAME)
+                    if os.path.isfile(bound_manifest):
+                        prior_state.training_manifest = bound_manifest
+                    prior_state.staging_path = None
+                    prior_state.published = True
                     prior_state.status = "completed"
                     stages_to_skip_completed.append(prior_state.name)
                     logger.info(
@@ -684,6 +706,7 @@ class PipelineOrchestrator:
             # stages stay ``pending`` so a subsequent ``--resume-from``
             # picks them up after operator action.
             stage_state.status = "gated_pending_approval"
+            stage_state.evaluation_passed = True
             state.final_status = "gated_pending_approval"
             state.stopped_at = stage.name
             state.finished_at = _utc_iso_now()
@@ -698,12 +721,13 @@ class PipelineOrchestrator:
                 pipeline_run_id=state.pipeline_run_id,
                 stage_name=stage.name,
                 gate_decision="approval_pending",
-                staging_path=stage_state.output_model,
+                staging_path=stage_state.staging_path,
             )
             return new_worst, None, True, True
 
         if exit_code == EXIT_SUCCESS:
             stage_state.status = "completed"
+            stage_state.evaluation_passed = True
             stage_state.gate_decision = "passed"
             self._save_state(state)
             self._audit_event(
@@ -719,7 +743,12 @@ class PipelineOrchestrator:
         # chain stops; downstream stages will skip with
         # ``skipped_due_to_prior_revert``.
         stage_state.status = "failed"
-        stage_state.gate_decision = "failed"
+        # 'passed' in gate_decision attests a completed stage to the verifier.
+        stage_state.gate_decision = None if stage_state.published else "failed"
+        if stage_state.published:
+            stage_state.evaluation_passed = True
+        elif exit_code == EXIT_EVAL_FAILURE:
+            stage_state.evaluation_passed = False
         state.stopped_at = stage.name
         new_worst = max(worst_exit, exit_code)
         self._save_state(state)
@@ -727,7 +756,9 @@ class PipelineOrchestrator:
             "pipeline.stage_reverted" if stage_state.auto_revert_triggered else "pipeline.stage_completed",
             pipeline_run_id=state.pipeline_run_id,
             stage_name=stage.name,
-            gate_decision="failed",
+            gate_decision=stage_state.gate_decision,
+            evaluation_passed=stage_state.evaluation_passed,
+            published=stage_state.published,
             auto_revert_triggered=stage_state.auto_revert_triggered,
         )
         self._notify_pipeline(
@@ -778,6 +809,8 @@ class PipelineOrchestrator:
         stage_state.staging_path = None
         stage_state.cleanup_path = None
         stage_state.audit_error = None
+        stage_state.published = False
+        stage_state.evaluation_passed = None
         # F-P2-FAB-07 follow-up: also clear metrics from a prior attempt.
         # ``_run_single_stage`` only overwrites ``stage_state.metrics`` when
         # ``_invoke_trainer`` returns a non-None ``TrainResult`` (success or
@@ -1668,7 +1701,10 @@ class PipelineOrchestrator:
         # corruption.  See forgelm/verify/_pipeline_evidence.py for the reader half.
         from ..compliance import ANNEX_IV_ARTEFACT_BASENAME as _EVIDENCE
 
-        stage_state.training_manifest = os.path.join(stage_cfg.training.output_dir, "compliance", _EVIDENCE)
+        if getattr(result, "published", False) is True and result.final_model_path:
+            stage_state.training_manifest = os.path.join(result.final_model_path, "compliance", _EVIDENCE)
+        elif stage_state.training_manifest is None:
+            stage_state.training_manifest = os.path.join(stage_cfg.training.output_dir, "compliance", _EVIDENCE)
 
         # Auto-revert or gate failure takes precedence: a reverted stage is an
         # eval-failure (exit 3), never "awaiting approval" (exit 4). Revert
@@ -1681,7 +1717,10 @@ class PipelineOrchestrator:
             stage_state.cleanup_path = getattr(result, "cleanup_path", None)
             stage_state.audit_error = getattr(result, "audit_error", None)
             if getattr(result, "published", False) is True and stage_state.audit_error:
+                stage_state.published = True
                 stage_state.output_model = result.final_model_path
+                return EXIT_TRAINING_ERROR
+            if stage_state.audit_error and result.error == stage_state.audit_error:
                 return EXIT_TRAINING_ERROR
             if getattr(result, "evaluation_incomplete", False) is True:
                 return EXIT_TRAINING_ERROR
@@ -1692,13 +1731,14 @@ class PipelineOrchestrator:
         # authoritative discriminator — not ``bool(staging_path)``, which can
         # survive a revert.
         if result.awaiting_approval:
-            stage_state.output_model = result.staging_path
+            stage_state.staging_path = result.staging_path
             return EXIT_AWAITING_APPROVAL
 
         # Normal success path.
         stage_state.output_model = result.final_model_path or os.path.join(
             stage_cfg.training.output_dir, stage_cfg.training.final_model_dir
         )
+        stage_state.published = True
         return EXIT_SUCCESS
 
     # -- summary --------------------------------------------------------------

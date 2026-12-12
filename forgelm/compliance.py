@@ -3072,7 +3072,7 @@ def generate_pipeline_manifest(state: Any, root_cfg: Any) -> Dict[str, Any]:
                 "error": s.error,
                 **{
                     name: value
-                    for name in ("staging_path", "cleanup_path", "audit_error")
+                    for name in ("staging_path", "cleanup_path", "audit_error", "published", "evaluation_passed")
                     if (value := getattr(s, name, None)) is not None
                 },
             }

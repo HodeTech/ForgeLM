@@ -34,7 +34,7 @@ Exactly **eight webhook events** exist. A receiver must expect no others from a 
 |---|---|---|---|---|
 | `training.start` | A single-stage run entered `train()`, before model load. | `webhook.notify_on_start` | `started` | `#0052cc` |
 | `training.success` | The model was published. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
-| `training.failure` | Runtime failure, incomplete evaluation, or a failed gate with the candidate retained. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
+| `training.failure` | Runtime failure, incomplete evaluation, retained failed candidate, failed deletion, or human rejection. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
 | `training.reverted` | Training succeeded, then a post-training gate (evaluation, safety, judge, or benchmark) rejected the run and the adapters were deleted. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
 | `approval.required` | The run succeeded, `evaluation.require_human_approval: true`, and the model is staged for reviewer sign-off (EU AI Act Art. 14). | `webhook.notify_on_success` | `awaiting_approval` | `#f2c744` |
 | `pipeline.started` | A **fresh** multi-stage pipeline run begins, before any stage executes. Not emitted on `--resume-from` — see [When these events do *not* fire](#when-these-events-do-not-fire). | `webhook.notify_on_start` | `started` | `#0052cc` |

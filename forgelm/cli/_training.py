@@ -159,7 +159,8 @@ def _run_training_pipeline(config, args, json_output: bool) -> None:
         if result.success and result.awaiting_approval:
             sys.exit(EXIT_AWAITING_APPROVAL)
         if getattr(result, "evaluation_incomplete", False) is True or (
-            getattr(result, "published", False) is True and getattr(result, "audit_error", None)
+            getattr(result, "audit_error", None)
+            and (getattr(result, "published", False) is True or result.error == result.audit_error)
         ):
             sys.exit(EXIT_TRAINING_ERROR)
         sys.exit(EXIT_SUCCESS if result.success else EXIT_EVAL_FAILURE)

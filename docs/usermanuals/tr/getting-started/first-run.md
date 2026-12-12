@@ -102,14 +102,11 @@ GPU'su olmayan bir makinede quickstart otomatik olarak daha küçük fallback mo
 
 ## 3. Konfigürasyonu doğrula (`--dry-run`)
 
-Eğitimden önce daima doğrulayın. `--dry-run` YAML'ınızı parse eder, her referans verilen dosyanın varlığını kontrol eder, model ve tokeniser metadata'sını indirir, yapısal sorunları raporlar — tek GPU saniyesi harcamadan:
+Eğitimden önce yapılandırmayı doğrulayın. `--dry-run` YAML şemasını ve yapılandırılmış değerlendirme girdilerini kontrol eder. Eğitim verisine erişim, tokenizer indirme ve çıktı dizinine yazma izinleri eğitim sırasında sınanır.
 
 ```shell
 $ forgelm --config configs/quickstart-customer-support.yaml --dry-run
-✓ config validates
-✓ datasets reachable
-✓ tokenizer downloadable
-✓ output directory writable
+=== DRY RUN COMPLETE — config is valid ===
 ```
 
 :::warn

@@ -14,6 +14,33 @@ function saved(overrides) {
   return state(defaults, overrides);
 }
 
+test('v3 saved ceilings migrate according to the old deletion setting', () => {
+  const step = defaults.STEPS.findIndex(item => item.id === 'compliance');
+  for (const autoRevert of [false, true]) {
+    const page = bootWizard(saved({ v: 3, step, autoRevert, maxAcceptableLoss: 2 }));
+    assert.equal(page.saved().v, 4);
+    assert.equal(page.saved().maxAcceptableLoss, autoRevert ? 2 : null);
+    assert.equal(page.yamlOutput.innerHTML.includes('max_acceptable_loss'), autoRevert);
+  }
+});
+
+test('an invalid loss ceiling clears the export preview and prevents advancing', () => {
+  const step = defaults.STEPS.findIndex(item => item.id === 'compliance');
+  const page = bootWizard(saved({ step, maxAcceptableLoss: 1.25 }));
+  const input = page.byId(idFor('maxAcceptableLoss'));
+  input.value = '-1';
+  input.events.input();
+  assert.equal(page.yamlOutput.innerHTML, '');
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  page.next.events.click();
+  assert.equal(page.saved().step, step);
+  const field = page.byId(idFor('maxAcceptableLoss'));
+  field.value = '1.5';
+  field.events.input();
+  assert.equal(field.getAttribute('aria-invalid'), 'false');
+  assert.ok(defaults.buildYaml(page.saved()).includes('max_acceptable_loss: 1.5'));
+});
+
 test('the counter, step name, YAML preview and saved state track every step (#879)', () => {
   const extras = { riskClassification: 'high-risk', benchmarkEnabled: true, judgeEnabled: true, webhookEnabled: true };
   for (const [index, step] of defaults.STEPS.entries()) {

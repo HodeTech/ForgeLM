@@ -160,6 +160,8 @@ Set bir *seed*'tir — safety skorunu release-gate olarak kullanmadan önce kend
 
 ## Çıktı artifact'ları
 
+Eğitim raporları `run_id` içerir. Paylaşılan dizindeki raporu kullanmadan önce bu değeri güncel eğitim sonucundaki kimlikle karşılaştırın.
+
 ```text
 <output-dir>/
 ├── safety_results.json                ← tam skorlama özeti + pass/fail verdict

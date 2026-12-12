@@ -62,6 +62,8 @@ The gate opens after evaluation permits publication. A measured threshold breach
 
 ## 2. Configure the trainer's CI runner
 
+Set `OUTPUT_DIR` to the value of `training.output_dir` in the run configuration, such as `./outputs/run42`. Use this directory for the commands below.
+
 The CI runner that runs `forgelm` MUST set `FORGELM_OPERATOR` to a machine-readable identity (per [`../qms/access_control.md`](../qms/access_control.md) §3.2):
 
 ```yaml
@@ -95,7 +97,8 @@ Two complementary mechanisms:
 
 ```bash
 set -euo pipefail
-forgelm approvals --pending --output-dir ./outputs --output-format json |
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
   jq -r '.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400) |
          "::warning::\(.run_id) pending >24h"'
 ```
@@ -108,15 +111,15 @@ The reviewer pulls the audit context first, then signs the decision:
 
 ```bash
 # 1. Read the request — operator, metrics, staging path.
-forgelm approvals --show fg-abc123def456 --output-dir ./outputs
+forgelm approvals --show fg-abc123def456 --output-dir "$OUTPUT_DIR"
 
 # 2. (Optional) inspect the staged model files.
-ls -la outputs/run42/final_model.staging.fg-abc123def456/
+ls -la "$OUTPUT_DIR/final_model.staging.fg-abc123def456/"
 
 # 3. Sign the decision under the reviewer's own identity.
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm approve fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "Reviewed eval report; S5 max 0.04 acceptable. Ticket #4711."
 ```
 
@@ -127,7 +130,7 @@ A reviewer who decides to reject:
 ```bash
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm reject fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "Bias regression on eval/balanced-bias above 0.08; ticket #4712."
 ```
 
@@ -138,12 +141,12 @@ FORGELM_OPERATOR="alice@acme.example" \
 When compliance files are exported, the trainer writes `compliance.artifacts_exported` before requesting approval. `human_approval.required` identifies the staged candidate. `approve` records promotion in `human_approval.granted` and returns `final_model_path` in its JSON output. Approval refuses an existing publication directory.
 
 ```jsonl
-{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/compliance","files":["compliance_report.json"],"governance_ok":true}
+{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/final_model.staging.fg-abc123def456/compliance","files":["compliance_report.json"],"governance_ok":true}
 {"event":"human_approval.required","run_id":"fg-abc123def456","operator":"ci-runner","gate":"final_model","reason":"require_human_approval=true","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{"eval_loss":0.42}}
 {"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"reviewer","gate":"final_model","approver":"reviewer","comment":"Reviewed eval report","promote_strategy":"rename"}
 ```
 
-Each line carries a `prev_hash` linking it to the previous one (SHA-256), and an `_hmac` when `FORGELM_AUDIT_SECRET` is set. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` validates the full chain — a re-signed line with a forged operator id breaks verification.
+Each line carries a `prev_hash` linking it to the previous one (SHA-256), and an `_hmac` when `FORGELM_AUDIT_SECRET` is set. `forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac` validates the full chain — a re-signed line with a forged operator id breaks verification.
 
 ## 6. Segregation of duties (Article 14 + ISO A.5.3 + SOC 2 CC1.5)
 
@@ -154,7 +157,7 @@ The canonical detection cookbook lives in [`../qms/access_control.md`](../qms/ac
 ```bash
 # 1. Verify the chain integrity first (positional log_path; no
 #    --output-dir / --json flags exist on this subcommand by design).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Single-pass jq: slurp the audit log, project trainers + approvals,
 #    join in-memory.  Output: TSV rows of every approval where the
@@ -166,7 +169,7 @@ jq -rs '
     $trainers[] |
     select(.run_id == $a.run_id and .operator == $a.operator) |
     [.run_id, .operator] | @tsv
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 ```
 
 Any rows printed are violations. A clean run prints nothing. The `jq -rs` form keeps operator identifiers out of any shared `/tmp/` file (which would land 0644 / world-readable on a multi-tenant host and leak the e-mail addresses some deployers set as `FORGELM_OPERATOR`).
@@ -178,7 +181,8 @@ Approval timeouts are an operator policy. Schedule the polling check below to al
 ```bash
 # CI cron — escalate if any approval has been pending >24h.
 set -euo pipefail
-stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json |
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+stale=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
         jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length')
 if [ "$stale" -gt 0 ]; then
     printf '::warning::ForgeLM approvals overdue: %s\n' "$stale"
@@ -193,7 +197,7 @@ Auditors and self-reviewers walk the gate's evidence in three steps:
 
 ```bash
 # 1. Chain integrity (HMAC-strict).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Approval pairing — every required event has a matching terminal decision.
 jq -rs '
@@ -202,7 +206,7 @@ jq -rs '
     ($req - $dec) as $unmatched |
     if ($unmatched | length) == 0 then "OK: every required event has a decision."
     else "PENDING:\n" + ($unmatched | join("\n")) end
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 
 # 3. Segregation of duties (the §6 cookbook).
 ```

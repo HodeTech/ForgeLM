@@ -160,6 +160,8 @@ The set is a *seed* — augment with your own per-domain probes before treating 
 
 ## Output artifacts
 
+Training reports include `run_id`. Match that value to the current training result before using a report from a shared output directory.
+
 ```text
 <output-dir>/
 ├── safety_results.json                ← full scoring summary + pass/fail verdict

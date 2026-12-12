@@ -11,7 +11,7 @@ ForgeLM's exit codes are a public contract. CI/CD pipelines, schedulers, and das
 
 | Exit | Constant | Meaning | Typical CI action |
 |---|---|---|---|
-| **0** | `EXIT_SUCCESS` | The command succeeded. On a successful training run, every evaluation that reached a verdict passed and ForgeLM published the model and wrote `pipeline.completed`. | Continue pipeline |
+| **0** | `EXIT_SUCCESS` | The command succeeded. A successful single-model training run publishes the model and writes `pipeline.completed`. Multi-stage pipeline audit writes are best-effort. | Continue pipeline |
 | **1** | `EXIT_CONFIG_ERROR` | YAML invalid, file missing, env var unset, or argument malformed. | Fail fast |
 | **2** | `EXIT_TRAINING_ERROR` | Runtime failure or a benchmark, safety or judge evaluation without usable evidence. | Inspect the logs and report |
 | **3** | `EXIT_EVAL_FAILURE` | A measured gate failure blocked publication. `evaluation.auto_revert` controls whether ForgeLM attempts candidate deletion. | Investigate the breach |
@@ -86,7 +86,7 @@ The exit code itself is the contract — read it via `$?` (POSIX shells), `%ERRO
 
 ## What "exit 0" actually guarantees
 
-On a successful training run, exit 0 means ForgeLM published the model and wrote `pipeline.completed`. Successful non-training commands such as `--benchmark-only` and `verify-audit` may also exit 0 without publishing a model. Incomplete benchmark, safety and judge evaluations stop with exit 2. Measured threshold breaches exit 3. A loss gate without a validation-loss measurement records `passed: null` and the reason in `evaluation.loss_gate_completed`.
+For single-model training, exit 0 means ForgeLM published the model and wrote `pipeline.completed`. The multi-stage orchestrator can return 0 if its root audit write fails. Successful non-training commands such as `--benchmark-only` and `verify-audit` may also exit 0 without publishing a model. Incomplete benchmark, safety and judge evaluations stop with exit 2. Measured threshold breaches exit 3. A loss gate without a validation-loss measurement records `passed: null` and the reason in `evaluation.loss_gate_completed`.
 
 See [First Run](#/getting-started/first-run) for the model and compliance output paths.
 

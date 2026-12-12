@@ -102,14 +102,11 @@ The generated YAML is yours to keep, edit, and version-control. Open it.
 
 ## 3. Validate the config (`--dry-run`)
 
-Always validate before training. `--dry-run` parses your YAML, checks every referenced file exists, downloads metadata for the model and tokenizer, and reports any structural problems — without using a single GPU second:
+Validate the configuration before training. `--dry-run` checks the YAML schema and configured evaluation inputs. Dataset access, tokenizer downloads, and output permissions are exercised during training.
 
 ```shell
 $ forgelm --config configs/quickstart-customer-support.yaml --dry-run
-✓ config validates
-✓ datasets reachable
-✓ tokenizer downloadable
-✓ output directory writable
+=== DRY RUN COMPLETE — config is valid ===
 ```
 
 :::warn

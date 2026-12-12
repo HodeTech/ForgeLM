@@ -207,6 +207,25 @@ def _merge_collective_candidate(output_dir: str, candidate: str, config: Any) ->
         raise RuntimeError(f"Could not merge the staged adapter at {candidate!r}: {exc}") from exc
 
 
+def _mirror_published_compliance(output_dir: str, final_path: str) -> None:
+    """Refresh the legacy evidence location after publishing the bound bundle."""
+    source = Path(final_path) / "compliance"
+    if not source.is_dir() or source.is_symlink():
+        return
+    destination = Path(output_dir) / "compliance"
+    try:
+        if destination.is_symlink():
+            raise OSError(f"Compliance mirror is a symlink: {destination}")
+        destination.mkdir(exist_ok=True)
+        for item in source.iterdir():
+            if item.is_file() and not item.is_symlink():
+                with tempfile.TemporaryDirectory(dir=destination) as staging:
+                    copy = shutil.copy2(item, staging)
+                    os.replace(copy, destination / item.name)
+    except OSError as exc:
+        logger.warning("Could not refresh the compatibility evidence at %s: %s. Read %s.", destination, exc, source)
+
+
 def _publish_model_candidate(output_dir: str, candidate: str, final_path: str, config: Any) -> None:
     """Promote a completed candidate, restoring the prior directory on rename failure."""
     with _model_publication_lock(output_dir):
@@ -215,6 +234,7 @@ def _publish_model_candidate(output_dir: str, candidate: str, final_path: str, c
         final_dir = Path(final_path)
         if not final_dir.exists():
             os.replace(candidate, final_dir)
+            _mirror_published_compliance(output_dir, final_path)
             return
 
         backup_root = Path(tempfile.mkdtemp(prefix=f".{final_dir.name}.previous.", dir=final_dir.parent))
@@ -225,6 +245,7 @@ def _publish_model_candidate(output_dir: str, candidate: str, final_path: str, c
             try:
                 os.replace(candidate, final_dir)
                 published = True
+                _mirror_published_compliance(output_dir, final_path)
             finally:
                 if not published and not final_dir.exists():
                     os.replace(backup, final_dir)

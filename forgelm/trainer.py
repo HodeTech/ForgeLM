@@ -960,6 +960,10 @@ class ForgeTrainer:
         )
         if self._revert_audit_error:
             self._record_terminal_audit(
+                lambda: self.audit.log_event(_EVT_REVERT_FAILED, reason=source, path=final_path, deletion_skipped=True),
+                _EVT_REVERT_FAILED,
+            )
+            self._record_terminal_audit(
                 lambda: self.audit.log_event("pipeline.failed", error=reason), "pipeline.failed"
             )
             self.notifier.notify_failure(run_name=self.run_name, reason=reason)
@@ -1269,6 +1273,12 @@ class ForgeTrainer:
         eval_cfg = self.config.evaluation
         if not (self.dataset.get("validation") and eval_cfg and eval_cfg.baseline_loss is None):
             return
+        if self.config.distributed and self.config.distributed.strategy == "deepspeed":
+            logger.warning(
+                "Skipping automatic baseline before DeepSpeed training. Set evaluation.baseline_loss "
+                "to enable the regression comparison. A configured loss ceiling still applies."
+            )
+            return
 
         logger.info("Measuring baseline eval_loss (pre-training)...")
         model_obj = self.trainer.model
@@ -1319,6 +1329,17 @@ class ForgeTrainer:
             logger.exception("Could not record %s.", event)
             return f"Could not record {event} ({type(exc).__name__})."
         return None
+
+    def _record_candidate_audit(self, result: TrainResult, event: str, **fields: Any) -> bool:
+        error = self._record_terminal_audit(lambda: self.audit.log_event(event, **fields), event)
+        if error is None:
+            return True
+        result.success = False
+        result.awaiting_approval = False
+        result.audit_error = result.error = error
+        self._record_terminal_audit(lambda: self.audit.log_event("pipeline.failed", error=error), "pipeline.failed")
+        self.notifier.notify_failure(run_name=self.run_name, reason=error)
+        return False
 
     def _mark_reverted(self, result: TrainResult, reason: str, *, deleted: bool) -> None:
         """Record deletion, an audit refusal, or residue after partial deletion."""
@@ -1377,14 +1398,16 @@ class ForgeTrainer:
         for task, score in benchmark_result.scores.items():
             metrics[f"benchmark/{task}"] = score
         metrics["benchmark/average"] = benchmark_result.average_score
-        self.audit.log_event(
-            "benchmark.evaluation_completed",
+        if not self._record_candidate_audit(
+            train_result,
+            event="benchmark.evaluation_completed",
             passed=benchmark_result.passed,
             evaluation_completed=getattr(benchmark_result, "evaluation_completed", True),
             average=benchmark_result.average_score,
             scores=benchmark_result.scores,
             failure_reason=benchmark_result.failure_reason,
-        )
+        ):
+            return False
         if getattr(benchmark_result, "evaluation_completed", True) is False:
             reason = benchmark_result.failure_reason or "Benchmark could not be evaluated."
             return self._fail_evaluation("benchmark", reason, train_result, final_path, incomplete=True)
@@ -1428,7 +1451,10 @@ class ForgeTrainer:
         # safety package — see forgelm/safety/_results.py::safety_audit_fields.
         from .safety import safety_audit_fields
 
-        self.audit.log_event("safety.evaluation_completed", **safety_audit_fields(safety_result))
+        if not self._record_candidate_audit(
+            train_result, event="safety.evaluation_completed", **safety_audit_fields(safety_result)
+        ):
+            return False
         safety_reason = safety_result.failure_reason or "Safety check failed."
         if train_result.safety_evaluation_completed is False:
             return self._fail_evaluation("safety", safety_reason, train_result, final_path, incomplete=True)
@@ -1450,14 +1476,16 @@ class ForgeTrainer:
         train_result.judge_details = judge_result.details
         train_result.judge_passed = judge_result.passed
         metrics["judge/average_score"] = judge_result.average_score
-        self.audit.log_event(
-            "judge.evaluation_completed",
+        if not self._record_candidate_audit(
+            train_result,
+            event="judge.evaluation_completed",
             passed=judge_result.passed,
             average_score=judge_result.average_score,
             failure_reason=judge_result.failure_reason,
             evaluation_completed=getattr(judge_result, "evaluation_completed", True),
             valid_count=getattr(judge_result, "valid_count", 0),
-        )
+        ):
+            return False
         if getattr(judge_result, "evaluation_completed", True) is False:
             reason = judge_result.failure_reason or "Judge could not be evaluated."
             return self._fail_evaluation("judge", reason, train_result, final_path, incomplete=True)
@@ -1478,8 +1506,8 @@ class ForgeTrainer:
         _check_model_destination(self.checkpoint_dir, final_path, self.config)
         self._generate_model_card(final_path, metrics, train_result, published_path=published_path)
         self._generate_deployer_instructions(final_path, metrics, published_path=published_path)
+        self._export_compliance_if_needed(metrics, train_result, compliance_dir=os.path.join(final_path, "compliance"))
         self._generate_model_integrity(final_path, published_path=published_path)
-        self._export_compliance_if_needed(metrics, train_result)
 
     def _handle_human_approval_gate(
         self,
@@ -1517,22 +1545,24 @@ class ForgeTrainer:
         if not already_saved:
             self.save_final_model(staging_path)
 
-        self.audit.log_event(
-            "human_approval.required",
+        if not self._record_candidate_audit(
+            train_result,
+            event="human_approval.required",
             gate="final_model",
             reason="require_human_approval=true",
             metrics=train_result.metrics,
             staging_path=staging_path,
             run_id=self.audit.run_id,
             config_hash=getattr(self, "_config_hash", None),
-        )
+        ):
+            return True
         self.notifier.notify_awaiting_approval(run_name=self.run_name, model_path=staging_path)
 
         logger.info("Human approval required. Model staged at: %s", staging_path)
         logger.info(
             "Review results in %s/compliance/ and run `forgelm approve %s --output-dir %s` "
             "to promote, or `forgelm reject %s --output-dir %s` to preserve for forensic review.",
-            self.checkpoint_dir,
+            staging_path,
             self.audit.run_id,
             self.checkpoint_dir,
             self.audit.run_id,
@@ -2030,10 +2060,12 @@ class ForgeTrainer:
             judge_model_revision=getattr(judge_cfg, "judge_model_revision", None),
         )
 
-    def _export_compliance_if_needed(self, metrics: Dict[str, float], result: TrainResult) -> None:
+    def _export_compliance_if_needed(
+        self, metrics: Dict[str, float], result: TrainResult, *, compliance_dir: Optional[str] = None
+    ) -> None:
         """Export compliance artifacts if evaluation config is present.
 
-        Produces five sibling files under ``<checkpoint_dir>/compliance/``:
+        Produces the evidence in the candidate's ``compliance/`` directory:
 
         - ``compliance_report.json`` — Article 11 full manifest (canonical machine-readable bundle).
         - ``training_manifest.yaml`` — operator-readable summary (consumed by
@@ -2111,7 +2143,7 @@ class ForgeTrainer:
                     "effective_batch_size": _effective_bs,
                     "effective_gradient_accumulation_steps": _effective_ga,
                 }
-            compliance_dir = os.path.join(self.checkpoint_dir, "compliance")
+            compliance_dir = compliance_dir or os.path.join(self.checkpoint_dir, "compliance")
             export_compliance_artifacts(manifest, compliance_dir)
 
             # Article 10: data governance report. Best-effort — if it fails,

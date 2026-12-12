@@ -351,6 +351,48 @@ def test_reusing_trainer_with_retained_candidate_fails_before_training(_model_ca
     trainer._run_judge_if_configured.assert_called_once()
 
 
+def test_deepspeed_starts_training_before_evaluation_and_honors_the_ceiling(_model_candidate_trainer):
+    from forgelm.config import DistributedConfig
+
+    trainer = _model_candidate_trainer
+    trainer.config.distributed = DistributedConfig(strategy="deepspeed", deepspeed_config="zero2")
+    trainer.config.evaluation.auto_revert = False
+    trainer.config.evaluation.max_acceptable_loss = 0.5
+    trainer.dataset["validation"] = ["validation example"]
+
+    def evaluate():
+        assert trainer._run_with_oom_recovery.called
+        return {"eval_loss": 1.0}
+
+    trainer.trainer.evaluate.side_effect = evaluate
+    result = trainer.train()
+    trainer.trainer.evaluate.assert_called_once()
+    assert result.success is False and result.staging_path
+    assert "exceeded max_acceptable_loss" in result.error
+
+
+@pytest.mark.parametrize("event", ["benchmark.evaluation_completed", "human_approval.required"])
+def test_candidate_audit_failure_keeps_run_and_staging_in_json(_patched_seam, _model_candidate_trainer, capsys, event):
+    from forgelm.benchmark import BenchmarkResult
+
+    trainer = _model_candidate_trainer
+    trainer.config.evaluation.require_human_approval = event == "human_approval.required"
+    if event == "benchmark.evaluation_completed":
+        trainer._run_benchmark_if_configured = MagicMock(return_value=BenchmarkResult(passed=False))
+
+    def reject_audit_write(name, **fields):
+        if name == event:
+            raise OSError("disk full")
+
+    trainer.audit.log_event.side_effect = reject_audit_write
+    code = _run_with_trainer(_patched_seam, trainer, output_format="json")
+    payload = json.loads(capsys.readouterr().out)
+    assert code == EXIT_TRAINING_ERROR
+    assert payload["run_id"] == "fg-candidate" and event in payload["audit_error"]
+    assert not payload["awaiting_approval"] and not payload["published"]
+    assert (Path(payload["staging_path"]) / "adapter.safetensors").is_file()
+
+
 def test_invalid_loss_ceiling_fails_before_training(_model_candidate_trainer):
     trainer = _model_candidate_trainer
     trainer.config.evaluation.max_acceptable_loss = float("nan")
@@ -454,6 +496,33 @@ def test_partial_auto_revert_reports_cleanup_residue_not_retained_weights(
     trainer.notifier.notify_failure.assert_called_once()
 
 
+def test_failed_fsync_retracts_the_visible_revert_entry(_model_candidate_trainer, tmp_path, monkeypatch):
+    from forgelm.benchmark import BenchmarkResult
+    from forgelm.compliance import AuditLogger, verify_audit_log
+
+    monkeypatch.setenv("FORGELM_AUDIT_SECRET", "revert-fsync-test")
+    trainer = _model_candidate_trainer
+    trainer.audit = AuditLogger(str(tmp_path), run_id="fg-candidate")
+    write = trainer.audit.log_event
+    trainer._run_benchmark_if_configured = MagicMock(return_value=BenchmarkResult(passed=False))
+
+    def fail_revert_fsync(event, **fields):
+        with monkeypatch.context() as patch:
+            if event == "model.reverted":
+                patch.setattr("forgelm.compliance.os.fsync", MagicMock(side_effect=OSError("fsync failed")))
+            write(event, **fields)
+
+    monkeypatch.setattr(trainer.audit, "log_event", fail_revert_fsync)
+    result = trainer.train()
+    assert not result.reverted and Path(result.staging_path).is_dir()
+    log = tmp_path / "audit_log.jsonl"
+    assert verify_audit_log(str(log), hmac_secret="revert-fsync-test", require_hmac=True).valid
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    delete_events = [entry for entry in events if entry["event"].startswith("model.revert")]
+    assert [entry["event"] for entry in delete_events] == ["model.reverted", "model.revert_failed"]
+    assert delete_events[-1]["deletion_skipped"] is True
+
+
 def test_successful_training_replaces_publication_with_complete_candidate(_model_candidate_trainer, tmp_path):
     from forgelm.verify import verify_integrity
 
@@ -512,6 +581,9 @@ def test_training_writes_separate_compliance_audit_and_model_records(_model_cand
         "training_manifest.yaml",
     }
     report = json.loads((compliance / "compliance_report.json").read_text(encoding="utf-8"))
+    assert (model_dir / "compliance" / "compliance_report.json").read_bytes() == (
+        compliance / "compliance_report.json"
+    ).read_bytes()
     assert report["config_hash"] == compute_config_hash(trainer.config)
     assert "config_hash" not in report["model_lineage"]
     assert not (tmp_path / "artifacts").exists()
@@ -524,6 +596,15 @@ def test_failed_publication_restores_previous_model(_model_candidate_trainer, tm
     final = tmp_path / "final_model"
     final.mkdir()
     (final / "old_adapter.safetensors").write_bytes(b"old files")
+    for evidence in (final / "compliance", tmp_path / "compliance"):
+        evidence.mkdir()
+        (evidence / "compliance_report.json").write_text("previous evidence")
+
+    def write_candidate_evidence(metrics, result, *, compliance_dir):
+        Path(compliance_dir).mkdir()
+        (Path(compliance_dir) / "compliance_report.json").write_text("new evidence")
+
+    _model_candidate_trainer._export_compliance_if_needed.side_effect = write_candidate_evidence
     replace = _model_publication.os.replace
 
     def fail_only_candidate_rename(source, destination):
@@ -537,6 +618,11 @@ def test_failed_publication_restores_previous_model(_model_candidate_trainer, tm
 
     assert (final / "old_adapter.safetensors").read_bytes() == b"old files"
     assert (tmp_path / "final_model.staging.fg-candidate" / "adapter.safetensors").is_file()
+    for evidence in (final / "compliance", tmp_path / "compliance"):
+        assert (evidence / "compliance_report.json").read_text() == "previous evidence"
+    assert (
+        tmp_path / "final_model.staging.fg-candidate/compliance/compliance_report.json"
+    ).read_text() == "new evidence"
     assert not list(tmp_path.glob(".final_model.previous.*"))
 
 

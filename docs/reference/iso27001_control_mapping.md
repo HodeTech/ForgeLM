@@ -107,7 +107,7 @@ completeness so the deployer's SoA is auditable end-to-end.
 | A.8.6 Capacity management | FL-helps | `forgelm doctor` resource report; `resource_usage` manifest block |
 | A.8.7 Protection against malware | OOS | — |
 | A.8.8 Management of technical vulnerabilities | FL-helps | SBOM; `pip-audit` nightly; `bandit` CI |
-| A.8.9 Configuration management | FL | YAML validated via Pydantic (`extra="forbid"` on every config block); `forgelm --dry-run` resolves and validates without training; per-run `config_hash` (see `compute_config_hash`) bound into `training_manifest.yaml`, the `human_approval.required` audit event, and the JSON output envelope; output artifact SHA-256 hashes in `model_integrity.json` (`model.integrity_verified` audit event) |
+| A.8.9 Configuration management | FL | YAML validated via Pydantic (`extra="forbid"` on every config block); `forgelm --dry-run` resolves and validates without training; per-run `config_hash` (see `compute_config_hash`) bound into `compliance_report.json`, the `human_approval.required` audit event, and the JSON output envelope; output artifact SHA-256 hashes in `model_integrity.json` (`model.integrity_verified` audit event) |
 | A.8.10 Information deletion | FL | `forgelm purge` Article 17; salted-hash audit; `data.erasure_warning_memorisation` |
 | A.8.11 Data masking | FL | `forgelm audit` regex + Presidio ML-NER |
 | A.8.12 Data leakage prevention | FL | `forgelm reverse-pii` plaintext residual scan |

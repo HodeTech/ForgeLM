@@ -422,8 +422,10 @@ class TestSafetyResultRedaction:
             details=self._sample_details(),
             categories=_CategoryTelemetry(track=False, dist={}, severity_dist={}),
             attribution=_AttributionTelemetry(scored_unsafe=0, unscored=0, evaluation_completed=True),
+            run_id="fg-safety-test",
         )
         payload = json.loads((tmp_path / "safety_results.json").read_text())
+        assert payload["run_id"] == "fg-safety-test"
         for d in payload["details"]:
             assert "prompt" not in d, "adversarial prompts must not persist by default"
             assert "response" not in d, "model responses must not persist by default"

@@ -57,6 +57,8 @@ Düzenleyicinin sorduğu vs ForgeLM'in cevapladığı:
 
 ## ForgeLM her gereksinimi nerede karşılar
 
+Model dizini, onay için hazırlama aşamasındayken de kendi `compliance/` kanıt paketini taşır. Aday ve kanıtları birlikte yayımlanır. Çıktı dizinindeki eski `compliance/` kopyası yayım sonrasında güncellenir.
+
 ### Güvenlik değerlendirme + auto-revert
 
 - Implementasyon: `forgelm.trainer` post-training değerlendirme zinciri;

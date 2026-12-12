@@ -516,7 +516,9 @@ Webhook bildirimi (başarı)
 Herhangi bir adım başarısız olursa ve `auto_revert: true` ise:
 ```
   ↓ başarısız
-Model silinir + Webhook bildirimi (başarısızlık) + Exit kodu 3
+Aday silinmeye çalışılır + Çıkış kodu 3
+Silindi: training.reverted
+Silme başarısız: training.failure
 ```
 
 Kullanılabilir güvenlik kararı yoksa eğitim kod 2 ile durur. Saklanan aday `staging_path` alanında gösterilir.
@@ -542,13 +544,12 @@ evaluation:
 
 **CI/CD entegrasyonu:**
 ```bash
-forgelm --config job.yaml --output-format json
-EXIT_CODE=$?
-
-if [ $EXIT_CODE -eq 4 ]; then
-  echo "Model is awaiting human approval. Review the results and approve."
-  # Trigger the approval workflow (e.g. GitHub issue, Slack notification)
+status=0
+forgelm --config job.yaml --output-format json || status=$?
+if [ "$status" -eq 4 ]; then
+  printf '%s\n' 'Model awaiting human approval.'
 fi
+exit "$status"
 ```
 
 ### QMS şablonları

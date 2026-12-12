@@ -24,6 +24,9 @@ All notable changes to ForgeLM are documented here.
 
 - Benchmark gates check the leaf tasks selected by harness tags or task YAML files. Failed `--stage` retries keep previously published model paths, including custom publication directories with `staging` in their name.
   When the auto-revert audit record cannot be written, ForgeLM retains the candidate and attempts to record the failed run.
+- Benchmark means exclude aggregate group rows. DeepSpeed training uses explicit loss baselines and still enforces absolute loss ceilings.
+- Model publication moves its Annex IV evidence with the weights. Pipeline stage records distinguish publication, evaluation, and audit outcomes. Safety reports include their run ID.
+- The GitLab example verifies and reuses committed approvals from shared storage across deployment retries. Existing wizard sessions retain loss ceilings only where the old version applied them.
 - Safety training uses the installed probe set by default, including outside a source checkout.
   Enabled safety and judge gates validate their prompt files before loading a model (#88, CR-A01-004).
 - Safety and judge evaluation render user turns with the target model's chat template when available.

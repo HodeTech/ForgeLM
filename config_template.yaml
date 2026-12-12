@@ -180,7 +180,7 @@ data:
 #   auto_revert: true  # Attempt candidate deletion on a measured gate failure
 #   max_acceptable_loss: 0.8  # Block publication if measured validation loss exceeds this ceiling
 #   require_human_approval: false  # Article 14: pause + stage the model for human sign-off (exit code 4)
-#   # baseline_loss: 0.75     # Omit or use null for automatic measurement with a validation split
+#   # baseline_loss: 0.75     # Set explicitly to compare under DeepSpeed. Other supported trainers can measure it.
 #   benchmark:
 #     enabled: true
 #     tasks:

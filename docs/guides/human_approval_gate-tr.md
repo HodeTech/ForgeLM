@@ -62,6 +62,8 @@ Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar.
 
 ## 2. Trainer'ın CI runner'ını yapılandır
 
+`OUTPUT_DIR` değerini çalışmanın `training.output_dir` değeriyle aynı ayarlayın. Örneğin `./outputs/run42`. Aşağıdaki komutlarda bu dizini kullanın.
+
 `forgelm`'i çalıştıran CI runner `FORGELM_OPERATOR`'ı makineokunabilir bir kimliğe SET ETMELİDİR (per [`../qms/access_control.md`](../qms/access_control-tr.md) §3.2):
 
 ```yaml
@@ -95,7 +97,8 @@ Eğitim adımı gerçek çıkış kodunu `steps.train.outputs.exit_code` alanın
 
 ```bash
 set -euo pipefail
-forgelm approvals --pending --output-dir ./outputs --output-format json |
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
   jq -r '.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400) |
          "::warning::\(.run_id) pending >24h"'
 ```
@@ -108,15 +111,15 @@ Reviewer önce audit bağlamını çeker, sonra kararı imzalar:
 
 ```bash
 # 1. Talebi oku — operatör, metric'ler, staging path.
-forgelm approvals --show fg-abc123def456 --output-dir ./outputs
+forgelm approvals --show fg-abc123def456 --output-dir "$OUTPUT_DIR"
 
 # 2. (Opsiyonel) staged model dosyalarını incele.
-ls -la outputs/run42/final_model.staging.fg-abc123def456/
+ls -la "$OUTPUT_DIR/final_model.staging.fg-abc123def456/"
 
 # 3. Reviewer'ın kendi kimliği altında kararı imzala.
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm approve fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "Eval raporunu inceledim; S5 max 0.04 kabul edilebilir. Ticket #4711."
 ```
 
@@ -127,7 +130,7 @@ Reddetmeye karar veren bir reviewer:
 ```bash
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm reject fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "eval/balanced-bias 0.08 üzerinde bias regresyonu; ticket #4712."
 ```
 
@@ -138,12 +141,12 @@ FORGELM_OPERATOR="alice@acme.example" \
 Uyumluluk dosyaları üretildiğinde trainer, onay isteğinden önce `compliance.artifacts_exported` yazar. `human_approval.required` bekleyen adayı gösterir. `approve` yayımı `human_approval.granted` ile kaydeder ve JSON çıktısında `final_model_path` döndürür. Var olan yayım dizini varsa onay komutu durur.
 
 ```jsonl
-{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/compliance","files":["compliance_report.json"],"governance_ok":true}
+{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/final_model.staging.fg-abc123def456/compliance","files":["compliance_report.json"],"governance_ok":true}
 {"event":"human_approval.required","run_id":"fg-abc123def456","operator":"ci-runner","gate":"final_model","reason":"require_human_approval=true","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{"eval_loss":0.42}}
 {"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"reviewer","gate":"final_model","approver":"reviewer","comment":"Reviewed eval report","promote_strategy":"rename"}
 ```
 
-Her satır önceki satıra bağlayan bir `prev_hash` (SHA-256) ve `FORGELM_AUDIT_SECRET` set olduğunda bir `_hmac` taşır. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` zincirin tamamını doğrular — sahte operatör id'siyle yeniden imzalanan bir satır doğrulamayı bozar.
+Her satır önceki satıra bağlayan bir `prev_hash` (SHA-256) ve `FORGELM_AUDIT_SECRET` set olduğunda bir `_hmac` taşır. `forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac` zincirin tamamını doğrular — sahte operatör id'siyle yeniden imzalanan bir satır doğrulamayı bozar.
 
 ## 6. Görev ayrılığı (Madde 14 + ISO A.5.3 + SOC 2 CC1.5)
 
@@ -154,7 +157,7 @@ Kanonik tespit cookbook'u [`../qms/access_control.md`](../qms/access_control-tr.
 ```bash
 # 1. Önce zincir bütünlüğünü doğrula (positional log_path; bu subcommand'da
 #    --output-dir / --json flag'leri bilerek yok).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Tek-geçişli jq: audit log'u slurp et, trainer'ları + onayları
 #    project'le, in-memory join.  Çıktı: onaylayanın koşumun trainer'ıyla
@@ -166,7 +169,7 @@ jq -rs '
     $trainers[] |
     select(.run_id == $a.run_id and .operator == $a.operator) |
     [.run_id, .operator] | @tsv
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 ```
 
 Yazdırılan herhangi bir satır ihlaldir. Temiz bir koşumda hiçbir şey yazdırılmaz. `jq -rs` formu operatör tanımlayıcılarını paylaşılan `/tmp/` dosyalarından uzak tutar (multi-tenant host'larda 0644 / world-readable iner ve bazı deployer'ların `FORGELM_OPERATOR` olarak set ettiği e-postaları sızdırır).
@@ -178,7 +181,8 @@ Onay zaman aşımı operatör politikasına bağlıdır. Aşağıdaki zamanlanm�
 ```bash
 # CI cron — herhangi bir onay 24h+ pending ise eskalasyon.
 set -euo pipefail
-stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json |
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+stale=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
         jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length')
 if [ "$stale" -gt 0 ]; then
     printf '::warning::ForgeLM approvals overdue: %s\n' "$stale"
@@ -193,7 +197,7 @@ Auditor'lar ve self-reviewer'lar kapının kanıtını üç adımda yürür:
 
 ```bash
 # 1. Zincir bütünlüğü (HMAC-strict).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Onay eşleşmesi — her required event'in eşleşen bir terminal kararı var.
 jq -rs '
@@ -202,7 +206,7 @@ jq -rs '
     ($req - $dec) as $unmatched |
     if ($unmatched | length) == 0 then "OK: her required event'in bir kararı var."
     else "PENDING:\n" + ($unmatched | join("\n")) end
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 
 # 3. Görev ayrılığı (§6 cookbook'u).
 ```

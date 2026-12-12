@@ -464,7 +464,9 @@ Webhook notification (success)
 If a gate fails with a verdict and `auto_revert: true`:
 ```
   ↓ fail
-Model deleted + Webhook notification (failure) + Exit code 3
+Deletion attempted + Exit code 3
+Deleted: training.reverted
+Deletion failed: training.failure
 ```
 
 An unavailable safety verdict stops training with exit 2. Read `staging_path` to locate the retained candidate.
@@ -488,13 +490,12 @@ evaluation:
 
 **CI/CD integration:**
 ```bash
-forgelm --config job.yaml --output-format json
-EXIT_CODE=$?
-
-if [ $EXIT_CODE -eq 4 ]; then
-  echo "Model awaiting human approval. Review results and approve."
-  # Trigger approval workflow (e.g., GitHub issue, Slack notification)
+status=0
+forgelm --config job.yaml --output-format json || status=$?
+if [ "$status" -eq 4 ]; then
+  printf '%s\n' 'Model awaiting human approval.'
 fi
+exit "$status"
 ```
 
 ### QMS Templates

@@ -14,7 +14,7 @@ evaluation:
   auto_revert: true                      # attempt to delete a failed candidate
   benchmark:
     enabled: true
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
+    tasks: ["hellaswag", "arc_easy"]
     min_score: 0.55                      # average accuracy floor across all tasks
     num_fewshot: 0                       # zero-shot eval
     batch_size: "8"
@@ -47,7 +47,7 @@ For Turkish projects, ForgeLM ships templates for `mmlu_tr` and `belebele_tr` ad
 ```yaml
 evaluation:
   benchmark:
-    tasks: ["hellaswag", "mmlu", "truthfulqa"]
+    tasks: ["hellaswag", "arc_easy"]
     min_score: 0.50                      # average accuracy floor (0.0–1.0)
 ```
 
@@ -111,10 +111,10 @@ checkpoints/run/benchmark/
 
 ```json
 {
-  "tasks": ["hellaswag", "truthfulqa"],
+  "tasks": ["hellaswag", "arc_easy"],
   "scores": {
     "hellaswag": 0.617,
-    "truthfulqa": 0.42
+    "arc_easy": 0.42
   },
   "average_score": 0.5185,
   "passed": false,
@@ -137,7 +137,7 @@ CI pipelines parse `passed` (bool) and `average_score` (the single `min_score` f
 | `num_fewshot` | int | `null` | Few-shot example count. `null` uses each task's documented default. |
 | `batch_size` | string | `"auto"` | Eval batch size: `"auto"` or an integer string. |
 | `limit` | int | `null` | Cap rows per task — for fast smoke tests. |
-| `output_dir` | string | `null` | Where to save benchmark results JSON. Defaults to the training `output_dir`. |
+| `output_dir` | string | `null` | Where to save benchmark results JSON. Training defaults to `<training.output_dir>/benchmark/`. `--benchmark-only` defaults to `benchmark/` under the model path's parent directory. |
 
 ## Common pitfalls
 

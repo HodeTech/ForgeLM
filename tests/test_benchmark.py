@@ -488,6 +488,18 @@ class TestMissingMetric:
         )
         assert result.passed is True and result.average_score == pytest.approx(0.8)
 
+    @pytest.mark.parametrize("group_row", [{"acc,none": 0.75}, {"alias": "suite"}])
+    def test_group_rows_do_not_change_the_leaf_verdict(self, group_row):
+        result = self._run(
+            {"suite": group_row, "a": {"acc,none": 0.0}, "b": {"acc,none": 1.0}},
+            min_score=0.55,
+            tasks=["suite"],
+            group_subtasks={"suite": ["a", "b"]},
+        )
+        assert result.evaluation_completed is True and result.passed is False
+        assert result.scores == {"a": 0.0, "b": 1.0}
+        assert result.average_score == pytest.approx(0.5)
+
     @pytest.mark.parametrize("tag_shape", ["dict", "entry"])
     @pytest.mark.parametrize("complete", [True, False])
     def test_tag_uses_its_leaf_results(self, tag_shape, complete):

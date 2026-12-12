@@ -192,12 +192,13 @@ def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, c
     producer = """forgelm() {
       case "$1" in
         verify-audit) [[ "$CASE" != audit_failed ]];;
+        approvals) printf '%s\n' '{"success":true,"pending":[{"run_id":"reviewed","staging_exists":true,"staging_path":"staged"}]}';;
         approve)
           if [[ "$CASE" == approval_failed ]]; then return 2; fi
           printf '%s\n' "$APPROVAL_JSON";;
         verify-integrity)
-          if [[ "$CASE" == integrity_failed ]]; then return 6; fi
-          printf '%s\n' "$2";;
+          if [[ "$CASE" == integrity_failed && "$2" == staged ]]; then return 6; fi
+          if [[ "$2" != staged ]]; then printf '%s\n' "$2"; fi;;
       esac
     }
     """
@@ -223,70 +224,66 @@ def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, c
 
 @pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq for the documented GitLab recipe")
 @pytest.mark.parametrize("lang", ["en", "tr"])
-@pytest.mark.parametrize("case", ["approved", "already_published", "staging_failed", "publication_failed", "wrong_run"])
-def test_gitlab_deploy_checks_the_pending_candidate_before_approval(lang, case, tmp_path):
+@pytest.mark.parametrize("first_fails_before_approval", [False, True])
+def test_gitlab_deploy_retry_preserves_signed_approval(lang, first_fails_before_approval, tmp_path, monkeypatch):
+    from forgelm.compliance import AuditLogger, generate_model_integrity
+
+    monkeypatch.setenv("FORGELM_AUDIT_SECRET", "gitlab-retry-test")
+    monkeypatch.setenv("FORGELM_OPERATOR", "train")
     page = (_REPO_ROOT / "docs" / "usermanuals" / lang / "operations" / "cicd.md").read_text(encoding="utf-8")
     gitlab = yaml.safe_load(page.split("## GitLab CI\n", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0])
     deploy = gitlab["deploy"]
-    assert deploy["allow_failure"] is False
-    assert deploy["artifacts"] == {"when": "always", "paths": ["checkpoints/run/"]}
-    (tmp_path / "training-result.json").write_text(
-        json.dumps(
-            {
-                "success": True,
-                "awaiting_approval": case != "already_published",
-                "run_id": "reviewed",
-                "final_model_path": "final_model",
-            }
-        ),
-        encoding="utf-8",
-    )
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    promote = scripts / "promote-to-prod.sh"
-    promote.write_text('#!/bin/sh\nprintf "promoted %s\\n" "$1"\n', encoding="utf-8")
-    promote.chmod(0o700)
-    producer = """forgelm() {
-      printf '%s %s\n' "$1" "$2" >&2
-      case "$1" in
-        approvals) printf '%s\n' "$PENDING_JSON";;
-        approve) printf '%s\n' '{"success":true,"run_id":"reviewed","final_model_path":"final_model"}';;
-        verify-integrity)
-          case "$CASE:$2" in
-            staging_failed:staged|publication_failed:final_model) return 6;;
-          esac;;
-      esac
-    }
-    """
-    pending = {
-        "run_id": "other" if case == "wrong_run" else "reviewed",
-        "staging_exists": True,
-        "staging_path": "staged",
-    }
-    result = subprocess.run(
-        [_BASH, "-c", producer + deploy["script"][0]],
-        cwd=tmp_path,
-        env={**os.environ, "CASE": case, "PENDING_JSON": json.dumps({"success": True, "pending": [pending]})},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-    steps = result.stderr.splitlines()
-    if case in {"approved", "publication_failed"}:
-        assert steps[-3:] == ["verify-integrity staged", "approve reviewed", "verify-integrity final_model"]
-    elif case == "staging_failed":
-        assert steps[-1] == "verify-integrity staged"
-        assert "approve reviewed" not in steps
-    elif case == "already_published":
-        assert steps[-1] == "verify-integrity final_model"
-        assert "approve reviewed" not in steps
-    else:
-        assert "approve reviewed" not in steps
-    if case in {"approved", "already_published"}:
-        assert result.returncode == 0 and result.stdout == "promoted final_model\n"
-    else:
-        assert result.returncode != 0 and result.stdout == ""
+    assert deploy["allow_failure"] is False and deploy["resource_group"] == "forgelm-$CI_PIPELINE_ID"
+    assert deploy["artifacts"] == {"when": "always", "paths": ["deploy-evidence/run/"]}
+
+    shared = tmp_path / "shared"
+    run_dir = shared / "1/2/3/checkpoints/run"
+    stage = run_dir / "final_model.staging.fg-reviewed"
+    stage.mkdir(parents=True)
+    weights = stage / "adapter.safetensors"
+    weights.write_bytes(b"reviewed")
+    (stage / "model_integrity.json").write_text(json.dumps(generate_model_integrity(str(stage))), encoding="utf-8")
+    audit = AuditLogger(str(run_dir), run_id="fg-reviewed")
+    audit.log_event("human_approval.required", staging_path=str(stage))
+
+    if first_fails_before_approval:
+        weights.write_bytes(b"changed")
+    for attempt in (1, 2):
+        checkout = tmp_path / f"checkout-{attempt}"
+        (checkout / "scripts").mkdir(parents=True)
+        (checkout / "training-job-id.txt").write_text("3\n", encoding="utf-8")
+        (checkout / "training-result.json").write_text(
+            json.dumps({"success": True, "awaiting_approval": True, "run_id": "fg-reviewed"}), encoding="utf-8"
+        )
+        promote = checkout / "scripts" / "promote-to-prod.sh"
+        promote.write_text(f"#!/bin/sh\nexit {9 if attempt == 1 else 0}\n", encoding="utf-8")
+        promote.chmod(0o700)
+        env = {
+            **os.environ,
+            "CI_PROJECT_ID": "1",
+            "CI_PIPELINE_ID": "2",
+            "FORGELM_RUN_ROOT": str(shared),
+            "FORGELM_OPERATOR": f"reviewer-{attempt}",
+            "PYTHONPATH": os.pathsep.join(filter(None, [str(_REPO_ROOT), os.getenv("PYTHONPATH")])),
+        }
+        command = f'forgelm() {{ {shlex.quote(sys.executable)} -m forgelm "$@"; }}\n' + deploy["script"][0]
+        result = subprocess.run(
+            [_BASH, "-c", command], cwd=checkout, env=env, capture_output=True, text=True, check=False, timeout=30
+        )
+        assert result.returncode == ((6 if first_fails_before_approval else 9) if attempt == 1 else 0), result.stderr
+        subprocess.run([_BASH, "-e", "-c", deploy["after_script"][0]], cwd=checkout, env=env, check=True, timeout=10)
+        log = checkout / "deploy-evidence/run/audit_log.jsonl"
+        grants = [
+            entry
+            for line in log.read_text().splitlines()
+            if (entry := json.loads(line))["event"] == "human_approval.granted"
+        ]
+        if attempt == 1 and first_fails_before_approval:
+            assert not grants
+            weights.write_bytes(b"reviewed")
+        else:
+            assert [entry["approver"] for entry in grants] == [f"reviewer-{2 if first_fails_before_approval else 1}"]
+            assert (checkout / "deploy-evidence/run/final_model/adapter.safetensors").read_bytes() == b"reviewed"
 
 
 @pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq to execute the documented CI examples")

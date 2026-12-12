@@ -34,7 +34,7 @@ Tam olarak **sekiz webhook olayı** vardır. Bir alıcı, sevk edilmiş bir Forg
 |---|---|---|---|---|
 | `training.start` | Tek aşamalı bir koşu `train()`'e girdi, model yüklenmeden önce. | `webhook.notify_on_start` | `started` | `#0052cc` |
 | `training.success` | Model yayımlandı. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
-| `training.failure` | Çalışma zamanı hatası, tamamlanamayan değerlendirme veya adayın korunduğu eşik ihlali. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
+| `training.failure` | Çalışma zamanı hatası, eksik değerlendirme, adayın korunduğu eşik ihlali, başarısız silme veya insan reddi. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
 | `training.reverted` | Eğitim başarılı oldu, ardından eğitim sonrası bir kapı (değerlendirme, güvenlik, hakem veya benchmark) koşuyu reddetti ve adaptörler silindi. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
 | `approval.required` | Koşu başarılı oldu, `evaluation.require_human_approval: true` ve model inceleyici onayı için staging'de (EU AI Act Madde 14). | `webhook.notify_on_success` | `awaiting_approval` | `#f2c744` |
 | `pipeline.started` | **Sıfırdan** başlayan çok aşamalı bir pipeline koşusu başlar, herhangi bir aşama çalışmadan önce. `--resume-from` ile emit edilmez — bkz. [Bu olayların emit edilmediği durumlar](#bu-olayların-emit-edilmediği-durumlar). | `webhook.notify_on_start` | `started` | `#0052cc` |

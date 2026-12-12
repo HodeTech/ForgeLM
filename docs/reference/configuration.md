@@ -200,7 +200,7 @@ across retries. Each retry attempt is logged to the audit trail.
 |-------|------|---------|-------------|
 | `auto_revert` | bool | `false` | Attempt to delete the unpublished candidate on a measured gate failure |
 | `max_acceptable_loss` | float | `null` | Validation loss ceiling. A measured breach blocks publication. |
-| `baseline_loss` | float | `null` | Pre-training loss for regression checks. With a validation split, supported trainers measure it automatically when unset. |
+| `baseline_loss` | float | `null` | Pre-training loss for regression checks. Supported trainers measure it automatically with a validation split. With DeepSpeed, supply an explicit baseline for regression comparisons. The absolute loss ceiling still applies independently. |
 | `require_human_approval` | bool | `false` | Pause for human review (exit code 4) |
 
 #### `evaluation.benchmark` (Optional)

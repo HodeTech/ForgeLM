@@ -80,7 +80,7 @@
   // ``localStorage`` here vs. XDG cache JSON there) and bump on their
   // own state-shape schedules, so a drift between the two numbers is
   // normal and not a synchronisation bug.
-  var STATE_VERSION = 3;
+  var STATE_VERSION = 4;
 
   // Trainer registry — single source of truth for the 6 trainer_type
   // values the schema accepts (TrainingConfig.trainer_type Literal in
@@ -295,12 +295,15 @@
       var raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       var parsed = JSON.parse(raw);
-      if (!parsed || parsed.v !== STATE_VERSION) return null;
+      if (!parsed || (parsed.v !== STATE_VERSION && parsed.v !== 3)) return null;
       // Merge with defaults so newly-added fields don't break old saves.
       var merged = defaultState();
       Object.keys(parsed).forEach(function (k) {
         if (Object.hasOwn(merged, k)) merged[k] = parsed[k];
       });
+      // Version 3 only emitted the loss ceiling when deletion was enabled.
+      if (parsed.v === 3 && !parsed.autoRevert) merged.maxAcceptableLoss = null;
+      merged.v = STATE_VERSION;
       // ``attemptedSteps`` is per-session — wiping it on every load
       // ensures the operator opens the wizard to a clean form, no
       // pre-painted validation errors from a prior session. The error
@@ -414,6 +417,11 @@
   // ``state.attemptedSteps`` includes the current step ID, paints
   // inline errors next to the offending input. ``goNext()`` blocks
   // advancement when validateStep returns a non-empty array.
+  function invalidLossCeiling(state) {
+    var value = state.maxAcceptableLoss;
+    return value !== null && (!Number.isFinite(value) || value < 0);
+  }
+
   function validateStep(state, stepId) {
     var errors = [];
     var blank = function (v) { return !((v || '').trim()); };
@@ -449,6 +457,9 @@
         }
       }
     } else if (stepId === 'compliance') {
+      if (invalidLossCeiling(state)) {
+        errors.push({ field: 'maxAcceptableLoss', key: 'wizard.error.eval.max_loss.invalid' });
+      }
       // High-risk + unacceptable tiers carry mandatory Annex IV §1
       // metadata + Article 9 risk-management evidence. Without these
       // the runtime accepts empty strings (schema defaults), but the
@@ -518,6 +529,7 @@
   }
 
   function fieldHasError(state, stepId, fieldName) {
+    if (fieldName === 'maxAcceptableLoss' && invalidLossCeiling(state)) return 'wizard.error.eval.max_loss.invalid';
     if (!state.attemptedSteps || state.attemptedSteps.indexOf(stepId) < 0) return null;
     var errs = validateStep(state, stepId);
     for (var i = 0; i < errs.length; i++) {
@@ -644,6 +656,7 @@
   //   (Article 14), not under ``compliance``.
   // * ``evaluation.safety.classifier`` (not ``classifier_path``).
   function buildYaml(state) {
+    if (invalidLossCeiling(state)) return '';
     var lines = [];
     function comment(s) { lines.push('# ' + s); }
     function blank() { lines.push(''); }
@@ -1335,6 +1348,7 @@
 
     if (yamlCopy && yamlOutput) {
       yamlCopy.addEventListener('click', function () {
+        if (invalidLossCeiling(state)) return;
         var text = yamlOutput.innerText || yamlOutput.textContent || '';
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(text).then(function () {
@@ -2417,15 +2431,15 @@
       class: 'wizard-input',
       min: '0',
       step: 'any',
+      'aria-invalid': 'false',
       value: state.maxAcceptableLoss === null ? '' : String(state.maxAcceptableLoss)
     });
     lossInput.addEventListener('input', function () {
-      var value = lossInput.value === '' ? null : Number(lossInput.value);
-      if (value === null || (Number.isFinite(value) && value >= 0)) {
-        state.maxAcceptableLoss = value;
-        persist();
-        liveYaml();
-      }
+      state.maxAcceptableLoss = lossInput.validity && lossInput.validity.badInput
+        ? '' : (lossInput.value === '' ? null : Number(lossInput.value));
+      syncFieldError(state, 'compliance', 'maxAcceptableLoss', lossInput, lossRow);
+      persist();
+      liveYaml();
     });
     var lossRow = el('div', { class: 'wizard-row' }, [
       el('label', { for: controlId('maxAcceptableLoss'), class: 'wizard-row-label', text: tr('wizard.eval.max_loss.label') }),
@@ -2433,6 +2447,7 @@
       el('span', { class: 'wizard-row-hint', text: tr('wizard.eval.max_loss.hint') })
     ]);
     appendDetail(state, lossRow, 'wizard.eval.max_loss.detail');
+    syncFieldError(state, 'compliance', 'maxAcceptableLoss', lossInput, lossRow);
     pane.appendChild(lossRow);
 
     pane.appendChild(makeToggle('safetyEval', 'wizard.eval.safety.label', 'wizard.eval.safety.hint', highRisk, 'wizard.eval.safety.detail'));
@@ -3088,6 +3103,7 @@
       el('span', { text: tr('wizard.review.copy') })
     ]);
     copyBtn.addEventListener('click', function () {
+      if (!yamlText) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(yamlText).then(function () {
           copyBtn.classList.add('is-copied');
@@ -3113,6 +3129,7 @@
       el('span', { text: tr('wizard.review.download') })
     ]);
     downloadBtn.addEventListener('click', function () {
+      if (!yamlText) return;
       var blob = new Blob([yamlText], { type: 'text/yaml' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');

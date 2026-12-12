@@ -155,6 +155,11 @@ set -euo pipefail
 : "${RUN_ID:?Set RUN_ID to the reviewed training run}"
 : "${OUTPUT_DIR:?Set OUTPUT_DIR to the isolated run directory}"
 forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
+pending=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json)
+staging_path=$(jq -er --arg run_id "$RUN_ID" \
+  'select(.success == true) | [.pending[] | select(.run_id == $run_id and .staging_exists == true)]
+   | select(length == 1) | .[0].staging_path | strings | select(length > 0)' <<< "$pending")
+forgelm verify-integrity "$staging_path"
 approval=$(forgelm approve "$RUN_ID" --output-dir "$OUTPUT_DIR" --output-format json)
 model_path=$(jq -er --arg run_id "$RUN_ID" \
   'select(.success == true and .run_id == $run_id) | .final_model_path | strings | select(length > 0)' <<< "$approval")

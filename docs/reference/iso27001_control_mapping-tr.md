@@ -106,7 +106,7 @@ SoA'sının uçtan uca auditable olması için tamlık adına listelenmiştir.
 | A.8.6 Kapasite yönetimi | FL-helps | `forgelm doctor` resource report; `resource_usage` manifest block |
 | A.8.7 Kötü amaçlı yazılıma karşı koruma | OOS | — |
 | A.8.8 Teknik zafiyetlerin yönetimi | FL-helps | SBOM; `pip-audit` nightly; `bandit` CI |
-| A.8.9 Yapılandırma yönetimi | FL | YAML Pydantic ile valide (`extra="forbid"` her config bloğunda); `forgelm --dry-run` eğitim yapmadan resolve + valide eder; koşum başına `config_hash` (bkz. `compute_config_hash`) `training_manifest.yaml`'a, `human_approval.required` audit event'ine ve JSON çıktı zarfına bağlanır; `model_integrity.json`'da (`model.integrity_verified` audit event) çıktı artefaktlarının SHA-256 hash'leri |
+| A.8.9 Yapılandırma yönetimi | FL | YAML Pydantic ile valide (`extra="forbid"` her config bloğunda); `forgelm --dry-run` eğitim yapmadan resolve + valide eder; koşum başına `config_hash` (bkz. `compute_config_hash`) `compliance_report.json` dosyasına, `human_approval.required` audit event'ine ve JSON çıktı zarfına bağlanır; `model_integrity.json`'da (`model.integrity_verified` audit event) çıktı artefaktlarının SHA-256 hash'leri |
 | A.8.10 Bilgi silme | FL | `forgelm purge` Madde 17; salted-hash audit; `data.erasure_warning_memorisation` |
 | A.8.11 Veri maskeleme | FL | `forgelm audit` regex + Presidio ML-NER |
 | A.8.12 Veri sızıntısı önleme | FL | `forgelm reverse-pii` plaintext residual scan |

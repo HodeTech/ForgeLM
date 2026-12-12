@@ -14,7 +14,7 @@ evaluation:
   auto_revert: true                      # eşik ihlalinde adayı silmeyi dene
   benchmark:
     enabled: true
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
+    tasks: ["hellaswag", "arc_easy"]
     min_score: 0.55                      # tüm görevler arası ortalama doğruluk alt sınırı
     num_fewshot: 0                       # zero-shot eval
     batch_size: "8"
@@ -47,7 +47,7 @@ Türkçe projeler için ForgeLM, Türkçe-özgü görevlere uyarlanmış `mmlu_t
 ```yaml
 evaluation:
   benchmark:
-    tasks: ["hellaswag", "mmlu", "truthfulqa"]
+    tasks: ["hellaswag", "arc_easy"]
     min_score: 0.50                      # ortalama doğruluk alt sınırı (0.0–1.0)
 ```
 
@@ -111,10 +111,10 @@ checkpoints/run/benchmark/
 
 ```json
 {
-  "tasks": ["hellaswag", "truthfulqa"],
+  "tasks": ["hellaswag", "arc_easy"],
   "scores": {
     "hellaswag": 0.617,
-    "truthfulqa": 0.42
+    "arc_easy": 0.42
   },
   "average_score": 0.5185,
   "passed": false,
@@ -137,7 +137,7 @@ CI hatları `passed` (bool) ve `average_score`'u parse eder (tek `min_score` alt
 | `num_fewshot` | int | `null` | Few-shot örnek sayısı. `null` her görevin belgelenmiş varsayılanını kullanır. |
 | `batch_size` | string | `"auto"` | Eval batch size: `"auto"` veya bir tamsayı string. |
 | `limit` | int | `null` | Görev başı satır sınırı — hızlı smoke test için. |
-| `output_dir` | string | `null` | Benchmark sonuçları JSON'ının kaydedileceği yer. Varsayılan olarak eğitim `output_dir`. |
+| `output_dir` | string | `null` | Benchmark sonuçları JSON'ının kaydedileceği yer. Eğitimde varsayılan `<training.output_dir>/benchmark/` dizinidir. `--benchmark-only`, model yolunun üst dizinindeki `benchmark/` dizinini kullanır. |
 
 ## Sık hatalar
 
