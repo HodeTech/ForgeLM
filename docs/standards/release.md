@@ -262,7 +262,7 @@ the workflow itself does not gate beyond the `needs:` chain.
 
 Only this job has `contents: write`. After successful PyPI publication, it collects
 all 12 inventories and creates a GitHub Release for the existing tag or adds missing
-assets to an existing release. Matching files are preserved. A different file with
+assets to an existing release. Matching files are preserved. Retries remove only zero-byte `starter` placeholders left by failed uploads. A different completed file with
 the same name stops the job for review. For a delivery failure, retry only the
 failed job with the original artifacts. The wheel is already on PyPI.
 

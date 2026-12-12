@@ -174,15 +174,27 @@ jobs:
             done
           done
 
-          if gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt; then
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | [.name,.state,.size,.id] | @tsv' > assets.tsv; then
             for file in "${files[@]}"; do
               name="${file##*/}"
-              if grep -Fxq "$name" assets.txt; then
-                gh release download "$TAG" --pattern "$name" --dir existing
-                cmp "$file" "existing/$name"
-              else
-                gh release upload "$TAG" "$file"
-              fi
+              while IFS=$'\t' read -r asset state size id; do
+                if [[ "$asset" != "$name" ]]; then
+                  continue
+                fi
+                if [[ "$state" == uploaded ]]; then
+                  gh release download "$TAG" --pattern "$name" --dir existing
+                  cmp "$file" "existing/$name"
+                  continue 2
+                fi
+                # A failed upload can leave a zero-byte starter. Never replace completed evidence.
+                if [[ "$state" != starter || "$size" != 0 || -z "$id" || "$id" == *[!0-9]* ]]; then
+                  echo "Unexpected release asset state for $name" >&2
+                  exit 1
+                fi
+                gh api --method DELETE "repos/$GH_REPO/releases/assets/$id"
+                break
+              done < assets.tsv
+              gh release upload "$TAG" "$file"
             done
           else
             flags=(--verify-tag --generate-notes --title "$TAG")

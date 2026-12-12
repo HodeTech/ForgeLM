@@ -255,7 +255,7 @@ ForgeLM contributes nothing here.
 | A.8.24 Use of cryptography | FL | SHA-256 hash chain and optional per-entry HMAC-SHA-256 derived from `FORGELM_AUDIT_SECRET` and run ID | KMS for `FORGELM_AUDIT_SECRET` |
 | A.8.25 Secure development life cycle | FL-helps | `docs/standards/code-review.md` + `docs/standards/release.md` + CI gates (ruff, pytest, dry-run, parity, SBOM) | SDLC framework |
 | A.8.26 Application security requirements | FL-helps | F-compliance-110 strict gate; Pydantic config validation; ReDoS guard in `_reverse_pii` | App-level threat modelling |
-| A.8.27 Secure system architecture and engineering principles | FL-helps | Append-only audit log architecture (`flock`+`fsync` per line); optional audit HMAC; lazy import discipline; `safe_post` SSRF guard | Defence-in-depth design |
+| A.8.27 Secure system architecture and engineering principles | FL-helps | Append-only audit log with `fsync` and optional HMAC. POSIX uses `flock`. On Windows, use a single writer per output directory or serialize writers externally. | Defence-in-depth design |
 | A.8.28 Secure coding | FL-helps | `docs/standards/coding.md` standards; type hints throughout; CommonMark escaping in `_sanitize_md_list` | Custom-extension review |
 | A.8.29 Security testing in development and acceptance | FL-helps | `pytest` test suite across ~70 modules (post-Wave 5); `bandit` static analysis (Faz 23); `forgelm safety-eval` standalone gate | E2E security tests |
 | A.8.30 Outsourced development | OOS | — | Third-party-developer security |

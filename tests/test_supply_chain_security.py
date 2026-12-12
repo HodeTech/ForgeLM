@@ -216,7 +216,9 @@ def test_release_inventory_precedes_test_tooling_and_extras():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Release attachment runs under Bash on Ubuntu")
-@pytest.mark.parametrize("scenario", ["create", "prerelease", "partial", "missing", "conflict", "retry"])
+@pytest.mark.parametrize(
+    "scenario", ["create", "prerelease", "partial", "missing", "conflict", "retry", "starter", "nonempty", "unexpected"]
+)
 def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(tmp_path, scenario):
     jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
     matrix = jobs["cross-os-tests"]["strategy"]["matrix"]
@@ -228,16 +230,29 @@ def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(
     if scenario == "missing":
         (evidence / names[-1]).unlink()
     # Shadow gh with a shell function. No network or release credentials are needed.
-    fake = """
+    fake = r"""
+    GH_REPO=example/repo
     gh() {
       echo "$@" >> calls
+      if [[ "$1" == api ]]; then
+        if [[ "$2" == --method ]]; then
+          [[ "$SCENARIO" == starter && "$3" == DELETE && "$4" == repos/example/repo/releases/assets/42 ]]
+          return
+        fi
+        case "$SCENARIO" in
+          create|prerelease) return 1 ;;
+          retry)
+            for f in evidence/*; do
+              printf '%s\tuploaded\t2\t42\n' "${f##*/}"
+            done ;;
+          starter) printf 'sbom-ubuntu-latest-py3.10.json\tstarter\t0\t42\n' ;;
+          nonempty) printf 'sbom-ubuntu-latest-py3.10.json\tstarter\t2\t42\n' ;;
+          unexpected) printf 'sbom-ubuntu-latest-py3.10.json\tother\t0\t42\n' ;;
+          *) printf 'sbom-ubuntu-latest-py3.10.json\tuploaded\t2\t42\n' ;;
+        esac
+        return
+      fi
       case "$2" in
-        view)
-          case "$SCENARIO" in
-            create|prerelease) return 1 ;;
-            retry) ls evidence ;;
-            *) echo sbom-ubuntu-latest-py3.10.json ;;
-          esac ;;
         download)
           mkdir -p existing
           if [[ "$SCENARIO" == conflict ]]; then
@@ -263,8 +278,9 @@ def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(
         assert result.returncode != 0 and not (tmp_path / "calls").exists()
         return
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
-    if scenario == "conflict":
-        assert result.returncode != 0 and "upload" not in calls
+    assert calls.count("--method DELETE") == (1 if scenario == "starter" else 0)
+    if scenario in ("conflict", "nonempty", "unexpected"):
+        assert result.returncode != 0 and "release upload" not in calls
         return
     assert result.returncode == 0, result.stderr
     assert all(name in calls for name in names)
@@ -272,6 +288,9 @@ def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(
     if scenario in ("create", "prerelease"):
         assert f"release create {tag} --verify-tag" in calls
         assert ("--prerelease" in calls) == (scenario == "prerelease")
+    elif scenario == "starter":
+        assert calls.count("release upload") == len(names)
+        assert calls.index("--method DELETE") < calls.index("release upload")
     else:
         assert "release create" not in calls
         assert calls.count("release upload") == (0 if scenario == "retry" else len(names) - 1)
