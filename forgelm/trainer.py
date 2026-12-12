@@ -288,64 +288,34 @@ def _math_reward_fn(completions, **kwargs):
 
 
 def _dataset_has_gold_answers(dataset: Dict[str, Any]) -> bool:
-    """Return True when the dataset's train split has a ``gold_answer`` field.
+    """Find a usable label after prompt filtering without consuming one-shot datasets.
 
-    Looks at the first row only — ForgeLM's preparation pipeline already
-    enforces a homogeneous schema, so a single probe is sufficient.
-
-    Detection is presence-based: ``0``, ``0.0``, and ``False`` count as
-    real gold answers (a math problem may legitimately have ``"0"`` as the
-    correct answer). Only an empty string ``""`` or ``None`` is treated
-    as "the column exists in name only" and ignored — those typically
-    come from a schema placeholder rather than a real label.
+    Zero and False are valid labels. The first retained row can have a
+    placeholder even when a later row contributes a correctness reward.
     """
     train = dataset.get("train") if isinstance(dataset, dict) else None
     if train is None or len(train) == 0:
         return False
-    # Prefer dict-style row access; fall back to HuggingFace Dataset's
-    # `column_names` attribute when row access isn't supported.
-    try:
-        first = train[0]
-        if isinstance(first, dict):
-            if "gold_answer" not in first:
-                return False
-            val = first["gold_answer"]
-            return val is not None and val != ""
-    except (IndexError, TypeError):
-        # IndexError: row access unsupported (streaming/iterable wrappers).
-        # TypeError: non-subscriptable train object. KeyError is unreachable
-        # here — dict access is guarded by the membership check above and
-        # non-dict rows fall through to the column_names probe.
-        pass
-    cols = getattr(train, "column_names", None)
-    if not (cols and "gold_answer" in cols):
+    columns = getattr(train, "column_names", None)
+    if columns is not None and "gold_answer" not in columns:
         return False
-    # Column is present by name. Prefer a first-row value probe so a
-    # placeholder column (all None/"") isn't wired as real ground truth; if the
-    # wrapper isn't iterable, fall back to presence-only and say so.
     try:
         iterator = iter(train)
-        # A self-iterating / one-shot iterable returns itself from ``iter()``;
-        # consuming it here would silently drop the first training row. Trust
-        # presence-by-name for those and skip the value probe.
-        if iterator is train:
-            logger.debug(
-                "gold_answer column detected by name only (one-shot iterator); "
-                "skipping value probe to avoid consuming a training sample."
-            )
-            return True
-        probe = next(iterator)
-        if isinstance(probe, dict) and "gold_answer" in probe:
-            val = probe["gold_answer"]
-            return val is not None and val != ""
-    except (TypeError, StopIteration):
-        pass
-    logger.debug(
-        "gold_answer column detected by name only (value probe unavailable); "
-        "trusting presence — a placeholder-only column would still wire the "
-        "correctness reward."
-    )
-    return True
+    except TypeError:
+        iterator = None
+    if iterator is not None and iterator is not train:
+        inspected = False
+        for row in iterator:
+            if isinstance(row, dict):
+                inspected = True
+                value = row.get("gold_answer")
+                if value is not None and value != "":
+                    return True
+        if inspected:
+            return False
+    # Some wrappers expose only the schema or cannot be rewound.
+    logger.debug("GRPO label values unavailable without consuming samples. Using the declared columns.")
+    return columns is not None and "gold_answer" in columns
 
 
 class ForgeTrainer:

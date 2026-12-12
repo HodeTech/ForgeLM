@@ -210,7 +210,7 @@ class TestGrpoRewardCallable:
         trainer.model = MagicMock()
         trainer.tokenizer = MagicMock()
         trainer.config = config
-        # Plain ints — no `gold_answer` field anywhere.
+        # Prompt rows without a `gold_answer` field.
         trainer.dataset = {"train": [{"prompt": "Hello"}] * 10}
         trainer.checkpoint_dir = str(tmp_path)
         trainer.run_name = "grpo_no_reward"

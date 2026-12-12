@@ -475,6 +475,27 @@ class TestMathRewardFn:
 
 
 class TestDatasetHasGoldAnswers:
+    def test_later_label_survives_prompt_filter(self):
+        from datasets import Dataset
+
+        from forgelm.data import _filter_grpo_prompts
+
+        rows = [
+            {"prompt": "too long", "gold_answer": "9"},
+            {"prompt": "a", "gold_answer": None},
+            {"prompt": "b", "gold_answer": ""},
+            {"prompt": "c", "gold_answer": "0"},
+        ]
+
+        def tokenizer(text, **kwargs):
+            return {"input_ids": list(text)}
+
+        for train in (rows, Dataset.from_list(rows)):
+            retained = _filter_grpo_prompts(train, tokenizer, 1)
+            assert len(retained) == 3
+            assert _dataset_has_gold_answers({"train": retained})
+            assert not _dataset_has_gold_answers({"train": list(retained)[:2]})
+
     def test_dict_rows_with_gold_answer(self):
         ds = {"train": [{"prompt": "x", "gold_answer": "5"}]}
         assert _dataset_has_gold_answers(ds) is True
