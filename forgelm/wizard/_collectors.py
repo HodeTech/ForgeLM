@@ -855,11 +855,11 @@ def _collect_retention() -> Optional[Dict[str, Any]]:
     )
     raw_docs = _prompt_int("raw_documents_retention_days (0 = never report)", 90, min_val=0, max_val=3650)
     enforce = _prompt_choice(
-        "enforcement mode (reserved: no command acts on it yet; `forgelm purge --check-policy` only reports):",
+        "Training retention check (no automatic deletion)",
         [
-            "log_only (default; behaves the same as the other two for now)",
-            "warn_on_excess (accepted, behaves like log_only)",
-            "block_on_excess (accepted, behaves like log_only)",
+            "log_only (record counts in the audit log)",
+            "warn_on_excess (also warn and continue)",
+            "block_on_excess (stop before training with exit 3)",
         ],
         default=1,
     )

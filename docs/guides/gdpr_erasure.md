@@ -69,7 +69,9 @@ $ forgelm purge --run-id fg-abc123def456 --kind artefacts --output-dir ./outputs
 $ forgelm purge --check-policy --config configs/run.yaml --output-dir ./outputs
 ```
 
-Read-only scan. Walks the output directory, compares each artefact's age (canonical: the run's first audit event for a `<final_model_dir>.staging.<run_id>/` directory, else the audit log's genesis `timestamp`; fallback: filesystem `mtime` with `age_source=mtime` flag) against the loaded config's `retention:` horizons, and emits a structured violation list. `--config` can be the training config or a file that holds only the `retention:` block; a file with any other top-level key is validated as a full config. `final_model_dir` comes from a full config's `training` block; a `retention:`-only file leaves the default `final_model`.
+Use the first matching audit event for run-specific staging. Otherwise use the older of the log's first event
+and the artefact's `mtime`, or `mtime` alone without a log. Shared directories may flag newly written files.
+Pass a full config to include a custom `training.final_model_dir`. A retention-only file uses `final_model`.
 
 **Successful policy reports exit 0** (report-not-gate semantic per design §10 Q5). Config-load failures exit with `EXIT_CONFIG_ERROR` (non-zero): an explicit `--config` that is missing, unreadable, or fails Pydantic validation surfaces as `EXIT_CONFIG_ERROR` so the operator does not mistake "loader failed" for "no violations". Operators wiring a CI gate use `--output-format json` and test the report themselves, for example `jq -e '.success == true and has("count") and .count == 0'` under `set -o pipefail`: `count` is absent when no `retention:` block was loaded, so the gate fails instead of passing on a directory that was never checked, and `--output-dir` must be the real training output directory (a missing one reports `count: 0`). This keeps the public exit-code contract consistent across every ForgeLM subcommand.
 
@@ -79,12 +81,20 @@ Read-only scan. Walks the output directory, compares each artefact's age (canoni
 retention:
   audit_log_retention_days: 1825          # 5 years (ForgeLM default, not a legal period)
   staging_ttl_days: 7                     # age at which `purge --check-policy` reports a staging dir as overdue
-  ephemeral_artefact_retention_days: 90   # compliance/ and data_audit_report.json, aged from the audit log's first event
+  ephemeral_artefact_retention_days: 90   # compliance/, data_audit_report.json
   raw_documents_retention_days: 90        # only <output_dir>/raw_documents/ and ingestion_output/ (ForgeLM does not create them)
-  enforce: log_only                       # reserved: no command acts on it yet (log_only / warn_on_excess / block_on_excess)
+  enforce: "log_only"  # log_only | warn_on_excess | block_on_excess
 ```
 
-Setting any horizon to `0` turns the report off for that artefact kind (nothing is deleted either way). The horizons are reported by `forgelm purge --check-policy` (read-only; exits 0 however many it finds); nothing is deleted or blocked automatically. ForgeLM does not create `raw_documents/` or `ingestion_output/`; `raw_documents_retention_days` has an effect only if you keep source documents there. No horizon covers `checkpoint-*` directories: a run saves them under `training.output_dir` (as many as `save_total_limit` keeps), and the report never lists them, so remove them through your storage layer. `enforce` is reserved: no command acts on it yet, so all three values behave like `log_only`.
+With `retention:` set, training scans each run's `training.output_dir`. The CLI checks blocking policies
+before loading the model or dataset. `ForgeTrainer.train()` checks again before training. The audit log records
+`data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
+`block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
+`--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.
+
+Omit the block to skip retention checks or set `retention: {}` for defaults. Zero disables a horizon.
+The scan covers staging beside `training.final_model_dir` and the default `final_model`.
+`checkpoint-*` directories are outside every horizon. Manage those separately in your storage layer.
 
 ## Removed: `evaluation.staging_ttl_days`
 

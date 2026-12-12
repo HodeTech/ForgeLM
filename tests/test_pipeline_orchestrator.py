@@ -1811,3 +1811,21 @@ class TestPipelineExceptionBoundary:
         envelope = json.loads(buf.getvalue())
         assert envelope["success"] is False
         assert "error" in envelope
+
+
+def test_retention_blocks_before_stage_model_load(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from forgelm.config import RetentionConfig
+
+    cfg = _three_stage_config(tmp_path)
+    cfg.retention = RetentionConfig(enforce="block_on_excess")
+    data = tmp_path / "stage1" / "raw_documents"
+    data.mkdir(parents=True)
+    old = time.time() - 100 * 86400
+    os.utime(data, (old, old))
+    configs_seen = _install_trainer_mocks(monkeypatch, [])
+    assert PipelineOrchestrator(cfg, b"yaml").run() == EXIT_EVAL_FAILURE
+    assert not configs_seen and data.is_dir()
+    assert "data.retention_checked" in (data.parent / "audit_log.jsonl").read_text()

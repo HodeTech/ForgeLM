@@ -5,7 +5,7 @@ description: İnternet olmadan eğitim ve değerlendirme — her şeyi önceden 
 
 # Air-Gap Operasyonu
 
-Regülasyonlu sektörler (savunma, sağlık, bazı finans) ve yüksek-güvenlikli müşteri ortamları için eğitim, internet erişimi olmayan ağlarda gerçekleşmelidir. ForgeLM tamamen air-gap çalışmak üzere tasarlanmıştır: her internet'e dokunan adımın offline eşdeğeri vardır.
+Bağlantıyı kesmeden önce eğitim için gereken kaynakları önbelleğe alın ve ağ bağlantısı gerektiren servisler için yerel seçenekleri belirleyin.
 
 ## Online olması gereken (tek sefer)
 
@@ -36,34 +36,30 @@ $ forgelm cache-tasks \
 
 ## Air-gap host üzerinde
 
-Yerel cache'i göstermek ve ağ çağrılarını kapatmak için environment variable'lar:
+Hugging Face istemcilerinin ilk içe aktarmadan itibaren yerel önbelleği kullanması için bu değişkenleri Python'u başlatmadan önce ayarlayın.
 
 ```shell
 $ export HF_HOME="$(pwd)/airgap-bundle/huggingface"
 $ export TRANSFORMERS_OFFLINE=1
 $ export HF_HUB_OFFLINE=1
 $ export HF_DATASETS_OFFLINE=1
+$ export HF_HUB_DISABLE_TELEMETRY=1
 
 $ forgelm --config configs/run.yaml --offline
 ```
 
-`--offline` bayrağı HuggingFace çevrimdışı ortam değişkenlerini ayarlar. Diğer ağ istemcilerini ayrıca yapılandırın; bayrak bunları kapatmaz. Gerekli model, tokenizer ve veri kümelerini bağlantıyı kesmeden önce önbelleğe alın:
-
-```text
-ERROR: model "meta-llama/Llama-Guard-3-8B" not in local cache.
-       Bağlı bir makineden önceden cache'leyin: forgelm cache-models --safety meta-llama/Llama-Guard-3-8B
-```
+`--offline` veya `model.offline: true` ile eğitimde webhook gönderimi atlanır. Etkin API hakemi, API öğretmeni, W&B veya MLflow seçilirse komut `1` koduyla çıkar. Kök ayar tüm pipeline aşamaları için geçerlidir. CLI, Hugging Face çevrimdışı bayraklarını ayarlar. Tüm bağımlılıkları önceden önbelleğe alın ve özel kod dahil tüm süreçler için ağ yalıtımını makinede uygulayın.
 
 ## `--offline` kapsamı ve bağlantısız koşu hazırlığı
 
 | Alt sistem | Bayrağın etkisi veya operatörün yapması gereken hazırlık |
 |---|---|
 | HuggingFace Hub indirmeleri | `--offline`, HF çevrimdışı ayarlarını yapar; gerekli artefaktları önceden önbelleğe alın. |
-| W&B / MLflow | `training.report_to`'yu `none` (veya `tensorboard`) yapın ya da MLflow'u file URI ile yalnızca yerel çalışacak şekilde yapılandırın; `--offline` bu entegrasyonları kapatmaz. |
-| OpenAI / Anthropic judge'lar | API tabanlı değerlendirmeyi kapatın veya yerel judge kullanın; `--offline` API istemcilerini kapatmaz. |
-| Webhook'lar | `--offline`, yapılandırılmış teslimatları kapatmaz. Kapatmak için `webhook:` bloğunu çıkarın veya `url` / `url_env` değerlerini boş bırakın; `allow_private_destinations`, genel hedeflerin yanında özel hedeflere de izin verir. |
+| W&B / MLflow | `training.report_to: none` veya `tensorboard` kullanın. Yerel bir MLflow URI'si de reddedilir. |
+| Hakemler / öğretmenler | `judge_api_key_env` alanını kaldırın ve yerel hakem kullanın. Öğretmen için `local` veya `file` seçin. |
+| Webhook | `allow_private_destinations: true` olsa bile gönderim yapılmaz. |
 | Runtime'da pip install | Gerekli bağımlılıkları bağlantıyı kesmeden kurun; `--offline`, pip'i yönetmez. |
-| Telemetry | ForgeLM'in kendi telemetri servisi yoktur. `forgelm` CLI'ı `HF_HUB_DISABLE_TELEMETRY=1`'i (siz ayarlamadıysanız) ayarlar; böylece TRL ve `huggingface_hub` anonim kullanım ping'i göndermez. ForgeLM'i kütüphane olarak kullanmak bunu ayarlamaz. Harici entegrasyonları ayrıca yapılandırın. |
+| Telemetri | CLI, `HF_HUB_DISABLE_TELEMETRY` için varsayılan olarak `1` kullanır ve açıkça ayarlanan değeri korur. Kütüphane kullanımında Hugging Face paketlerini içe aktarmadan önce ayarlayın. Diğer istemcilerin ayrı ayarları vardır. |
 
 ## Yerel sentetik veri
 
@@ -73,13 +69,11 @@ Air-gap'te sentetik veri üretimi gerekirse yerel teacher kullanın:
 synthetic:
   enabled: true
   teacher_model: "Qwen/Qwen2.5-72B-Instruct"  # HF Hub id — cache'lenmiş olmalı
-  teacher_backend: "local"                    # "api" değil — network çağrısı yok
+  teacher_backend: "local"
+  seed_prompts: ["Explain how to return an order."]
 ```
 
-Nested `synthetic.teacher:` alt-bloğu (`provider` / `model` / `load_in_4bit`) yoktur — `teacher_model` ve
-`teacher_backend` `synthetic:` üzerinde düz alanlardır. API tabanlı teacher (`teacher_backend: "api"`, örn. OpenAI /
-Anthropic) ağ erişimi gerektirir ve `--offline` ile kapatılmaz; air-gap'te `teacher_backend: "local"` veya `"file"`
-kullanın.
+`teacher_model` ve `teacher_backend` alanlarını doğrudan `synthetic` altında belirtin. Bağlantıyı kesmeden önce modeli önbelleğe alın.
 
 ## Yerel LLM-as-judge
 
@@ -87,12 +81,11 @@ kullanın.
 evaluation:
   llm_judge:
     enabled: true
-    judge_model: "Qwen/Qwen2.5-72B-Instruct"  # düz string — yerel model yolu veya HF Hub id
+    judge_model: "Qwen/Qwen2.5-72B-Instruct"
+    eval_dataset: "eval_prompts.jsonl"
 ```
 
-`judge_model` nested bir `{provider, model}` objesi değil, düz bir string alandır — `judge_api_key_env` ayarlanmamış (varsayılan) bir yerel HF yolu/id yerel bir judge'a çözümlenir.
-
-72B yerel judge `gpt-4o-mini`'den yavaş ama kalite tipik kullanım için karşılaştırılabilir. Bkz. [LLM-as-Judge](#/evaluation/judge).
+Değerlendirme istemlerini ve modeli makinede tutun. Bkz. [LLM hakemi](#/evaluation/judge).
 
 ## Air-gap'te değerlendirme
 

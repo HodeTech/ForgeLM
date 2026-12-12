@@ -449,46 +449,44 @@ class TestHubTelemetryDefault:
         assert out.stdout.strip() == "True"
 
 
-class TestReservedRetentionEnforceWarning:
-    """`retention.enforce` is accepted but no command reads it; the CLI says so (#92)."""
+class TestTrainingRetention:
+    def test_block_precedes_model_loading_and_survives_retry(self, tmp_path, minimal_config, capsys):
+        import time
 
-    @staticmethod
-    def _config(enforce):
-        from forgelm.config import ForgeConfig
-        from tests._helpers.factories import minimal_config
-
-        return ForgeConfig(**minimal_config(retention={"enforce": enforce}))
-
-    def test_the_default_is_silent(self, caplog):
-        import logging
-
-        from forgelm.cli._config_load import _warn_reserved_retention_enforce
-
-        with caplog.at_level(logging.WARNING):
-            _warn_reserved_retention_enforce(self._config("log_only"))
-        assert not [r for r in caplog.records if "retention.enforce" in r.getMessage()]
-
-    @pytest.mark.parametrize("mode", ["warn_on_excess", "block_on_excess"])
-    def test_a_gate_that_does_not_exist_is_called_out(self, caplog, mode):
-        import logging
-
-        from forgelm.cli._config_load import _warn_reserved_retention_enforce
-
-        with caplog.at_level(logging.WARNING):
-            _warn_reserved_retention_enforce(self._config(mode))
-        warned = [r.getMessage() for r in caplog.records if "retention.enforce" in r.getMessage()]
-        assert len(warned) == 1 and mode in warned[0] and "no command acts on it" in warned[0]
-
-    def test_loading_a_config_file_triggers_it(self, tmp_path, caplog, minimal_config):
-        import logging
-
-        from forgelm.cli._config_load import _load_config_or_exit
-
-        path = tmp_path / "c.yaml"
-        path.write_text(yaml.dump(minimal_config(retention={"enforce": "block_on_excess"})))
-        with caplog.at_level(logging.WARNING):
-            _load_config_or_exit(str(path), json_output=False)
-        assert any("retention.enforce" in r.getMessage() for r in caplog.records)
+        output = tmp_path / "out"
+        staging = output / "nested" / "custom.staging.previous"
+        staging.mkdir(parents=True)
+        old = time.time() - 8 * 86400
+        os.utime(staging, (old, old))
+        config = tmp_path / "run.yaml"
+        config.write_text(
+            yaml.safe_dump(
+                minimal_config(
+                    training={"output_dir": str(output), "final_model_dir": "nested/custom"},
+                    retention={"enforce": "block_on_excess"},
+                )
+            )
+        )
+        args = ["forgelm", "--config", str(config), "--output-format", "json"]
+        with patch("sys.argv", [*args, "--dry-run"]), pytest.raises(SystemExit) as dry:
+            main()
+        assert dry.value.code == EXIT_SUCCESS
+        assert not (output / "audit_log.jsonl").exists()
+        capsys.readouterr()
+        for _ in range(2):
+            with patch("sys.argv", args), pytest.raises(SystemExit) as stopped:
+                main()
+            assert stopped.value.code == EXIT_EVAL_FAILURE
+            result = json.loads(capsys.readouterr().out)
+            assert result["success"] is False and result["reverted"] is False
+            assert "block_on_excess" in result["error"]
+            events = [json.loads(line) for line in (output / "audit_log.jsonl").read_text().splitlines()]
+            checked, failed = events[-2:]
+            assert checked["event"] == "data.retention_checked"
+            assert checked["run_id"] == result["run_id"] == failed["run_id"]
+            assert checked["blocked"] is True and checked["by_kind"] == {"staging_dir": 1}
+            assert failed["event"] == "pipeline.failed" and staging.is_dir()
+            assert "previous" not in str(checked)
 
 
 class TestUnslothUnsupportedOverridesRejectedAtLoad:
@@ -569,3 +567,60 @@ class TestCicdJsonOutputMode:
         assert "[WARNING]" in captured.err
         with pytest.raises(json.JSONDecodeError):
             json.loads(captured.err.strip())
+
+
+@pytest.mark.parametrize("via_yaml", [True, False])
+@pytest.mark.parametrize(
+    "overrides,key",
+    [
+        ({"evaluation": {"llm_judge": {"enabled": True, "judge_api_key_env": "TEST_JUDGE"}}}, "judge_api_key_env"),
+        (
+            {
+                "synthetic": {
+                    "enabled": True,
+                    "teacher_backend": "api",
+                    "teacher_model": "teacher",
+                    "seed_prompts": ["test"],
+                }
+            },
+            "teacher_backend",
+        ),
+        ({"training": {"report_to": "mlflow"}}, "report_to"),
+        ({"training": {"report_to": "wandb"}}, "report_to"),
+        (
+            {"pipeline": {"stages": [{"name": "second", "training": {"trainer_type": "sft", "report_to": "wandb"}}]}},
+            "second",
+        ),
+    ],
+)
+def test_offline_conflicts_before_dispatch(tmp_path, minimal_config, capsys, via_yaml, overrides, key):
+    config = tmp_path / "offline.yaml"
+    config.write_text(yaml.safe_dump(minimal_config(model={"name_or_path": "org/m", "offline": via_yaml}, **overrides)))
+    args = ["forgelm", "--config", str(config), "--output-format", "json", "--dry-run"]
+    if not via_yaml:
+        args.append("--offline")
+    with patch("sys.argv", args), pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == EXIT_CONFIG_ERROR
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert "Offline mode" in error and key in error
+
+
+def test_cli_telemetry_never_starts_hub_worker():
+    import subprocess
+    import sys
+
+    env = dict(os.environ)
+    for key in ("HF_HUB_DISABLE_TELEMETRY", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DO_NOT_TRACK", "CI"):
+        env.pop(key, None)
+    code = """
+from unittest.mock import patch
+from forgelm.cli._config_load import _disable_hub_telemetry
+_disable_hub_telemetry()
+from huggingface_hub.utils import _telemetry
+with patch.object(_telemetry, "_start_telemetry_thread") as worker:
+    _telemetry.send_telemetry("trl/SFTTrainer")
+    worker.assert_not_called()
+"""
+    run = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr

@@ -66,10 +66,12 @@ test('claims the code does not back stay out of the site copy', () => {
   }
   assert.deepEqual(found, []);
   for (const [locale, table] of Object.entries(translations)) {
-    assert.match(table['wizard.retention.enforce.hint'], /--check-policy/, `${locale}: retention is only reported`);
+    assert.ok(table['wizard.retention.enforce.hint'].includes('forgelm purge --check-policy'), `${locale}: policy report`);
+    assert.ok(table['wizard.retention.enforce.block'].includes('3'), `${locale}: training gate exit code`);
+    assert.ok(table['privacy.body'].includes('HF_HUB_DISABLE_TELEMETRY=1'), `${locale}: Hub telemetry default`);
     for (const key of ['wizard.retention.hint', 'wizard.retention.audit_log.hint', 'wizard.retention.staging.hint',
       'wizard.retention.ephemeral.hint', 'wizard.retention.raw_documents.hint']) {
-      assert.match(table[key], /--check-policy/, `${locale} ${key}: a horizon is only reported, not enforced`);
+      assert.match(table[key], /--check-policy/, `${locale} ${key}: include the policy report command`);
     }
     assert.match(table['wizard.retention.hint'], /\b0\b/, `${locale}: the section hint says what 0 does`);
     assert.doesNotMatch(table['wizard.retention.title'], /5\+17/, `${locale}: the retention title cites Article 5(1)(e) only`);

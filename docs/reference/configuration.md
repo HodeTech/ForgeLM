@@ -15,7 +15,7 @@ See `config_template.yaml` for a complete annotated example.
 | `load_in_4bit` | bool | `true` | Enable QLoRA 4-bit NF4 quantization |
 | `backend` | string | `"transformers"` | `"transformers"` or `"unsloth"` (faster on supported architectures, Linux only) |
 | `trust_remote_code` | bool | `false` | Allow custom code from model repos. **Security risk** — only enable for models that require it |
-| `offline` | bool | `false` | Sets the HF offline variables, so Hub, transformers and datasets make no network calls. Models/datasets must be local. Does not stop webhooks, judge or synthetic-data API clients, or W&B / MLflow |
+| `offline` | bool | `false` | Use local HF resources. Offline training skips webhooks and rejects API judges, API teachers, W&B and MLflow. |
 | `revision` | string | `null` | Pin the base model + tokenizer to an HF Hub commit SHA (40-hex) or a branch/tag. **Honoured today.** See [Hub revision pinning](#hub-revision-pinning) |
 | `bnb_4bit_use_double_quant` | bool | `true` | Double quantization for extra VRAM savings |
 | `bnb_4bit_quant_type` | string | `"nf4"` | Quantization type (`"nf4"` or `"fp4"`) |
@@ -140,7 +140,7 @@ across retries. Each retry attempt is logged to the audit trail.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE scaling method dict (`{"type": "linear", "factor": 2.0}` etc.). Supported types: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. Not supported with `model.backend: unsloth` (rejected, exit 1). |
+| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE scaling method dict (`{"type": "linear", "factor": 2.0}` etc.). Supported types: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. Not supported with `model.backend: unsloth` (rejected, exit 1). `longrope` requires equal-length lists of positive finite factors. |
 | `neftune_noise_alpha` | float | `null` | NEFTune noise injection alpha (e.g., `5.0`) |
 | `sliding_window_attention` | int | `null` | Sliding window attention size in tokens. Not supported with `model.backend: unsloth` (rejected, exit 1). |
 | `sample_packing` | bool | `false` | **Deprecated** alias for `packing` (TRL exposes a single packing knob). Setting `true` forwards to `packing: true` with a `DeprecationWarning`; will be removed in v1.0.0. Use `packing` instead. |
@@ -274,27 +274,26 @@ principle (personal data may be kept only as long as necessary; the Regulation
 sets no fixed period). Choose values from your own necessity assessment: the
 defaults are ForgeLM choices, not legal periods.
 
-The horizons are **reported, not enforced**: `forgelm purge --check-policy`
-lists what is past them and exits 0 however many it finds (an unloadable
-`--config` exits 1), and nothing is deleted, blocked or scheduled
-automatically. Without a `retention:` block nothing is checked at all;
-`retention: {}` switches the defaults on. Staging directories follow
-`training.final_model_dir` (a `retention:`-only file names none, so the report
-looks for the default `final_model`). **No horizon covers `checkpoint-*`
-directories**: a run saves them under `training.output_dir` (as many as
-`save_total_limit` keeps) and the report never lists them, so remove them through
-your storage layer. The
-`enforce` knob is reserved: no command acts on it yet.
+With `retention:` set, training scans each run's `training.output_dir`. The CLI checks blocking policies
+before loading the model or dataset. `ForgeTrainer.train()` checks again before training. The audit log records
+`data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
+`block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
+`--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.
+
+Omit the block to skip retention checks or set `retention: {}` for defaults. Zero disables a horizon.
+The scan covers staging beside `training.final_model_dir` and the default `final_model`.
+`checkpoint-*` directories are outside every horizon. Manage those separately in your storage layer.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `audit_log_retention_days` | int | `1825` (~5 years) | Days after which `forgelm purge --check-policy` reports `audit_log.jsonl` as overdue (Article 5(1)(e)). The 5-year default is a ForgeLM choice, not a legal period. Set to `0` to stop reporting it (nothing is ever deleted); keep it only for as long as the entries stay necessary or a specific legal retention duty you can name requires it. |
-| `staging_ttl_days` | int | `7` | Age (from the run's first audit event, else the audit log's first event, else the directory's mtime) after which `forgelm purge --check-policy` reports a `<final_model_dir>.staging.<run_id>/` directory (and the legacy `<final_model_dir>.staging/`) as overdue; nothing is deleted automatically and the time of a `forgelm reject` decision is not used. Set to `0` to stop reporting it. Replaces the removed `evaluation.staging_ttl_days` (removed in v0.8.0). |
-| `ephemeral_artefact_retention_days` | int | `90` | Age in days after which `forgelm purge --check-policy` reports `<output_dir>/compliance/` and `<output_dir>/data_audit_report.json` as overdue (aged from the audit log's first event, else mtime); nothing is deleted. Set to `0` to stop reporting it. |
-| `raw_documents_retention_days` | int | `90` | Age in days after which `forgelm purge --check-policy` reports `<output_dir>/raw_documents/` or `<output_dir>/ingestion_output/` (ingested PDF / DOCX / EPUB / TXT / Markdown) as overdue (aged from the audit log's first event, else mtime); nothing is deleted. ForgeLM does not create these directories, so the horizon applies only to source documents you keep there. Set to `0` to stop reporting it. |
-| `enforce` | string | `"log_only"` | Reserved policy mode. No command acts on it: `"log_only"`, `"warn_on_excess"` and `"block_on_excess"` are all accepted and behave the same, and training and `--dry-run` warn when a config sets either of the last two. |
+| `staging_ttl_days` | int | `7` | Age limit for `<final_model_dir>.staging.<run_id>/` and legacy `<final_model_dir>.staging/`. Rejection does not reset the clock. |
+| `ephemeral_artefact_retention_days` | int | `90` | `compliance/`, `data_audit_report.json` |
+| `raw_documents_retention_days` | int | `90` | Applies only to sources you keep in `raw_documents/` or `ingestion_output/`. |
+| `enforce` | string | `"log_only"` | Record counts, warn (`warn_on_excess`) or block training (`block_on_excess`). |
 
-**Shared output directories.** `compliance/`, `data_audit_report.json` and the raw-document directories are aged from the audit log's *first* event, not from when the file was last written. In a directory reused for many runs, a bundle written today can be reported as past its horizon: check the file's own date before deleting anything the report lists.
+Use the first matching audit event for run-specific staging. Otherwise use the older of the log's first event
+and the artefact's `mtime`, or `mtime` alone without a log. Shared directories may flag newly written files.
 
 > **Removed:** `evaluation.staging_ttl_days` (deprecated as of v0.5.5) was
 > removed in v0.8.0. `retention.staging_ttl_days` is now the only accepted form.
@@ -325,9 +324,9 @@ your storage layer. The
 | `strategy` | string | `null` | `"deepspeed"` or `"fsdp"` (null = single GPU) |
 | `deepspeed_config` | string | `null` | JSON path, or a preset name (`"zero2"`, `"zero3"`, `"zero3_offload"`) that resolves only from a source checkout, not from a pip or Docker install |
 | `fsdp_strategy` | string | `"full_shard"` | `"full_shard"` or `"shard_grad_op"` (`"hybrid_shard"` and `"no_shard"` are rejected: FSDP2 does not support them) |
-| `fsdp_auto_wrap` | bool | `true` | Auto-wrap transformer layers (ignored on transformers 5.10+, which always wraps them) |
+| `fsdp_auto_wrap` | bool | `true` | `true` → `TRANSFORMER_BASED_WRAP`, `false` → `NO_WRAP` |
 | `fsdp_offload` | bool | `false` | Offload parameters to CPU |
-| `fsdp_backward_prefetch` | string | `"backward_pre"` | `"backward_pre"` or `"backward_post"` (ignored on transformers 5.10+, whose FSDP2 takes no prefetch policy) |
+| `fsdp_backward_prefetch` | string | `"backward_pre"` | Legacy setting. Both `backward_pre` and `backward_post` warn if explicitly set. FSDP2 handles prefetch. |
 | `fsdp_state_dict_type` | string | `"FULL_STATE_DICT"` | `"FULL_STATE_DICT"` or `"SHARDED_STATE_DICT"` |
 
 ---

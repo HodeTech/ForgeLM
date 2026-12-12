@@ -7,6 +7,8 @@ description: Eğitim olaylarında Slack biçiminde webhook bildirimleri — baş
 
 ForgeLM eğitim dönüm noktalarında yapılandırılmış webhook fırlatır. Bunları Slack'e ya da bu JSON payload'u kabul eden herhangi bir incident aracına veya relay'e bağlayın (Microsoft Teams ve Discord için relay gerekir; aşağıya bakın) — hiç kimsenin log izlemesine gerek kalmadan doğru bağlamı doğru insanlara getirin.
 
+Çevrimdışı eğitimde pipeline olayları dahil tüm webhook gönderimleri atlanır. İletiler daha sonra gönderilmek üzere kuyruğa alınmaz.
+
 ## Hızlı örnek
 
 ```yaml

@@ -360,7 +360,7 @@ class ForgeTrainer:
         os.makedirs(self.checkpoint_dir, exist_ok=True)
 
         # Art. 12: Structured audit log
-        from .compliance import AuditLogger
+        from .compliance import AuditLogger, compute_config_hash
 
         self.audit = AuditLogger(self.checkpoint_dir)
         self.audit.log_event(
@@ -371,8 +371,6 @@ class ForgeTrainer:
         # human_approval.required event, the training manifest, and the JSON
         # output envelope so the approval row / manifest / envelope all share one
         # reproducibility anchor.
-        from .compliance import compute_config_hash
-
         self._config_hash = compute_config_hash(config)
 
         # Validate evaluation config early
@@ -604,14 +602,12 @@ class ForgeTrainer:
             kwargs["gradient_checkpointing"] = True
 
         elif dist_cfg.strategy == "fsdp":
-            fsdp_options = [dist_cfg.fsdp_strategy]
-            if dist_cfg.fsdp_auto_wrap:
-                fsdp_options.append("auto_wrap")
-            if dist_cfg.fsdp_offload:
-                fsdp_options.append("offload")
-            kwargs["fsdp"] = " ".join(fsdp_options)
+            kwargs["fsdp"] = True
             kwargs["fsdp_config"] = {
-                "backward_prefetch": dist_cfg.fsdp_backward_prefetch,
+                "version": 2,
+                "reshard_after_forward": dist_cfg.fsdp_strategy == "full_shard",
+                "auto_wrap_policy": "TRANSFORMER_BASED_WRAP" if dist_cfg.fsdp_auto_wrap else "NO_WRAP",
+                "cpu_offload": dist_cfg.fsdp_offload,
                 "state_dict_type": dist_cfg.fsdp_state_dict_type,
             }
             logger.info("FSDP enabled with strategy: %s", dist_cfg.fsdp_strategy)
@@ -1691,7 +1687,11 @@ class ForgeTrainer:
 
     def train(self, resume_from_checkpoint: Optional[str] = None) -> TrainResult:
         """Starts the main training loop. Returns TrainResult with status and metrics."""
+        from ._retention import _retention_preflight
+
         _validate_evaluation_inputs(self.config.evaluation)
+        if (blocked := _retention_preflight(self.config, self.audit)) is not None:
+            return blocked
         if self.config.evaluation:
             max_loss = self.config.evaluation.max_acceptable_loss
             if max_loss is not None and not math.isfinite(max_loss):

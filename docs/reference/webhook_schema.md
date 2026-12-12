@@ -3,6 +3,8 @@
 > **Audience:** Authors of webhook receivers — Slack / Teams / Discord adapters, Make.com / Zapier flows, custom HTTP endpoints, and any consumer that validates the `event` field against an enum.
 > **Mirror:** [webhook_schema-tr.md](webhook_schema-tr.md)
 
+Offline training skips all webhook events, including pipeline events. No messages are queued for later delivery.
+
 This is the canonical, exhaustive description of what `WebhookNotifier` puts on the wire. It is written so a receiver author can implement against it without reading [`forgelm/webhook.py`](../../forgelm/webhook.py). Every statement below was verified against the shipped notifier, not against a design note.
 
 Two neighbouring documents overlap deliberately and are narrower on purpose: [`audit_event_catalog.md`](audit_event_catalog.md) maps each webhook event to its audit-log counterpart for correlation, and [`logging-observability.md`](../standards/logging-observability.md) states the contributor-facing rules for adding an event. When any of the three disagrees with the code, the code wins and this file is the one to correct first.

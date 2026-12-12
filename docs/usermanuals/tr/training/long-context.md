@@ -47,8 +47,8 @@ training:
   neftune_noise_alpha: 5.0              # eğitim-zamanı embedding gürültüsü
   rope_scaling:
     type: "linear"
-    factor: 4.0                         # 8K base × 4 = 32K
-  sliding_window_attention: 4096        # 4K pencerelerde işle
+    factor: 4.0                         # örnek katsayı, modelin özgün bağlam uzunluğunu kontrol edin
+  sliding_window_attention: 4096        # model ve katman desteği gerekir
 
 data:
   dataset_name_or_path: "data/long-docs.jsonl"
@@ -56,12 +56,14 @@ data:
 
 ## RoPE scaling tipleri
 
+ForgeLM, `type` değerini `rope_type` olarak okur ve ayarları modelin yapılandırmasıyla birleştirir. Siz değiştirmedikçe `rope_theta` korunur. Tam ve kayan pencere dikkat parametreleri ayrı olan modellerde ölçekleme tam dikkat katmanlarına uygulanır.
+
 | Tip | En iyi kullanım | Notlar |
 |---|---|---|
 | `linear` | Muhafazakar uzatma (2-4×) | Basit, iyi anlaşılan; aşırı faktörlerde hafif kalite kaybı. |
 | `dynamic` | Agresif uzatma (4-8×) | Inference'ta girdi uzunluğuna göre ölçeği ayarlar. |
 | `yarn` | Maksimum uzatma (8-32×) | YaRN — uç bağlamlarda en iyi kalite. >32K için önerilir. |
-| `longrope` | Boyut başına ölçekleme | Per-dim ölçeği öğrenir. En esnek, en çok VRAM. |
+| `longrope` | Boyut başına | `short_factor` ve `long_factor` için modelin RoPE boyutlarına uygun, eşit uzunlukta, pozitif ve sonlu sayı listeleri verin. |
 
 8K → 32K için çoğu projede `linear` ve `factor: 4.0` yeterli. 8K → 128K için `yarn` kullanın.
 

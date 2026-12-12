@@ -1032,14 +1032,9 @@ class TestStagingTtlLegacyFieldRemoved:
 
 
 class TestRetentionConfig:
-    """`retention` horizons are reported, not enforced; `enforce` is reserved (#92)."""
-
-    def test_the_description_does_not_promise_a_gate(self):
-        from forgelm.config import RetentionConfig
-
-        description = RetentionConfig.model_fields["enforce"].description or ""
-        assert "no command acts on it" in description
-        assert "EXIT_EVAL_FAILURE" not in description and "aborts" not in description
+    def test_retention_is_opt_in_with_an_audit_only_default(self):
+        assert ForgeConfig(**minimal_config()).retention is None
+        assert ForgeConfig(**minimal_config(retention={})).retention.enforce == "log_only"
 
     def test_canonical_retention_staging_ttl_days_still_works(self):
         cfg = ForgeConfig(**minimal_config(retention={"staging_ttl_days": 30}))
@@ -1364,6 +1359,10 @@ class TestRopeScalingValidation:
         )
         assert t.rope_scaling["factor"] == 4.0
 
+    def test_longrope_mismatched_lengths_rejected(self):
+        with pytest.raises(ValidationError, match="same length"):
+            TrainingConfig(rope_scaling={"type": "longrope", "short_factor": [1.0], "long_factor": [1.0, 2.0]})
+
     def test_longrope_missing_scaling_lists_rejected(self):
         with pytest.raises(ValidationError, match="short_factor"):
             TrainingConfig(rope_scaling={"type": "longrope"})
@@ -1423,9 +1422,9 @@ class TestRopeScalingValidation:
         with pytest.raises(ValidationError, match="positive and finite"):
             TrainingConfig(rope_scaling={"type": "linear", "factor": bad_factor})
 
-    @pytest.mark.parametrize("bad", [float("nan"), float("inf")], ids=["nan", "inf"])
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0, -1])
     @pytest.mark.parametrize("key", ["short_factor", "long_factor"])
-    def test_non_finite_longrope_factor_list_entry_rejected(self, key, bad):
+    def test_invalid_longrope_factor_list_entry_rejected(self, key, bad):
         factors = {"short_factor": [1.0, 1.5], "long_factor": [2.0, 3.0]}
         factors[key] = [factors[key][0], bad]
         with pytest.raises(ValidationError, match="only finite numbers"):

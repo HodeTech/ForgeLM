@@ -25,7 +25,7 @@ The following identity-bearing surfaces:
 | `FORGELM_OPERATOR` env var | Stamped on every audit-log entry |
 | Approval gate (`forgelm approve` / `reject`) | Operator id at approval time |
 | Reverse-PII / purge subcommands | Operator id on each Article 15 / 17 event |
-| Webhook lifecycle events | Operator id propagated to webhook payload |
+| Webhook lifecycle events | The eight event types omit operator identity. Use the audit log for attribution. |
 | CI runner identity | The CI runner's service-account credential is the operator's "real" identity bound to `FORGELM_OPERATOR` |
 
 ForgeLM does NOT itself implement RBAC, MFA, or directory federation —

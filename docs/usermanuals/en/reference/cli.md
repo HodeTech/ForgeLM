@@ -44,7 +44,7 @@ Run `forgelm <subcommand> --help` for any of these.
 | `--dry-run` | Validate configuration and check model/dataset access; no training. |
 | `--fit-check` | Estimate peak training VRAM; no model load. Requires `--config`. |
 | `--resume [PATH]` | Resume training. Bare `--resume` auto-detects last checkpoint; `--resume PATH` resumes from a specific one. |
-| `--offline` | Offline mode: set the Hugging Face offline variables so Hub, transformers and datasets make no network calls. Models and datasets must be available locally. Does not stop webhooks, judge or synthetic-data API clients, or experiment trackers. |
+| `--offline` | Use local HF resources. Offline training skips webhooks and rejects API judges, API teachers, W&B and MLflow. |
 | `--benchmark-only MODEL_PATH` | Run benchmark evaluation on an existing model without training. Requires `evaluation.benchmark` config. |
 | `--merge` | Run model merging from the `merge:` config block. No training. |
 | `--stage NAME` | Multi-stage pipelines only: run a single named stage in isolation. Auto-chaining requires a recorded completed predecessor and its published model on disk. A stage-specific model or `--input-model` supplies an explicit input. |
@@ -298,7 +298,7 @@ There is no config-time check that the named env var actually resolves — an un
 | 0 | Success |
 | 1 | Config / semantic validation error (bad YAML, missing file, empty `--query`, etc.) |
 | 2 | Argparse usage error (unknown flag/subcommand, missing required arg, bad choice, out-of-range type validator), training crash, probe crash (`forgelm doctor`), or a clamped Ctrl+C |
-| 3 | Auto-revert / regression |
+| 3 | A gate failed, including an overdue artefact under `retention.enforce: block_on_excess`. |
 | 4 | Awaiting human approval (training pipeline) |
 | 5 | Wizard cancelled (operator declined to save / non-tty refusal) |
 | 6 | Integrity failure on one of the four `verify-*` subcommands — the artefact was read and its hash / chain / manifest comparison failed |

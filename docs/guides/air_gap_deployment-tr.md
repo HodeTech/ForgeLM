@@ -136,7 +136,8 @@ Doctor `fail` raporlarsa, eğitimi başlatmadan önce düzeltin — air-gap oper
 $ forgelm --config configs/run.yaml --offline
 ```
 
-`--offline` bayrağı uçtan uca `local_files_only=True` zorlar. Önceden cache'lenmemiş herhangi bir model referansı, eksik snapshot'ı gösteren açık bir hata ile fail-fast olur — 90. dakikada karışık `HTTPError` değil.
+Yerel HF kaynaklarını kullanır. Çevrimdışı eğitim webhook göndermez. API tabanlı judge ve teacher, W&B ve MLflow reddedilir.
+`training.report_to` için `tensorboard` veya `none` seçin. Bayrak HF çevrimdışı ortam değişkenlerini ayarlar. Ağ düzeyinde de yalıtım uygulayın.
 
 ## CI iş akışı entegrasyonu
 

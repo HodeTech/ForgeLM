@@ -70,7 +70,10 @@ $ forgelm purge --run-id fg-abc123def456 --kind artefacts --output-dir ./outputs
 $ forgelm purge --check-policy --config configs/run.yaml --output-dir ./outputs
 ```
 
-Salt-okunur tarama. Output dizinini gezer, her artefact'ın yaşını (canonical: `<final_model_dir>.staging.<run_id>/` dizini için koşumun ilk audit event'i, yoksa audit-log genesis `timestamp`'i; fallback: filesystem `mtime` + `age_source=mtime` flag'i ile) yüklü config'in `retention:` horizon'larına karşı kıyaslar ve structured violation list yayar. `--config`, eğitim config'i ya da yalnızca `retention:` bloğunu içeren bir dosya olabilir; başka bir üst düzey anahtar içeren dosya tam config olarak doğrulanır. `final_model_dir`, tam bir config'in `training` bloğundan gelir; yalnızca `retention:` içeren dosya varsayılan `final_model`'i bırakır.
+Koşuma özel staging dizini için koşumun ilk denetim kaydı esas alınır. Diğer durumlarda ilk kayıt ile
+artefaktın `mtime` değerinden daha eski olanı, kayıt yoksa yalnızca `mtime` kullanılır. Paylaşılan dizinlerde
+yeni dosyalar da süreyi aşmış görünebilir.
+Özel `training.final_model_dir` için tam yapılandırmayı verin. Yalnızca saklama ayarları içeren dosyada `final_model` kullanılır.
 
 **Başarılı policy raporları 0 ile çıkar** (rapor-değil-gate semantiği — design §10 Q5). Config-load başarısızlıkları `EXIT_CONFIG_ERROR` (sıfır olmayan) ile çıkar: eksik / okunamayan / Pydantic validation'ı geçemeyen explicit `--config`, "loader failed" durumunu "ihlal yok" sanmamak için `EXIT_CONFIG_ERROR` olarak yüzeye çıkar. CI gate isteyen operatörler `--output-format json` kullanır ve raporu kendileri sınar, örneğin `set -o pipefail` altında `jq -e '.success == true and has("count") and .count == 0'`: `count`, hiçbir `retention:` bloğu yüklenmediğinde yoktur; böylece gate hiç kontrol edilmemiş bir dizinde geçmek yerine başarısız olur, ve `--output-dir` gerçek eğitim çıktı dizini olmalıdır (olmayan bir dizin `count: 0` raporlar). Bu, public exit-code kontratını her ForgeLM subcommand'ında tutarlı tutar.
 
@@ -80,12 +83,21 @@ Salt-okunur tarama. Output dizinini gezer, her artefact'ın yaşını (canonical
 retention:
   audit_log_retention_days: 1825          # 5 yıl (ForgeLM varsayılanı, yasal süre değildir)
   staging_ttl_days: 7                     # purge --check-policy'nin staging dizinini süresi geçmiş saydığı yaş
-  ephemeral_artefact_retention_days: 90   # compliance/ ve data_audit_report.json, audit log'un ilk olayından itibaren yaşlandırılır
+  ephemeral_artefact_retention_days: 90   # compliance/, data_audit_report.json
   raw_documents_retention_days: 90        # yalnızca <output_dir>/raw_documents/ ve ingestion_output/ (ForgeLM bunları oluşturmaz)
-  enforce: log_only                       # ayrılmış: henüz hiçbir komut onu dikkate almaz (log_only / warn_on_excess / block_on_excess)
+  enforce: "log_only"  # log_only | warn_on_excess | block_on_excess
 ```
 
-Herhangi bir horizon'u `0` olarak ayarlamak o artefact kind'ı için raporu kapatır (her iki durumda da hiçbir şey silinmez). Horizon'lar `forgelm purge --check-policy` ile raporlanır (salt-okunur; kaç tane bulursa bulsun 0 ile çıkar); hiçbir şey otomatik silinmez ya da engellenmez. ForgeLM `raw_documents/` veya `ingestion_output/` dizinlerini oluşturmaz; `raw_documents_retention_days` yalnızca kaynak dokümanları orada tutuyorsanız etkili olur. Hiçbir horizon `checkpoint-*` dizinlerini kapsamaz: bir koşum bunları `training.output_dir` altına kaydeder (`save_total_limit`'in tuttuğu kadarını) ve rapor bunları hiç listelemez; bu yüzden depolama katmanınız üzerinden kendiniz silin. `enforce` ayrılmıştır: henüz hiçbir komut onu dikkate almaz, bu yüzden üç değer de `log_only` gibi davranır.
+`retention:` tanımlandığında her koşumun `training.output_dir` dizini taranır. CLI, engelleme modunda modeli ve
+veri setini yüklemeden önce kontrol yapar. `ForgeTrainer.train()` eğitim başlamadan önce yeniden kontrol eder.
+`data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
+`warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
+Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.
+`forgelm purge --check-policy` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
+
+Kontrolü atlamak için bloğu kaldırın. `retention: {}` varsayılanları etkinleştirir. Sıfır, ilgili süreyi devre dışı bırakır.
+Tarama, `training.final_model_dir` ve varsayılan `final_model` yanındaki staging dizinlerini kapsar.
+`checkpoint-*` dizinleri kapsam dışındadır. Bunları depolama katmanınızda ayrıca yönetin.
 
 ## Kaldırıldı: `evaluation.staging_ttl_days`
 

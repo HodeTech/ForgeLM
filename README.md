@@ -154,6 +154,8 @@ before enabling it. Evidence artifacts support a review process; they do not
 certify model safety or legal compliance. For adversarial tamper-evidence, configure
 `FORGELM_AUDIT_SECRET` and protect storage — an unkeyed hash alone is insufficient.
 
+[Webhook notifications](https://github.com/HodeTech/ForgeLM/blob/main/docs/reference/webhook_schema.md) use Slack-style attachments. Route Microsoft Teams and Discord through a relay that converts the payload.
+
 ## Documentation
 
 | Start here | Go deeper |

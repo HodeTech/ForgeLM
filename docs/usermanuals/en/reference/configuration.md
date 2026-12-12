@@ -43,7 +43,7 @@ model:
   bnb_4bit_quant_type: "nf4"                  # nf4 | fp4
   bnb_4bit_compute_dtype: "bfloat16"          # auto | bfloat16 | float16 | float32 (bf16/fp16/fp32 aliases accepted)
   bnb_4bit_use_double_quant: true             # bitsandbytes double-quantisation (small extra VRAM win)
-  offline: false                              # air-gapped mode: refuse HF Hub network calls
+  offline: false  # HF cache only, no webhooks, API judges, API teachers, wandb or mlflow
   revision: "0e9e39f249a16976918f6564b8830bc894c89659"  # pin base model + tokenizer to a Hub commit
 ```
 
@@ -230,9 +230,9 @@ distributed:
   strategy: null                              # null (single-GPU, no distributed wrapping) | deepspeed | fsdp
   deepspeed_config: null                      # path to a DeepSpeed JSON (preset names zero2 | zero3 | zero3_offload need a source checkout)
   fsdp_strategy: "full_shard"                 # full_shard | shard_grad_op
-  fsdp_auto_wrap: true                        # ignored on transformers 5.10+ (FSDP2 always wraps transformer layers)
+  fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false                         # offload FSDP parameters to CPU between forward/backward
-  fsdp_backward_prefetch: "backward_pre"      # backward_pre | backward_post; ignored on transformers 5.10+
+  # fsdp_backward_prefetch is a legacy FSDP1 option
   fsdp_state_dict_type: "FULL_STATE_DICT"     # FULL_STATE_DICT | SHARDED_STATE_DICT
 ```
 
@@ -363,8 +363,14 @@ retention:
   staging_ttl_days: 7                        # staging dir age that purge --check-policy reports as overdue
   ephemeral_artefact_retention_days: 90      # compliance bundles, audit reports
   raw_documents_retention_days: 90           # ingested PDF/DOCX/EPUB/TXT/Markdown
-  enforce: "log_only"                        # reserved: no command acts on it yet (log_only | warn_on_excess | block_on_excess)
+  enforce: "log_only"  # log_only | warn_on_excess | block_on_excess
 ```
+
+With `retention:` set, training scans each run's `training.output_dir`. The CLI checks blocking policies
+before loading the model or dataset. `ForgeTrainer.train()` checks again before training. The audit log records
+`data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
+`block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
+`--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.
 
 ## `pipeline:`
 

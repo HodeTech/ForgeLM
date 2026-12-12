@@ -22,6 +22,13 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Offline training skips webhooks and rejects API teachers, API judges, W&B and MLflow before dispatch.
+  The privacy page explains the CLI telemetry default and the library opt-out (#74, #95).
+- Training checks configured retention horizons and audits counts. `warn_on_excess` warns and
+  `block_on_excess` stops training with exit `3`. Neither deletes files. Both wizards describe these modes (#92, #98).
+- FSDP training explicitly selects FSDP2 with Accelerate 1.10.1 or newer, maps sharding and wrapping options,
+  and warns on explicit legacy backward prefetch. LongRoPE rejects invalid factor arrays (#103, #104, #107).
+- Clarified chat screening, the scope of the medical QA demo and webhook delivery through Teams and Discord relays (#91, #97, #112).
 - Benchmark gates check the leaf tasks selected by harness tags or task YAML files. Failed `--stage` retries keep previously published model paths, including custom publication directories with `staging` in their name.
   When the auto-revert audit record cannot be written, ForgeLM retains the candidate and attempts to record the failed run.
 - Benchmark means exclude aggregate group rows. DeepSpeed training uses explicit loss baselines and still enforces absolute loss ceilings.

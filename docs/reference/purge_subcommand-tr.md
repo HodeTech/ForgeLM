@@ -57,9 +57,12 @@ JSONL eğitim corpus'undan `id` (veya `row_id`) field'ı ile tanımlanan tek bir
 
 ### Retention-policy raporu (`--check-policy`)
 
-Salt-okunur tarama. `<output_dir>` üzerinde dolaşır, her artefact'ın yaşını (kanonik: `final_model.staging.<run_id>/` dizini için koşumun ilk audit event'i, yoksa audit-log genesis `timestamp`'i; fallback: dosya sistemi `mtime`'ı, `age_source=mtime` flag'iyle) yüklü config'in `retention:` horizon'larıyla karşılaştırır ve yapısal bir ihlal listesi yayar. Config, tam bir eğitim config'i ya da tek üst düzey anahtarı `retention:` olan bir YAML dosyası olabilir; başka bir üst düzey anahtar içeren dosya tam config olarak doğrulanır. Staging dizinleri `<final_model_dir>.staging[.<run_id>]` olarak aranır: tam bir config `final_model_dir`'i `training` bloğundan (ve pipeline stage'lerinden) sağlar, yalnızca `retention:` içeren dosya varsayılan `final_model`'i bırakır. **Hiçbir horizon `checkpoint-*` dizinlerini kapsamaz**: bir koşum bunları `training.output_dir` altına kaydeder (`save_total_limit`'in tuttuğu kadarını) ve rapor bunları hiç listelemez; bu yüzden depolama katmanınız üzerinden kendiniz silin.
+Koşuma özel staging dizini için koşumun ilk denetim kaydı esas alınır. Diğer durumlarda ilk kayıt ile
+artefaktın `mtime` değerinden daha eski olanı, kayıt yoksa yalnızca `mtime` kullanılır. Paylaşılan dizinlerde
+yeni dosyalar da süreyi aşmış görünebilir.
+`--config` ile tam eğitim yapılandırmasını veya yalnızca saklama ayarlarını verin. İkinci durumda `final_model` staging dizinleri taranır.
 
-**Paylaşılan çıktı dizinleri.** `compliance/`, `data_audit_report.json` ve ham-belge dizinlerinin yaşı, dosyanın en son yazıldığı andan değil, audit log'un *ilk* event'inden sayılır. Birçok koşum için yeniden kullanılan bir dizinde bugün yazılmış bir paket de ufku aşmış olarak raporlanabilir: raporun listelediği bir şeyi silmeden önce dosyanın kendi tarihine bakın.
+**Paylaşılan çıktı dizinleri.** Silmeden önce raporlanan dosyanın değişiklik tarihini denetleyin. Yeniden kullanılan bir dizinde ilk denetim kaydı paketten eskiyse yeni bir paket de süreyi aşmış görünebilir.
 
 **Başarılı policy raporu her zaman 0 ile çıkar** (report-not-gate semantik, design §10 Q5). Config-load başarısızlıkları `EXIT_CONFIG_ERROR` (1) ile çıkar — eksik, okunamaz veya Pydantic doğrulamasından geçemeyen explicit `--config` non-zero olarak yüzeyselleşir; böylece operatör "loader başarısız" durumunu "ihlal yok" sanmaz. CI gate kuran operatörler `--output-format json` kullanır ve raporu kendileri sınar, örneğin `set -o pipefail` altında `jq -e '.success == true and has("count") and .count == 0'`: `count`, hiçbir `retention:` bloğu yüklenmediğinde yoktur; böylece gate hiç kontrol edilmemiş bir dizinde geçmek yerine başarısız olur, ve `--output-dir` gerçek eğitim çıktı dizini olmalıdır (olmayan bir dizin `count: 0` raporlar).
 
@@ -165,7 +168,7 @@ Altı event de [`audit_event_catalog.md`](audit_event_catalog-tr.md)'deki ortak 
 }
 ```
 
-`artefact_kind` şunlardan biridir: `audit_log`, `staging_dir`, `staging_dir[<run_id>]`, `compliance_bundle`, `data_audit_report` veya `raw_documents[<dizin>]`. `age_source` ∈ `{audit, mtime}` — `audit` yaşın audit log'dan sayıldığı anlamına gelir (staging dizini için koşumun ilk event'i, yoksa log'un ilk event'i); `mtime` operatörün farkındalığı için işaretlenmiş filesystem fallback'idir. Hiçbir `retention:` bloğu yüklenmediğinde (`--config` yok ya da bloğu olmayan bir config) zarf `count`'suz `{"success": true, "violations": [], "note": "..."}` olur: hiçbir şey kontrol edilmemiştir.
+`artefact_kind` şunlardan biridir: `audit_log`, `staging_dir`, `staging_dir[<run_id>]`, `compliance_bundle`, `data_audit_report` veya `raw_documents[<dizin>]`. `age_source` ∈ `{audit, mtime}` — `audit` yaşın audit log'dan sayıldığı anlamına gelir (staging dizini için koşumun ilk event'i, yoksa log'un ilk event'i); `mtime`, yaşın dosyanın son değişiklik zamanından hesaplandığını gösterir. Hiçbir `retention:` bloğu yüklenmediğinde (`--config` yok ya da bloğu olmayan bir config) zarf `count`'suz `{"success": true, "violations": [], "note": "..."}` olur: hiçbir şey kontrol edilmemiştir.
 
 **Hata zarfı (her mod)** — `_output_error_and_exit`:
 

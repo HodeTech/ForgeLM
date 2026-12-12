@@ -23,7 +23,7 @@ Beş şablon ve her birinin optimize ettiği kullanıcı yolu:
 | `customer-support` | SFT | Multi-turn yardımcı + güvenli asistan — en yaygın production pattern. |
 | `code-assistant` | SFT | Kod-tamamlama / pair-programming modeli. |
 | `domain-expert` | SFT | Domain-spesifik corpus üzerinde BYOD (Bring Your Own Dataset). |
-| `medical-qa-tr` | SFT | Türkçe tıbbi soru-cevap (regüle alan — örnek cevaplar bir güvenlik uyarısı taşır, ama şablon güvenlik değerlendirmesini etkinleştirmez ve `risk_assessment` metadata'sı içermez. Klinik karar desteği için değildir ve bunları eklemek bunu değiştirmez; demo dışındaki bir kullanımdan önce `evaluation.safety.enabled: true` yap ve en üstteki `risk_assessment:` bloğunu doğru biçimde doldur). |
+| `medical-qa-tr` | SFT | Yalnızca Türkçe tıbbi soru-cevap demosu. Üretilen YAML içinde `evaluation.safety`, `risk_assessment` veya `compliance` bloğu yoktur. Demo dışındaki kullanımları değerlendirmeden önce güvenlik değerlendirmesini yapılandırın ve riskleri inceleyin. Örnek yanıtlardaki uyarı, modeli güvenlik denetiminden geçirmez. Klinik kararlar için kullanmayın. |
 | `grpo-math` | GRPO | Matematik benchmark'ları üzerinde reward-model fine-tuning (yerleşik format/length reward shaping). |
 
 Kanonik şablon içeriği **doğruluk kaynağıdır** — `forgelm quickstart`'ın

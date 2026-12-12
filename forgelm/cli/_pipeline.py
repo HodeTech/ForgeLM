@@ -1594,13 +1594,7 @@ class PipelineOrchestrator:
         stage_name: str,
         stage_state: PipelineStageState,
     ) -> Optional[Any]:
-        """Run a single stage's :class:`ForgeTrainer` lifecycle.
-
-        Returns the ``TrainResult`` on success, ``None`` on import /
-        runtime failure (caller maps to the right exit code via
-        ``stage_state.error``).  Extracted from ``_run_single_stage``
-        for Sonar python:S3776 cognitive-complexity hygiene.
-        """
+        """Return the stage result, or record import/runtime failures in stage_state.error."""
         # Defer heavy imports so dry-run / --stage on a different stage
         # doesn't load torch.
         try:
@@ -1619,6 +1613,10 @@ class PipelineOrchestrator:
         # a per-stage failure rather than a Python traceback that
         # strands the pipeline state.
         try:
+            from .._retention import _retention_preflight
+
+            if (blocked := _retention_preflight(stage_cfg)) is not None:
+                return blocked
             if not stage_cfg.model.offline:
                 setup_authentication(stage_cfg.auth.hf_token if stage_cfg.auth else None)
             model, tokenizer = get_model_and_tokenizer(stage_cfg)

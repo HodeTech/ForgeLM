@@ -282,7 +282,7 @@ class TestTheMatrixCanStillLoadAGoodConfig:
             ("training.learning_rate", "0.0003"),
             ("training.neftune_noise_alpha", "5.0"),
             ("training.rope_scaling", "{type: linear, factor: 4.0}"),
-            ("training.rope_scaling", "{type: longrope, short_factor: [1.0, 1.5], long_factor: [2.0]}"),
+            ("training.rope_scaling", "{type: longrope, short_factor: [1.0, 1.5], long_factor: [2.0, 2.5]}"),
             ("evaluation.benchmark.limit", "10"),
             ("evaluation.benchmark.num_fewshot", "0"),
         ],
