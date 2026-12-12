@@ -57,6 +57,8 @@ $ forgelm --config configs/run.yaml --offline
 
 Training with `--offline` or `model.offline: true` skips webhook delivery and rejects enabled API judges, API teachers, W&B and MLflow with exit code `1`. The root setting applies to every pipeline stage. The CLI sets Hugging Face offline flags. Pre-cache every dependency and enforce network isolation on the host, including for custom code.
 
+When only a stage is offline, it uses its effective tracker and judge settings. Synthetic generation runs separately at the root, so an online root’s API teacher is omitted from offline stages.
+
 ## `--offline` scope and disconnected-run preparation
 
 | Subsystem | Flag effect or required operator preparation |

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from threading import RLock
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 
 if TYPE_CHECKING:
     from .config import ForgeConfig
@@ -34,24 +34,32 @@ def _validate_offline(config: ForgeConfig) -> None:
             )
 
 
-# Datasets checks import-time flags *before* it consults DownloadConfig.
-# Serialize scoped overrides, including nested calls from evaluation tasks.
-_HF_CACHE_LOCK = RLock()
+def _process_cache_scope(
+    coordinator: AbstractContextManager,
+) -> Callable[[bool], AbstractContextManager[None]]:
+    """Bind one reentrant coordinator to the callers sharing HF's process-wide flags.
+
+    Datasets reads the flags before DownloadConfig. Online readers must also
+    wait for an offline override to finish. Each call owns its saved values.
+    """
+
+    @contextmanager
+    def scope(offline: bool) -> Iterator[None]:
+        with coordinator:
+            if not offline:
+                yield
+                return
+            from datasets import config
+            from huggingface_hub import constants
+
+            previous = config.HF_HUB_OFFLINE, config.HF_DATASETS_OFFLINE, constants.HF_HUB_OFFLINE
+            try:
+                config.HF_HUB_OFFLINE = config.HF_DATASETS_OFFLINE = constants.HF_HUB_OFFLINE = True
+                yield
+            finally:
+                config.HF_HUB_OFFLINE, config.HF_DATASETS_OFFLINE, constants.HF_HUB_OFFLINE = previous
+
+    return scope
 
 
-@contextmanager
-def _hf_cache_scope(offline: bool) -> Iterator[None]:
-    """Apply offline flags even when Datasets, Hub or TRL was imported before the CLI."""
-    with _HF_CACHE_LOCK:
-        if not offline:
-            yield
-            return
-        from datasets import config
-        from huggingface_hub import constants
-
-        previous = config.HF_HUB_OFFLINE, config.HF_DATASETS_OFFLINE, constants.HF_HUB_OFFLINE
-        try:
-            config.HF_HUB_OFFLINE = config.HF_DATASETS_OFFLINE = constants.HF_HUB_OFFLINE = True
-            yield
-        finally:
-            config.HF_HUB_OFFLINE, config.HF_DATASETS_OFFLINE, constants.HF_HUB_OFFLINE = previous
+_hf_cache_scope = _process_cache_scope(RLock())

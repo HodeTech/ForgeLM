@@ -2277,6 +2277,9 @@ def merge_pipeline_stage_config(
         base["model"] = stage.model.model_dump(exclude_none=True, exclude_unset=True)
     if root_cfg.model.offline:
         base["model"]["offline"] = True
+    if base["model"].get("offline"):
+        # Synthetic generation is a separate root command, never an offline training stage.
+        base.pop("synthetic", None)
     if stage.lora is not None:
         base["lora"] = stage.lora.model_dump(exclude_none=True, exclude_unset=True)
     if stage.training is not None:

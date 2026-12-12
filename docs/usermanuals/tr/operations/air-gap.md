@@ -57,6 +57,8 @@ $ forgelm --config configs/run.yaml --offline
 
 `--offline` veya `model.offline: true` ile eğitimde webhook gönderimi atlanır. Etkin API hakemi, API öğretmeni, W&B veya MLflow seçilirse komut `1` koduyla çıkar. Kök ayar tüm pipeline aşamaları için geçerlidir. CLI, Hugging Face çevrimdışı bayraklarını ayarlar. Tüm bağımlılıkları önceden önbelleğe alın ve özel kod dahil tüm süreçler için ağ yalıtımını makinede uygulayın.
 
+Yalnızca bir aşama çevrimdışıysa o aşamanın etkin izleme ve hakem ayarları denetlenir. Sentetik veri üretimi kökte ayrı bir komutla çalıştığı için çevrimiçi kökün API öğretmeni çevrimdışı aşamalara aktarılmaz.
+
 ## `--offline` kapsamı ve bağlantısız koşu hazırlığı
 
 | Alt sistem | Bayrağın etkisi veya operatörün yapması gereken hazırlık |

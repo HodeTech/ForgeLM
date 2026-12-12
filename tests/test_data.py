@@ -705,3 +705,33 @@ def test_offline_real_dataset_cache_does_not_contact_hub(
         assert result["train"][0]["text"] == "cached"
         send.assert_not_called()
     assert not constants.HF_HUB_OFFLINE and not datasets.config.HF_HUB_OFFLINE
+
+
+def test_online_hf_reader_waits_for_nested_offline_scope(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import datasets
+    from huggingface_hub import constants
+
+    from forgelm._offline import _hf_cache_scope
+
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(datasets.config, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(datasets.config, "HF_DATASETS_OFFLINE", False)
+    started = Event()
+
+    def online():
+        started.set()
+        with _hf_cache_scope(False):
+            return constants.HF_HUB_OFFLINE, datasets.config.HF_HUB_OFFLINE, datasets.config.HF_DATASETS_OFFLINE
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with _hf_cache_scope(True):
+            with _hf_cache_scope(True):
+                assert constants.HF_HUB_OFFLINE
+            assert datasets.config.HF_HUB_OFFLINE and datasets.config.HF_DATASETS_OFFLINE
+            other = pool.submit(online)
+            assert started.wait(timeout=5)
+            assert not other.done()
+        assert other.result(timeout=5) == (False, False, False)
