@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from importlib import import_module
 
 import pytest
 
@@ -152,8 +153,7 @@ class TestGenerateAndPrint:
     streaming loop, the non-streaming branch, and both exception-recovery
     handlers — was never invoked by any test. We inject a fake
     ``forgelm.inference.generate`` / ``generate_stream`` (the names
-    ``_generate_and_print`` imports at call time) so no model/GPU is touched.
-    chat.py itself is not modified — this is pure test coverage."""
+    ``_generate_and_print`` imports at call time) so no model/GPU is touched."""
 
     def test_streaming_happy_path_prints_tokens_and_records_history(self, monkeypatch):
         session, out = _make_session(stream=True)
@@ -162,7 +162,7 @@ class TestGenerateAndPrint:
             yield "Hello"
             yield " world"
 
-        monkeypatch.setattr("forgelm.inference.generate_stream", fake_stream)
+        monkeypatch.setattr(import_module("forgelm.inference"), "generate_stream", fake_stream)
         session._generate_and_print("hi there")
 
         blob = "".join(out)
@@ -178,7 +178,7 @@ class TestGenerateAndPrint:
             yield "partial"
             raise RuntimeError("CUDA OOM")
 
-        monkeypatch.setattr("forgelm.inference.generate_stream", boom_stream)
+        monkeypatch.setattr(import_module("forgelm.inference"), "generate_stream", boom_stream)
         session._generate_and_print("hi")
 
         blob = "".join(out)
@@ -190,7 +190,8 @@ class TestGenerateAndPrint:
     def test_non_streaming_happy_path_prints_and_records_history(self, monkeypatch):
         session, out = _make_session(stream=False)
         monkeypatch.setattr(
-            "forgelm.inference.generate",
+            import_module("forgelm.inference"),
+            "generate",
             lambda *a, **k: "full response",
         )
         session._generate_and_print("question")
@@ -205,7 +206,7 @@ class TestGenerateAndPrint:
         def boom(*a, **k):
             raise ValueError("bad tokenizer")
 
-        monkeypatch.setattr("forgelm.inference.generate", boom)
+        monkeypatch.setattr(import_module("forgelm.inference"), "generate", boom)
         session._generate_and_print("question")
 
         blob = "".join(out)

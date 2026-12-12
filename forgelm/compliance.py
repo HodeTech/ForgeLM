@@ -1141,6 +1141,7 @@ MODEL_REVISION_LOCAL_PATH = "local_path"  # repo_id is a directory on disk; no H
 MODEL_REVISION_RESOLVED = "resolved"  # no pin asked for; SHA came from a live Hub lookup
 MODEL_REVISION_PINNED_RESOLVED = "pinned_resolved"  # pin asked for and the Hub confirmed what it points at
 MODEL_REVISION_PINNED_UNVERIFIED = "pinned_unverified"  # pin asked for, nothing could confirm it
+MODEL_REVISION_LOADED_VERIFIED = "loaded_verified"  # repo and commit confirmed against the loaded model
 MODEL_REVISION_CACHE = "cache"  # SHA read from the local, commit-addressed HF cache
 MODEL_REVISION_UNRESOLVED = "unresolved"  # no pin asked for and nothing could be determined
 
@@ -1298,22 +1299,16 @@ def resolve_model_revision(
         record["resolution_source"] = MODEL_REVISION_LOCAL_PATH
         return record
 
-    if offline:
-        cached = _cached_snapshot_revision(repo_id, requested)
-        if cached:
-            record["revision_resolved"] = cached
-            record["resolution_source"] = MODEL_REVISION_CACHE
-        elif requested:
-            record["resolution_source"] = MODEL_REVISION_PINNED_UNVERIFIED
-        return record
+    from .model import _normalize_model_revision
 
-    hub_sha = _query_hub_model_revision(repo_id, requested)
+    lookup_revision = _normalize_model_revision(requested)
+    hub_sha = None if offline else _query_hub_model_revision(repo_id, lookup_revision)
     if hub_sha:
         record["revision_resolved"] = hub_sha
         record["resolution_source"] = MODEL_REVISION_PINNED_RESOLVED if requested else MODEL_REVISION_RESOLVED
         return record
 
-    cached = _cached_snapshot_revision(repo_id, requested)
+    cached = _cached_snapshot_revision(repo_id, lookup_revision)
     if cached:
         record["revision_resolved"] = cached
         record["resolution_source"] = MODEL_REVISION_CACHE
@@ -1397,13 +1392,13 @@ def _base_model_revision_block(config: Any) -> Dict[str, Any]:
         means the load in this process was pinned to it.
     ``resolution_source``
         ``local_path`` / ``resolved`` / ``pinned_resolved`` / ``cache`` /
-        ``pinned_unverified`` / ``unresolved`` — see
+        ``loaded_verified`` / ``pinned_unverified`` / ``unresolved`` — see
         :func:`resolve_model_revision`.
     ``revision_pinned``
         The exact string handed to ``revision=``.  Equals
         ``revision_resolved`` when a SHA was confirmed; equals
-        ``revision_requested`` when the operator pinned a ref nothing could
-        confirm; ``None`` when the load was unpinned.
+        the requested ref when nothing could confirm it (full commit SHAs
+        use lowercase); ``None`` when the load was unpinned.
     ``reason``
         Present only when no load recorded anything, saying so in words.
     """

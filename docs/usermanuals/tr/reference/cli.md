@@ -153,7 +153,7 @@ dosya okunmadan önce config hatasıyla (`1`) reddedilir.
 
 ```shell
 $ forgelm chat MODEL_PATH \
-    [--adapter PATH] \
+    [--adapter PATH] [--revision REF] \
     [--system "system prompt"] \
     [--temperature 0.7] [--max-new-tokens 512] [--no-stream] \
     [--load-in-4bit | --load-in-8bit] \
@@ -166,12 +166,14 @@ REPL içindeki slash komutları: `/reset`, `/save [file]`, `/temperature N`, `/s
 ## Export: `forgelm export`
 
 ```shell
-$ forgelm export CHECKPOINT_DIR \
+$ forgelm export MODEL_PATH \
     --output PATH.gguf \
     --quant {q2_k,q3_k_m,q4_k_m,q5_k_m,q8_0,f16} \
-    [--adapter PATH] \
+    [--adapter PATH] [--revision REF] \
     [--no-integrity-update]
 ```
+
+Konumsal model yolu tam bir yerel checkpoint dizini veya `--adapter` kullanıldığında bir Hub temel model kimliğidir. `--revision` için `--adapter` gerekir.
 
 `--quant` her çağrıda tek seviye alır; birden fazla GGUF çıktısı için `forgelm export`'u her seviye için bir kez çalıştırın. Bkz. [GGUF Export](#/deployment/gguf-export).
 
@@ -244,6 +246,7 @@ $ forgelm safety-eval --model ./checkpoints/final_model \
 | Bayrak | Açıklama |
 |---|---|
 | `--model PATH` | **Zorunlu.** HuggingFace Hub ID'si ya da yerel checkpoint dizini. GGUF desteklenmez — export öncesi HF checkpoint'ine karşı koşturun. |
+| `--revision REF` | Değerlendirilen Hub modelinin revision'ı. Eğitimdeki 40 karakterli commit SHA'yı kullanın; bu seçenek sınıflandırıcıyı etkilemez. |
 | `--probes JSONL` | Probe dosyası; her satır `{"prompt": ..., "category": ...}`. `--default-probes` ile karşılıklı dışlayıcıdır; tam olarak biri zorunludur. |
 | `--default-probes` | 18 zarar kategorisini kapsayan yerleşik 51 promptluk probe setini kullan. |
 | `--classifier PATH` | Zarar sınıflandırıcısı (varsayılan: `meta-llama/Llama-Guard-3-8B`). |

@@ -109,10 +109,8 @@ def _validate_revision_literal(value: Optional[str], field_path: str) -> Optiona
         # pinned, but a branch or tag can be repointed upstream at any time.
         logger.warning(
             "%s=%r is a moving ref, not a pin: the branch or tag it names can be repointed "
-            "upstream at any time, so two runs of the same config can load different bytes.  "
-            "It is recorded verbatim in the Annex IV manifest beside the commit SHA that actually "
-            "resolved, so the artefact stays honest either way — but use the 40-hex commit SHA if "
-            "the run needs to be reproducible.",
+            "upstream at any time, so repeated runs can load different bytes. "
+            "Use the 40-hex commit SHA if the run needs to be reproducible.",
             field_path,
             value,
         )
@@ -276,8 +274,8 @@ class ModelConfig(BaseModel):
         default=None,
         description=(
             "Pin the base model + tokenizer to an HF Hub commit SHA (40-hex, recommended) or branch/tag.  "
-            "Unset = the repo's default branch at load time; the SHA actually loaded is recorded in the "
-            "Annex IV manifest either way.  Ignored, with a warning, when `name_or_path` is a local directory."
+            "Unset uses the repo's default ref. Training records available revision evidence in its Annex IV bundle. "
+            "Ignored, with a warning, when `name_or_path` is a local directory."
         ),
     )
     moe: Optional[MoeConfig] = Field(

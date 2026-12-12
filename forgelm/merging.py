@@ -45,6 +45,7 @@ def merge_peft_adapters(
     ties_trim_fraction: float = _TIES_TRIM_FRACTION,
     dare_drop_rate: float = _DARE_DROP_RATE,
     dare_seed: int = _DARE_SEED,
+    revision: Optional[str] = None,
 ) -> MergeResult:
     """Merge multiple LoRA/PEFT adapters into a single model.
 
@@ -57,6 +58,9 @@ def merge_peft_adapters(
         ties_trim_fraction: TIES trim fraction (only used when method == "ties").
         dare_drop_rate: DARE drop probability (only used when method == "dare").
         dare_seed: DARE RNG seed (only used when method == "dare").
+        revision: Resolved Hub commit SHA for both base-model loaders. Use the
+            original training SHA; a branch or tag must be resolved by the
+            caller first. ``None`` loads the default ref. Ignored for local paths.
 
     Returns:
         MergeResult with status.
@@ -70,10 +74,29 @@ def merge_peft_adapters(
     logger.info("Base model: %s", base_model_path)
 
     try:
-        # Load base model
-        tokenizer = AutoTokenizer.from_pretrained(base_model_path, trust_remote_code=trust_remote_code)
+        from .model import _cached_adapter_path, _offline_load_kwargs, _require_revision_sha
+
+        if os.path.isdir(base_model_path):
+            revision = None
+        if revision is not None:
+            revision = _require_revision_sha(revision)
+        offline_kwargs = _offline_load_kwargs()
+        adapter_kwargs: Dict[str, Any] = {**offline_kwargs}
+        if revision is not None:
+            adapter_kwargs["revision"] = revision
+        model_kwargs = {"adapter_kwargs": adapter_kwargs} if adapter_kwargs else {}
+        if offline_kwargs:
+            adapters = [{**entry, "path": _cached_adapter_path(entry["path"], offline=True)} for entry in adapters]
+        tokenizer = AutoTokenizer.from_pretrained(
+            base_model_path, trust_remote_code=trust_remote_code, revision=revision, **offline_kwargs
+        )
         base_model = AutoModelForCausalLM.from_pretrained(
-            base_model_path, trust_remote_code=trust_remote_code, device_map="cpu"
+            base_model_path,
+            trust_remote_code=trust_remote_code,
+            device_map="cpu",
+            revision=revision,
+            **offline_kwargs,
+            **model_kwargs,
         )
 
         if method == "linear":

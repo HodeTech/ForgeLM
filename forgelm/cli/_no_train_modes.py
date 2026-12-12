@@ -46,8 +46,8 @@ def _resolve_benchmark_load_target(model_path: str) -> Tuple[str, Optional[str]]
         logger.error("Failed to read PEFT adapter_config.json at %s: %s", adapter_cfg_path, e)
         sys.exit(EXIT_CONFIG_ERROR)
 
-    base_path = adapter_meta.get("base_model_name_or_path")
-    if not base_path:
+    base_path = adapter_meta.get("base_model_name_or_path") if isinstance(adapter_meta, dict) else None
+    if not isinstance(base_path, str) or not base_path.strip():
         logger.error(
             "PEFT checkpoint at %s is missing 'base_model_name_or_path' in adapter_config.json — "
             "cannot reconstruct the base model + adapter combination.",
@@ -62,6 +62,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     """Run benchmark evaluation on an existing model without training."""
     from ..benchmark import run_benchmark
     from ..inference import load_model
+    from ..model import _benchmark_base_revision
 
     eval_cfg = config.evaluation
     if not eval_cfg or not eval_cfg.benchmark or not eval_cfg.benchmark.tasks:
@@ -78,13 +79,20 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     else:
         logger.info("Loading model from %s for benchmark evaluation...", base_path)
 
-    model, tokenizer = load_model(
-        base_path,
-        adapter=adapter_path,
-        backend=config.model.backend,
-        load_in_4bit=config.model.load_in_4bit,
-        trust_remote_code=config.model.trust_remote_code,
-    )
+    try:
+        model, tokenizer = load_model(
+            base_path,
+            adapter=adapter_path,
+            backend=config.model.backend,
+            load_in_4bit=config.model.load_in_4bit,
+            trust_remote_code=config.model.trust_remote_code,
+            revision=_benchmark_base_revision(base_path, config.model.name_or_path, config.model.revision),
+        )
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.error("Cannot load benchmark base model: %s", exc)
+        if output_format == "json":
+            print(dumps_strict({"success": False, "model_path": model_path, "error": str(exc)}, indent=2))
+        sys.exit(EXIT_TRAINING_ERROR)
 
     output_dir = bench_cfg.output_dir or os.path.join(os.path.dirname(model_path), "benchmark")
 
@@ -137,6 +145,15 @@ def _run_merge(config: ForgeConfig, output_format: str) -> None:
         sys.exit(EXIT_CONFIG_ERROR)
 
     from ..merging import merge_peft_adapters
+    from ..model import ROLE_BASE_MODEL, prepare_revision_pin
+
+    # Standalone merging does not write a training manifest, so do not register provenance.
+    pin, _ = prepare_revision_pin(
+        config.model.name_or_path,
+        role=ROLE_BASE_MODEL,
+        requested=config.model.revision,
+        offline=config.model.offline,
+    )
 
     result = merge_peft_adapters(
         base_model_path=config.model.name_or_path,
@@ -152,6 +169,7 @@ def _run_merge(config: ForgeConfig, output_format: str) -> None:
         ties_trim_fraction=config.merge.ties_trim_fraction,
         dare_drop_rate=config.merge.dare_drop_rate,
         dare_seed=config.merge.dare_seed,
+        revision=pin,
     )
 
     if output_format == "json":

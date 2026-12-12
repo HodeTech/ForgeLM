@@ -48,6 +48,7 @@ With `rich` installed, the banner is drawn inside a panel. A new system prompt a
 | Setting | Flag | Default |
 |---|---|---|
 | Adapter to merge before chatting | `--adapter DIR` (not supported with `--backend unsloth`) | none |
+| Hub base model revision and its tokenizer when selected | `--revision REF` (the original 40-hex training commit SHA is recommended) | none |
 | Initial system prompt | `--system PROMPT` (change it later with `/system`) | none |
 | Sampling temperature | `--temperature` (change it later with `/temperature`) | `0.7` |
 | Maximum tokens per reply | `--max-new-tokens` | `512` |
@@ -73,6 +74,13 @@ For LoRA checkpoints, pass the base model as the positional argument and the ada
 ```shell
 $ forgelm chat "Qwen/Qwen2.5-7B" --adapter ./checkpoints/run/
 ```
+
+To pin a Hub base model, pass the Hub ID as the positional argument,
+`--adapter` for the adapter directory, and `--revision` for the training
+commit. When the adapter directory contains `tokenizer_config.json`,
+chat uses that local tokenizer. `--revision` pins the base tokenizer
+when chat selects it. Passing a local adapter as the positional
+argument together with `--revision` is rejected.
 
 ## Safety routing
 

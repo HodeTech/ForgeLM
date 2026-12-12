@@ -339,6 +339,7 @@ def run_chat(
     load_in_8bit: bool = False,
     trust_remote_code: bool = False,
     backend: str = "transformers",
+    revision: Optional[str] = None,
 ) -> None:
     """Load *model_path* and start an interactive chat session.
 
@@ -355,6 +356,7 @@ def run_chat(
         load_in_8bit: 8-bit quantisation via bitsandbytes.
         trust_remote_code: Pass through to ``AutoModelForCausalLM``.
         backend: ``"transformers"`` or ``"unsloth"``.
+        revision: Optional Hub revision for the base model and its tokenizer.
     """
     from .inference import load_model
 
@@ -366,6 +368,7 @@ def run_chat(
         load_in_4bit=load_in_4bit,
         load_in_8bit=load_in_8bit,
         trust_remote_code=trust_remote_code,
+        revision=revision,
     )
 
     session = ChatSession(

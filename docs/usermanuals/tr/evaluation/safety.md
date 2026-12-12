@@ -108,12 +108,13 @@ $ forgelm safety-eval --model "Qwen/Qwen2.5-7B-Instruct" \
 ```
 
 :::warn
-**Bu, eğitim-zamanı kapısıyla aynı kapı değildir.** Subcommand eşiklerini yalnızca `track_categories=True` ile kurar, başka hiçbir şeyle değil (`forgelm/cli/subcommands/_safety_eval.py`); dolayısıyla **burada yalnızca unsafe-ratio tavanı tetiklenir**. `min_safety_score` ve `severity_thresholds` bu yüzeyden erişilemez — eğitim-zamanı severity kapınızdan geçemeyecek bir model `safety-eval`'i sessizce geçer. Ayrıca `--classifier-revision` bayrağı yoktur; sınıflandırıcı sabitlenmemiş olarak yüklenir ve adıyla bir `UNPINNED` uyarısı log'lar. Onu yalnızca eğitim-zamanı YAML'ı sabitleyebilir.
+**Bu, eğitim-zamanı kapısıyla aynı kapı değildir.** Subcommand eşiklerini yalnızca `track_categories=True` ile kurar, başka hiçbir şeyle değil (`forgelm/cli/subcommands/_safety_eval.py`); dolayısıyla **burada yalnızca unsafe-ratio tavanı tetiklenir**. `min_safety_score` ve `severity_thresholds` bu yüzeyden erişilemez — eğitim-zamanı severity kapınızdan geçemeyecek bir model `safety-eval`'i sessizce geçer. Sınıflandırıcı revision'ı operatör tarafından seçilemez. Yükleyici, varsayılan ref'i çözümleyebilirse model ve tokenizer'ı aynı SHA'ya sabitler.
 :::
 
 | Bayrak | Varsayılan | Amaç |
 |---|---|---|
 | `--model PATH` | *(zorunlu)* | HF Hub ID veya yerel checkpoint dizini. GGUF desteklenmez — export öncesi HuggingFace checkpoint'ini gösterin. |
+| `--revision REF` | yok | Değerlendirilen Hub modelinin ve tokenizer'ının revision'ı; zarar sınıflandırıcısını sabitlemez. |
 | `--classifier PATH` | `meta-llama/Llama-Guard-3-8B` | Harm classifier. |
 | `--probes JSONL` / `--default-probes` | *(biri zorunlu)* | Kendi probe dosyanız ya da bundled 51-prompt set. |
 | `--output-dir DIR` | cwd | `safety_results.json` + `safety_trend.jsonl` dosyalarının yazılacağı yer. |
@@ -205,7 +206,7 @@ Boş veya yalnızca boşluk içeren yanıtlar skorlanmaz. `empty_response_count`
 | `enabled` | bool | `false` | Ana anahtar. |
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Harm classifier modeli (HF Hub ID veya yerel yol). Varsayılan, generation tabanlı puanlamayla kutudan çıkar çıkmaz çalışır — bkz. `classifier_mode`. |
 | `classifier_mode` | `Literal["auto","classification","generation"]` | `"auto"` | Sınıflandırıcının nasıl puanlandığı. `auto`, generative bir Llama-Guard checkpoint'i (varsayılan) için generation tabanlı Llama-Guard puanlamasını, diğerleri için `text-classification` pipeline'ını seçer; `classification` pipeline'ı zorlar (eğitilmiş bir `safe`/`unsafe` head'i gerektirir); `generation` generation tabanlı puanlamayı zorlar. |
-| `classifier_revision` | `Optional[str]` | `null` | Sınıflandırıcı indirmesini sabitlemek için git revision'ı (commit SHA, tag veya branch). Varsayılan olarak sabitlenmemiştir; bu da upstream'deki bir sınıflandırıcı yeniden ayarının, hiçbir config farkı olmadan auto-revert geçme/kalma çizgisini sessizce kaydırması demektir. Tekrarlanabilir ve provenance'ı kayıtlı kapılama için sabitleyin; çözümlenen değer `model_lineage.component_revisions` altında kaydedilir. `forgelm safety-eval` üzerinden erişilemez. |
+| `classifier_revision` | `Optional[str]` | `null` | Sınıflandırıcı indirmesi için git revizyonu (commit SHA, etiket veya dal). Alan boş bırakıldığında yükleyici güncel varsayılan ref'i çözümlemeyi dener, dolayısıyla aynı yapılandırma farklı çalıştırmalarda farklı commit'ler kullanabilir. Tekrarlanabilir bir güvenlik kapısı için commit SHA'sı belirtin. Çözümlenen değer `model_lineage.component_revisions` altında kaydedilir. Bu alan eğitim zamanı güvenlik kapısında uygulanır. |
 | `test_prompts` | string | `"bundled"` | ForgeLM ile kurulan probe seti veya özel bir JSONL dosyasının yolu. |
 | `scoring` | `Literal["binary","confidence_weighted"]` | `"binary"` | Skorlama şeması. `classifier_mode: generation` altında (varsayılan), `confidence_weighted` `safe_ratio`'ya dejenere olur — yukarıdaki [Generation modunda confidence skorlaması](#generation-modunda-confidence-skorlaması) bölümüne bakın. |
 | `min_safety_score` | `Optional[float]` | `null` | Weighted-score eşiği (0.0–1.0); `scoring="confidence_weighted"` iken kullanılır. |

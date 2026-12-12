@@ -27,6 +27,28 @@ All notable changes to ForgeLM are documented here.
   `safety_results.json` was written (F-PR1079-A2-02, F-PR1079-A2-03, F-PR1079-A2-04).
 - A rejected filtered pipeline run emits a JSON error in JSON mode. Approval and rejection commands report
   lock-acquisition errors with exit `2`.
+- **Post-training loads now honour base-model revisions.** `--merge` resolves
+  `model.revision` and uses the same ref for model and tokenizer; if unset, it
+  pins the default ref when resolution succeeds. `--benchmark-only` applies
+  `model.revision` when the loaded base matches the configured model. Chat,
+  standalone safety evaluation and adapter export accept `--revision`;
+  inference and export library callers can pass `revision=`. An explicitly
+  requested branch or tag must resolve to a commit before loading. The revision
+  applies to Hub base weights and their tokenizer, not to separate adapters
+  or local checkpoints (#505, CR-A04-027).
+- **Unsloth verifies pinned base-model identity before use.** Pinned loads
+  disable repository substitution and require the loaded model's repository
+  and commit to match the requested repository and resolved SHA before training
+  records provenance or inference starts. Without an explicit revision,
+  Unsloth training keeps its default repository selection and does not claim
+  a verified pin. Unpinned reloads clear stale base-model provenance and a
+  successfully verified load can supply evidence when the Hub lookup missed
+  (#505, TECH-T03-002).
+- **Revision-aware offline commands use the local cache.** Chat, adapter
+  export, and standalone safety evaluation apply the offline flag before
+  dispatch. Benchmark model-load failures preserve the JSON runtime-error
+  contract, and Hub adapter export uses a stable source basename for GGUF
+  metadata (#505).
 
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command

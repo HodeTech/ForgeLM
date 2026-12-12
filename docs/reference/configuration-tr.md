@@ -223,7 +223,7 @@ training:
 | `enabled` | bool | `false` | Güvenlik sınıflandırıcı değerlendirmesi |
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Güvenlik sınıflandırıcı modeli. Varsayılan kutudan çıkar çıkmaz çalışır: `classifier_mode: auto` altında generation tabanlı Llama-Guard puanlamasıyla değerlendirilir |
 | `classifier_mode` | string | `"auto"` | Sınıflandırıcının nasıl puanlanacağı: `auto` (bilinen bir generative Llama-Guard checkpoint'i için generation, diğerleri için `text-classification`), `classification` (pipeline'ı zorlar — eğitilmiş `safe`/`unsafe` başlığı gerektirir) veya `generation` (generation tabanlı Llama-Guard puanlamasını zorlar) |
-| `classifier_revision` | string | `null` | Zarar sınıflandırıcısını bir HF Hub commit SHA'sına veya ref'ine sabitle. **Bugün eğitim döngüsü güvenlik kapısında uygulanıyor** — sınıflandırıcı tokenizer'ını ve ağırlıklarını aynı commit'e sabitler. Bağımsız `forgelm safety-eval` hiçbir config almaz ve sınıflandırıcısını hâlâ sabitlenmemiş yükler. Bkz. [Hub revision pinleme](#hub-revision-pinleme) |
+| `classifier_revision` | string | `null` | Eğitim döngüsünün güvenlik kapısında zarar sınıflandırıcısının tokenizer'ını ve ağırlıklarını aynı HF Hub commit'ine sabitler. Bağımsız `forgelm safety-eval` sınıflandırıcının varsayılan ref'ini çözümler ve varsa elde edilen SHA'yı kullanır. Bkz. [Hub revision pinleme](#hub-revision-pinleme) |
 | `test_prompts` | string | `"bundled"` | `bundled` ForgeLM ile kurulan test setini seçer. Göreli dosya yolları çalışma dizinine göre çözülür. Tek aşamalı eğitim ve eğitim `--dry-run` komutu dosyayı ön kontrolde doğrular. Pipeline eğitimi başlamadan önce seçilen aşamalar, pipeline `--dry-run` çalışırken tüm aşamalar kontrol edilir. |
 | `max_safety_regression` | float | `0.05` | Maksimum güvensiz oran (binary kapı). Baseline'a göreli değil, mutlak tavandır. Bağımsız alt komutta `forgelm safety-eval --max-safety-regression` ile de ayarlanabilir — o CLI'dan erişilebilen tek `evaluation.safety.*` değeri. Bkz. [`safety_eval_subcommand-tr.md`](safety_eval_subcommand-tr.md#bu-subcommandin-gate-uyguladığı-eşik) |
 | `scoring` | string | `"binary"` | Puanlama modu: `"binary"` veya `"confidence_weighted"` |
@@ -567,7 +567,7 @@ söyleyebilir.
 
 | Alan | Neyi sabitler | Bugün uygulanıyor mu? |
 |------|---------------|-----------------------|
-| `model.revision` | Temel model + tokenizer (ve VLM processor'ı, ve `--fit-check` config problaması) | **Evet** |
+| `model.revision` | Temel model + tokenizer (eğitim, `--merge`, eşleşen `--benchmark-only` temel modeli); VLM processor ve `--fit-check` yapılandırma sorgusu | **Evet** |
 | `synthetic.teacher_revision` | Yerel teacher modeli + tokenizer'ı (`teacher_backend: local`) | **Evet** |
 | `evaluation.llm_judge.judge_model_revision` | Yerel judge modeli + tokenizer'ı | **Evet** |
 | `training.grpo_reward_model_revision` | GRPO ödül modeli + tokenizer'ı | **Evet** |
@@ -579,30 +579,37 @@ kapısının arkasındaki zarar sınıflandırıcısı buna bakılmaksızın har
 varsayılan daldan yükleniyordu. Eğitim döngüsü kapısı artık bu alanı uygular ve
 çözülen commit'i `model_lineage.component_revisions` altına kaydeder.
 
-Tek bir kapsam sınırı kalır. Bağımsız `forgelm safety-eval` hiçbir `--config`
-almaz ve `--classifier-revision` bayrağı yoktur, dolayısıyla sınıflandırıcı
-yüklemesi sabitlenmemiştir ve depoyu adlandıran bir UNPINNED uyarısı yazar. O
-alt komutun ürettiği bir güvenlik kararı sabitlenmiş kanıt değildir; eğitim
-zamanı kapısının ürettiği kanıttır. `--max-safety-regression` bayrağı bunu
-değiştirmez; o yalnızca güvensiz-oran tavanını açar. Ne `--config` ne de
-`--classifier-revision` eklendi ve ikisi de planlanmıyor.
+Bağımsız `forgelm safety-eval` komutunda `--revision`, değerlendirilen
+modeli sabitler. Sınıflandırıcı için operatörün revision seçebileceği bir
+bayrak yoktur. Sınıflandırıcı yükleyicisi, varsayılan ref çözümlenirse aynı
+SHA'yı model ve tokenizer'a uygular, aksi hâlde sabitlemeden yükler.
+Bağımsız değerlendirme bir eğitim manifesti üretmez.
 
-Uygulanan her alan için değer önce bir commit SHA'sına çözülür ve tam olarak o
-SHA, o depo için **her** `from_pretrained` çağrısına `revision=` olarak geçilir
-— tokenizer ve model dâhil — böylece ikisi asla farklı commit'lerden gelemez.
+Çözümleme başarılı olursa aynı commit SHA'sı modele ve tokenizer ya da
+processor'a iletilir. Transformers eğitiminde çözümleme başarısız olursa
+istenen ref bir uyarıyla olduğu gibi kullanılabilir. Aşağıdaki eğitim sonrası
+yüklemeler ise açıkça istenmiş bir dal veya etiket çözümlenemediğinde, model
+ve tokenizer'ın bu ref'i ayrı ayrı yüklemesine izin vermek yerine hata verir.
+Adaptörün temel ağırlıklarını yeniden elde etmek için eğitimdeki commit SHA'sını
+kullanın.
 
-`judge_model_revision` yalnızca **yerel** judge'ı sabitler; şema onu
-`judge_api_key_env` ile birlikte reddeder, çünkü bir API judge'ı Hub'dan değil
-sağlayıcı tarafından yüklenir. `grpo_reward_model_revision` GRPO ödül
-tokenizer'ını ve sequence-classification modelini sabitler ve şema onu
-`grpo_reward_model` olmadan reddeder.
+`--merge`, `model.revision` değerini adaptörlere değil, Hub'daki temel modele
+ve tokenizer'a uygular. Alan belirtilmemişse Hub'ın varsayılan ref'ini
+çözümler ve mümkünse bulunan commit'e sabitler; SHA bulunamazsa sabitlemeden
+yükler. Doğrudan `merge_peft_adapters(..., revision=None)` çağrısı varsayılan
+ref'i çözümlemez veya sabitlemez. `--benchmark-only`, değerlendirmede kullanılan
+temel model (PEFT checkpoint'inden okunan model dâhil) `model.name_or_path`
+ile eşleşirse yapılandırmadaki revision'ı iletir. Bağımsız `chat`,
+`safety-eval` ve `export --adapter` komutları eğitim yapılandırması yerine
+`--revision` alır. Seçenek verilmezse bu yüklemeler sabitlenmez. Adaptörün
+yerel tokenizer'ı temel modelin revision'ına tabi değildir. Bu bağımsız
+yüklemeler eğitim manifesti yazmaz.
 
-Bir SHA teyit edilemediğinde — offline, `huggingface_hub` yok, erişilemez veya
-gated bir depo — operatörün literali (bir tag, bir branch, kısa bir SHA) yine de
-`revision=`'a aynen geçilir, yani pin asla sessizce düşürülmez ve hiçbir SHA'nın
-doğrulanmadığını söyleyen bir `WARNING` yazılır. Her iki alanı da ayarlamamak
-değişmemiş davranıştır ve yüklemenin sabitlenmemiş olduğunu, koşumun yalnızca
-config'ten bayt-bayt yeniden üretilemeyeceğini söyleyen bir `WARNING` yazar.
+`judge_model_revision` yalnızca **yerel** judge'ı sabitler; API judge'ı
+Hub'dan değil sağlayıcıdan yüklendiği için şema, alanı
+`judge_api_key_env` ile birlikte reddeder. `grpo_reward_model_revision`,
+GRPO ödül tokenizer'ını ve sınıflandırma modelini sabitler; şema
+`grpo_reward_model` yoksa bu alanı reddeder.
 
 Bu ikisinin düzenlilikten öte neden önemli olduğu: ödül modeli GRPO'nun karşısına
 optimize ettiği **hedefin ta kendisidir**, dolayısıyla sabitlenmemiş bir upstream
@@ -614,8 +621,8 @@ iki koşumunun aynı modeli biri promote edip diğeri bloke etmesi demektir.
 ### Neyin pin sayıldığı
 
 Gerçekten sabitleyen tek değer **40-hex commit SHA**'sıdır. Büyük ve küçük harf
-ikisi de kabul edilir ve değer aynen saklanır — ForgeLM onu asla normalleştirmez
-veya harf katlaması yapmaz.
+kabul edilir. `revision_requested` özgün yazımı korur. ForgeLM Hub
+sorgularında, önbellek aramalarında ve yüklemelerde küçük harfli SHA kullanır.
 
 Bir **branch, tag veya ref** (`main`, `v1.0`, `refs/pr/7`) kabul edilir, ama bir
 pin değildir: upstream onu istediği zaman başka bir yere işaretleyebilir, yani
@@ -655,11 +662,12 @@ yüklemeyi çözdüğü şeye sabitler. `revision=` parametresine ulaşan değer
 1. Çözülebildiyse teyit edilmiş bir 40-hex commit SHA'sı — yapılandırılan değer
    bir branch veya tag olduğunda da geçerlidir; bu durumda yükleme, o ref'in
    işaret ettiği belirli commit'e sabitlenir.
-2. Aksi halde yapılandırılan değer aynen, böylece açık bir pin hiçbir şey onu
-   teyit edemese bile her zaman dikkate alınır.
+2. Aksi hâlde küçük harfli tam SHA veya yapılandırılan sembolik ref. Commit
+   gerektiren çağrılar çözümlenemeyen sembolik ref'i reddeder.
 3. Aksi halde hiçbir şey — tarihsel sabitlenmemiş davranış, değişmeden.
 
-Çözümleme best-effort'tur ve bir koşumu asla düşürmez. `model.offline: true` (veya
+Çözümleyici hata vermez; commit gerektiren çağrılar çözümlenemeyen sembolik
+ref'i reddedebilir. `model.offline: true` (veya
 `HF_HUB_OFFLINE` / `HF_DATASETS_OFFLINE` / `TRANSFORMERS_OFFLINE`) herhangi bir
 Hub istemcisi import edilmeden önce kısa devre yapar: hiçbir ağ denemesi olmaz ve
 commit-adresli yerel önbellek yanıt verir. Bu üç ortam değişkeni artık dataset
@@ -671,27 +679,27 @@ Her Hub metadata araması **10 saniye** ile sınırlandırılmıştır. Bu çağ
 daha önce hiç timeout'u yoktu, dolayısıyla paketleri sessizce düşüren bir
 güvenlik duvarı, eğitim başlamadan önce bir koşumu süresiz askıda bırakabilirdi
 — yüklemenin kendisinin hiç ağa ihtiyaç duymadığı, tamamen önbellekli bir
-makinede bile. Timeout durumunda koşum devam eder ve provenance kaydı
-`unresolved`'a düşer; koşumu asla düşürmez.
+makinede bile. Zaman aşımında çözümleyici önbelleği kontrol eder ve orada
+bulamazsa doğrulanmış bir commit döndürmez. Commit gerektiren bir çağrı
+açıkça istenen sembolik ref'i reddedebilir.
 
 ### `unsloth` backend'i
 
-`model.backend: unsloth` isteğe bağlı bir extra'dır, dolayısıyla
-`FastLanguageModel.from_pretrained`'in bir `revision` argümanı kabul edip
-etmediği, imzası incelenerek çalışma zamanında belirlenir. Çıplak bir `**kwargs`
-bilerek sayılmaz — kabul edilip sonra atılan bir kwarg, dikkate alınandan ayırt
-edilemez.
+Unsloth'un sabitlenmiş Hub yüklemelerinde `revision` ve
+`use_exact_model_name` parametrelerini adlarıyla kabul etmesi gerekir.
+Tek başına `**kwargs` yeterli değildir. ForgeLM depo adı eşlemesini
+`use_exact_model_name=True` ile devre dışı bırakır ve yüklenen modelin depo
+ve commit bilgilerini Hub kimliği ve SHA ile karşılaştırır. Bilgiler
+eşleşmezse veya yoksa, uygulanmamış olabilecek bir pin'i kaydetmek yerine
+işlemi durdurur. Aynı kontrol Unsloth inference yüklemelerinde de geçerlidir.
 
-- Adlandırılmış `revision` parametresi var → pin, transformers backend'indeki
-  gibi uygulanır ve kaydedilir.
-- Yok **ve** `model.revision` ayarlanmış → koşum, hiçbir ağırlık yüklenmeden bir
-  `RuntimeError` ile düşer (CLI exit `2`). Mesaj üç çareyi adlandırır: unsloth'u
-  yükselt, `model.backend: transformers`'a geç veya varsayılan dalı bilerek
-  yüklemek için `model.revision`'ı kaldır. Devam etmek yerine düşer, çünkü
-  koşumun hiç uygulamadığı bir pin'i iddia eden bir manifest taşıyan operatör,
-  hiç pin'i olmayandan daha kötü durumdadır.
-- Yok ve pin de ayarlanmamış → yükleme eskisi gibi ilerler; sabitlenmemiş olduğu
-  ve hiçbir model revision'ının kaydedilmeyeceği bir `WARNING` ile.
+Yüklü Unsloth sürümü sabitlemeyi desteklemiyorsa açıkça istenen pin, ağırlıklar
+yüklenmeden hata verir (CLI çıkış kodu `2`). Unsloth'u güncelleyin veya
+Transformers backend'ine geçin. Bir SHA'ya çözümlenemeyen sembolik ref de
+Unsloth'ta reddedilir. `model.revision` belirtilmezse eğitim, Unsloth'un
+varsayılan depo seçimini korur, yüklemenin sabitlenmediğini bildirir ve
+doğrulanmış bir temel model revision'ı kaydetmez. Yerel checkpoint'lerin
+Hub revision'ı yoktur.
 
 ### Kayıt nereye düşer
 
@@ -708,7 +716,7 @@ yoktur. Her `resolution_source` değerinin alan-alan anlamı için bkz.
 [`compliance_summary-tr.md`](compliance_summary-tr.md#annex-iv-paketi-provenance-alanları)
 — her `resolution_source` ve `hf_revision_source` değeri için.
 
-**Sabitlenmiş her yükleme bir artefakta ulaşır.** Manifest,
+**Eğitim, sabitlenmiş yüklemeleri Annex IV artefaktına kaydeder.** Manifest,
 `model_lineage.base_model_revision`'ın — değişmemiş ve hâlâ temel modelin
 kendine ait bloğu — yanında, o süreçte tamamlanmış her sabitlenmiş yükleme için
 bir girdi taşıyan `model_lineage.component_revisions` listesini de taşır. Altı
@@ -742,13 +750,8 @@ görünmez.
 - `forgelm cache-models`'ın `--revision` bayrağı yoktur, dolayısıyla izole
   (air-gapped) bir akış deponun varsayılan dalını hazırlar. Bağlantısız ana
   makinedeki sabitlenmiş bir koşum o zaman snapshot'ını bulamaz.
-- `export`, `inference` ve `merging` tasarım gereği sabitlenmemiştir: bu koşumun
-  ürettiği yerel artefaktları yüklerler ve bir dizinin Hub commit'i yoktur.
 - Merge kaynak modelleri (`merge.models[]`) sabitlenemez.
-- `forgelm safety-eval` hiçbir `--config` almaz ve `--classifier-revision`
-  bayrağı yoktur, dolayısıyla sınıflandırıcı yüklemesi
-  `evaluation.safety.classifier_revision`'dan bağımsız olarak sabitlenmemiştir
-  ve depoyu adlandıran bir UNPINNED uyarısı yazar. O alanı yalnızca eğitim
-  zamanı güvenlik kapısı uygular.
+- Bağımsız `forgelm safety-eval` sınıflandırıcı revision'ı seçtirmez.
+  `evaluation.safety.classifier_revision` eğitim zamanı güvenlik kapısında uygulanır.
 - `fit_check` rolü ayrılmıştır ama hiçbir zaman yayılmaz — VRAM problaması
   `model.revision` ile sabitlenir, yine de hiçbir provenance kaydetmez.
