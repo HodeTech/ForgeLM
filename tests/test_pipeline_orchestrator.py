@@ -1590,17 +1590,18 @@ def _install_crashing_trainer(monkeypatch, *, crash_on_stage_index, exc):
     monkeypatch.setitem(sys.modules, "forgelm.utils", fake_utils_mod)
 
 
-def test_failed_filtered_reruns_keep_signed_pipeline_lineage(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("stage_filter", "index"), [("dpo_stage", 1), ("grpo_stage", 2)])
+def test_failed_filtered_reruns_keep_signed_pipeline_lineage(tmp_path, monkeypatch, stage_filter, index):
     from forgelm.compliance import verify_pipeline_manifest_at_path
     from tests.test_pipeline_compliance import _write_stage_evidence
 
     monkeypatch.setenv("FORGELM_AUDIT_SECRET", "test-pipeline-lineage")
     config = _three_stage_config(tmp_path)
     output_dir = config.pipeline.output_dir
-    published = str(tmp_path / "stage2" / "final_model")
+    published = str(tmp_path / f"stage{index + 1}" / "final_model")
     candidate = f"{published}.staging.fg-rerun"
-    for index in range(1, 4):
-        _write_stage_evidence(tmp_path / f"stage{index}" / "compliance" / "annex_iv_metadata.json")
+    for stage_number in range(1, 4):
+        _write_stage_evidence(tmp_path / f"stage{stage_number}" / "compliance" / "annex_iv_metadata.json")
     _install_trainer_mocks(
         monkeypatch,
         [
@@ -1617,12 +1618,24 @@ def test_failed_filtered_reruns_keep_signed_pipeline_lineage(tmp_path, monkeypat
     assert orchestrator.run() == EXIT_SUCCESS
     assert verify_pipeline_manifest_at_path(output_dir) == []
     for exit_code in (EXIT_EVAL_FAILURE, EXIT_TRAINING_ERROR):
-        assert orchestrator.run(stage_filter="dpo_stage") == exit_code
+        assert orchestrator.run(stage_filter=stage_filter) == exit_code
         stages = orchestrator._load_state_file().stages
-        assert stages[1].status == "failed"
-        assert stages[1].output_model == stages[2].input_model == published
-        assert stages[1].staging_path == candidate
+        assert stages[index].status == "failed"
+        assert stages[index].output_model == published
+        assert stages[index].staging_path == candidate
+        if index == 1:
+            assert stages[2].input_model == published
         assert verify_pipeline_manifest_at_path(output_dir) == []
+
+
+@pytest.mark.parametrize("suffix", [".staging", ".staging.fg-legacy"])
+def test_filtered_rerun_does_not_keep_legacy_candidate_as_published(tmp_path, suffix):
+    orchestrator = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml bytes")
+    prior = orchestrator._init_state()
+    prior.stages[0].status = "failed"
+    prior.stages[0].output_model = str(tmp_path / "stage1" / f"final_model{suffix}")
+    fresh = orchestrator._init_state_preserving(prior, stage_filter="sft_stage")
+    assert fresh.stages[0].output_model is None
 
 
 class TestPerStageTrainingErrorRouting:

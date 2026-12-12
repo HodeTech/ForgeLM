@@ -959,6 +959,9 @@ class ForgeTrainer:
             lambda: self.audit.log_event(_EVT_REVERT_TRIGGERED, reason=source, detail=reason), _EVT_REVERT_TRIGGERED
         )
         if self._revert_audit_error:
+            self._record_terminal_audit(
+                lambda: self.audit.log_event("pipeline.failed", error=reason), "pipeline.failed"
+            )
             self.notifier.notify_failure(run_name=self.run_name, reason=reason)
             return False
 

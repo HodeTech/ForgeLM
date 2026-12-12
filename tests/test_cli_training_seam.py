@@ -399,6 +399,33 @@ def test_terminal_audit_failure_preserves_decision_and_actual_model_path(
         assert "staging_path" not in payload
 
 
+@pytest.mark.parametrize("terminal_write_fails", [False, True])
+def test_auto_revert_audit_refusal_records_terminal_failure_and_keeps_candidate(
+    _patched_seam, _model_candidate_trainer, capsys, terminal_write_fails
+):
+    from forgelm.benchmark import BenchmarkResult
+
+    trainer = _model_candidate_trainer
+    trainer._run_benchmark_if_configured = MagicMock(
+        return_value=BenchmarkResult(passed=False, failure_reason="below benchmark floor")
+    )
+
+    def reject_audit_write(name, **fields):
+        if name == "model.reverted" or (name == "pipeline.failed" and terminal_write_fails):
+            raise OSError("disk full")
+
+    trainer.audit.log_event.side_effect = reject_audit_write
+    code = _run_with_trainer(_patched_seam, trainer, output_format="json")
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == EXIT_EVAL_FAILURE
+    assert payload["audit_error"] == "Could not record model.reverted (OSError)."
+    assert payload["published"] is False and payload["reverted"] is False
+    assert (Path(payload["staging_path"]) / "adapter.safetensors").read_bytes() == b"new weights"
+    trainer.audit.log_event.assert_any_call("pipeline.failed", error="below benchmark floor")
+    trainer.notifier.notify_failure.assert_called_once()
+
+
 def test_partial_auto_revert_reports_cleanup_residue_not_retained_weights(
     _patched_seam, _model_candidate_trainer, capsys
 ):

@@ -72,6 +72,8 @@ Note the `if: always()` on artifact upload — even on failure, the audit log an
 
 ## GitLab CI
 
+Set `FORGELM_AUDIT_SECRET` as one masked GitLab CI/CD variable available to both `train` and `deploy`. Training uses it to sign the audit log. Deployment uses the same value for `verify-audit --require-hmac` and approval.
+
 ```yaml
 # .gitlab-ci.yml
 stages:
@@ -82,14 +84,19 @@ stages:
 audit:
   stage: audit
   image: python:3.11
-  script:
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends jq
     - pip install 'forgelm[ingestion]'
-    - forgelm audit data/train.jsonl --output-format json | jq -e '.verdict != "errors" and .pii_summary.severity != "high"'
+  script:
+    - forgelm audit data/train.jsonl --output-format json > audit.json
+    - jq -e '.verdict != "errors" and .pii_summary.severity != "high"' audit.json
 
 train:
   stage: train
   tags: [gpu]
   script:
+    - ': "${FORGELM_AUDIT_SECRET:?Set FORGELM_AUDIT_SECRET in GitLab CI/CD variables}"'
     - pip install forgelm
     - forgelm --config configs/run.yaml --dry-run
     - forgelm --config configs/run.yaml --fit-check
@@ -104,9 +111,14 @@ train:
 
 deploy:
   stage: deploy
+  image: python:3.11
   tags: [gpu]
   needs: [train]
   when: manual
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends jq
+    - pip install forgelm
   script:
     - |
       set -e
@@ -114,6 +126,11 @@ deploy:
       jq -e '.success == true' training-result.json > /dev/null
       if jq -e '.awaiting_approval == true' training-result.json > /dev/null; then
         run_id=$(jq -er '.run_id | strings | select(length > 0)' training-result.json)
+        pending=$(forgelm approvals --pending --output-dir checkpoints/run --output-format json)
+        staging_path=$(printf '%s\n' "$pending" | jq -er --arg run_id "$run_id" \
+          'select(.success == true) | [.pending[] | select(.run_id == $run_id and .staging_exists == true)]
+           | select(length == 1) | .[0].staging_path | strings | select(length > 0)')
+        forgelm verify-integrity "$staging_path"
         approval=$(forgelm approve "$run_id" --output-dir checkpoints/run --output-format json)
         model_path=$(printf '%s\n' "$approval" | jq -er --arg run_id "$run_id" \
           'select(.success == true and .run_id == $run_id) | .final_model_path | strings | select(length > 0)')

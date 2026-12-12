@@ -178,7 +178,9 @@ def test_approval_actions_recipe_preserves_failure_exit_codes(lang, code, tmp_pa
 
 @pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq for the documented approval recipe")
 @pytest.mark.parametrize("lang", ["en", "tr"])
-@pytest.mark.parametrize("case", ["approved", "audit_failed", "approval_failed", "malformed", "wrong_run"])
+@pytest.mark.parametrize(
+    "case", ["approved", "audit_failed", "approval_failed", "malformed", "wrong_run", "integrity_failed"]
+)
 def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, case, tmp_path):
     suffix = "-tr" if lang == "tr" else ""
     page = (_REPO_ROOT / "docs" / "reference" / f"approvals_subcommand{suffix}.md").read_text(encoding="utf-8")
@@ -193,7 +195,9 @@ def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, c
         approve)
           if [[ "$CASE" == approval_failed ]]; then return 2; fi
           printf '%s\n' "$APPROVAL_JSON";;
-        verify-integrity) printf '%s\n' "$2";;
+        verify-integrity)
+          if [[ "$CASE" == integrity_failed ]]; then return 6; fi
+          printf '%s\n' "$2";;
       esac
     }
     """
@@ -213,6 +217,71 @@ def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, c
     )
     if case == "approved":
         assert result.returncode == 0 and result.stdout.strip() == model
+    else:
+        assert result.returncode != 0 and result.stdout == ""
+
+
+@pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq for the documented GitLab recipe")
+@pytest.mark.parametrize("lang", ["en", "tr"])
+@pytest.mark.parametrize("case", ["approved", "already_published", "staging_failed", "publication_failed", "wrong_run"])
+def test_gitlab_deploy_checks_the_pending_candidate_before_approval(lang, case, tmp_path):
+    page = (_REPO_ROOT / "docs" / "usermanuals" / lang / "operations" / "cicd.md").read_text(encoding="utf-8")
+    gitlab = yaml.safe_load(page.split("## GitLab CI\n", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0])
+    (tmp_path / "training-result.json").write_text(
+        json.dumps(
+            {
+                "success": True,
+                "awaiting_approval": case != "already_published",
+                "run_id": "reviewed",
+                "final_model_path": "final_model",
+            }
+        ),
+        encoding="utf-8",
+    )
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    promote = scripts / "promote-to-prod.sh"
+    promote.write_text('#!/bin/sh\nprintf "promoted %s\\n" "$1"\n', encoding="utf-8")
+    promote.chmod(0o700)
+    producer = """forgelm() {
+      printf '%s %s\n' "$1" "$2" >&2
+      case "$1" in
+        approvals) printf '%s\n' "$PENDING_JSON";;
+        approve) printf '%s\n' '{"success":true,"run_id":"reviewed","final_model_path":"final_model"}';;
+        verify-integrity)
+          case "$CASE:$2" in
+            staging_failed:staged|publication_failed:final_model) return 6;;
+          esac;;
+      esac
+    }
+    """
+    pending = {
+        "run_id": "other" if case == "wrong_run" else "reviewed",
+        "staging_exists": True,
+        "staging_path": "staged",
+    }
+    result = subprocess.run(
+        [_BASH, "-c", producer + gitlab["deploy"]["script"][0]],
+        cwd=tmp_path,
+        env={**os.environ, "CASE": case, "PENDING_JSON": json.dumps({"success": True, "pending": [pending]})},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    steps = result.stderr.splitlines()
+    if case in {"approved", "publication_failed"}:
+        assert steps[-3:] == ["verify-integrity staged", "approve reviewed", "verify-integrity final_model"]
+    elif case == "staging_failed":
+        assert steps[-1] == "verify-integrity staged"
+        assert "approve reviewed" not in steps
+    elif case == "already_published":
+        assert steps[-1] == "verify-integrity final_model"
+        assert "approve reviewed" not in steps
+    else:
+        assert "approve reviewed" not in steps
+    if case in {"approved", "already_published"}:
+        assert result.returncode == 0 and result.stdout == "promoted final_model\n"
     else:
         assert result.returncode != 0 and result.stdout == ""
 

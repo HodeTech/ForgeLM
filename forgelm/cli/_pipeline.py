@@ -470,14 +470,15 @@ class PipelineOrchestrator:
         if prior_names != current_names:
             return fresh
         prior_by_name = {s.name: s for s in existing.stages}
-        for index, stage_state in enumerate(fresh.stages):
+        for stage_state in fresh.stages:
             prior = prior_by_name[stage_state.name]
             if stage_state.name == stage_filter:
-                downstream = existing.stages[index + 1 : index + 2]
-                if prior.status == "completed" or any(
-                    stage.input_source == "chain" and stage.input_model == prior.output_model for stage in downstream
-                ):
-                    stage_state.output_model = prior.output_model
+                path = prior.output_model
+                if path and path != prior.staging_path and prior.status != "gated_pending_approval":
+                    # Earlier failures stored the unpublished candidate in output_model.
+                    name = os.path.basename(os.path.normpath(path))
+                    if _STAGING_SUFFIX.removeprefix(".") not in name.split(".")[1:]:
+                        stage_state.output_model = path
                 continue
             stage_state.staging_path = prior.staging_path
             stage_state.cleanup_path = prior.cleanup_path

@@ -1913,6 +1913,7 @@ class TestPRDA2EvaluationHonorsExisting:
         # explicit-disable contract: a "no" must override the loaded
         # state, leaving auto_revert disabled (False) on the rebuild.
         assert state.config["evaluation"].get("auto_revert") is False
+        assert state.config["evaluation"]["max_acceptable_loss"] == pytest.approx(1.5)
 
 
 class TestStrictTierSafetyDeclineNotice:

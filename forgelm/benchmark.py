@@ -7,7 +7,6 @@ import logging
 import math
 import os
 from dataclasses import dataclass, field
-from fnmatch import fnmatchcase
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._strict_json import dumps_strict
@@ -100,7 +99,20 @@ def _parse_results(raw_results: Dict[str, Any]) -> Tuple[Dict[str, float], List[
     return scores, invalid
 
 
-def _missing_task_results(tasks: List[str], result: Dict[str, Any], rows: Dict[str, Any]) -> List[str]:
+def _resolve_task_selectors(tasks: List[str], task_manager: Any) -> set[str]:
+    """Expand selectors and tags using the harness index before evaluation."""
+    names = {name for selector in tasks for name in (task_manager.match_tasks([selector]) or [selector])}
+    for tag in names.intersection(task_manager.all_tags):
+        entry = task_manager.task_index[tag]
+        # lm-eval 0.4.12 switched from dict entries to typed Entry objects.
+        members = entry["task"] if isinstance(entry, dict) else entry.tags
+        if members:
+            names.remove(tag)
+            names.update(members)
+    return names
+
+
+def _missing_task_results(requested: set[str], result: Dict[str, Any], rows: Dict[str, Any]) -> List[str]:
     """Check requested tasks and the harness's resolved leaves for omitted rows."""
     configs = result.get("configs", {})
     groups = result.get("groups", {})
@@ -112,10 +124,7 @@ def _missing_task_results(tasks: List[str], result: Dict[str, Any], rows: Dict[s
         group_names.update(nested)
         expected.update(member for members in nested.values() for member in members if isinstance(member, str))
     expected.difference_update(group_names)
-    resolved = expected | rows.keys() | group_names
-    missing = expected.difference(rows)
-    missing.update(pattern for pattern in tasks if not any(fnmatchcase(name, pattern) for name in resolved))
-    return sorted(missing)
+    return sorted(expected.difference(rows) | requested.difference(rows, group_names))
 
 
 def _save_benchmark_json(
@@ -216,7 +225,14 @@ def run_benchmark(
     if num_fewshot is not None:
         task_kwargs["num_fewshot"] = num_fewshot
 
+    requested: set[str] = set()
     try:
+        if min_score is not None:
+            from lm_eval.tasks import TaskManager
+
+            task_manager = TaskManager()
+            requested = _resolve_task_selectors(tasks, task_manager)
+            task_kwargs["task_manager"] = task_manager
         results = lm_eval.simple_evaluate(model=lm_obj, tasks=tasks, limit=limit, **task_kwargs)
     except Exception as e:  # noqa: BLE001 — lm-eval crosses task validation, dataset loading and model generation.  # NOSONAR python:S5754
         logger.exception("Benchmark evaluation failed")
@@ -248,7 +264,7 @@ def run_benchmark(
     # Gated on ``min_score`` so a benchmark run purely for reporting, with no
     # threshold to satisfy, is not turned into a failure by a non-accuracy task.
     missing_tasks = [name for name in raw_results if name not in scores and name not in invalid_names]
-    omitted_tasks = _missing_task_results(tasks, results, raw_results) if min_score is not None else []
+    omitted_tasks = _missing_task_results(requested, results, raw_results) if min_score is not None else []
     # Fail closed on unusable measurements before consulting the threshold.
     # ``average_score < min_score`` is False when the average is NaN, so a
     # single NaN task score used to carry the whole run to ``passed=True`` —

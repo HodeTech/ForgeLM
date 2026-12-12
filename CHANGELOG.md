@@ -22,6 +22,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Benchmark gates check the leaf tasks selected by harness tags. Failed `--stage` retries keep previously published model paths.
+  When the auto-revert audit record cannot be written, ForgeLM retains the candidate and attempts to record the failed run.
 - Safety training uses the installed probe set by default, including outside a source checkout.
   Enabled safety and judge gates validate their prompt files before loading a model (#88, CR-A01-004).
 - Safety and judge evaluation render user turns with the target model's chat template when available.

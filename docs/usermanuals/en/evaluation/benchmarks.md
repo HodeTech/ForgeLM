@@ -22,7 +22,7 @@ evaluation:
 
 ForgeLM compares the mean across tasks to `min_score`. A score below the floor stops training with exit 3. `auto_revert: true` attempts candidate deletion. The default `false` retains the unpublished candidate. Passing the benchmark lets later evaluations run.
 
-When a floor is set, missing task results or accuracy metrics exit 2. Invalid scores and evaluation execution failures exit 2 with either threshold setting. Training retains an already saved candidate. The report records `evaluation_completed` and `failure_reason`.
+When a floor is set, missing task results or accuracy metrics exit 2. Invalid scores and evaluation execution failures exit 2 with either threshold setting. Training retains an already saved candidate. The report records `evaluation_completed` and `failure_reason` if ForgeLM can save it.
 
 ## Supported tasks
 
@@ -51,7 +51,7 @@ evaluation:
     min_score: 0.50                      # average accuracy floor (0.0–1.0)
 ```
 
-When `min_score` is `null` (the default), benchmarks are run and results are recorded, but the score never blocks promotion. A value of `0.0` is equivalent to no floor.
+With `min_score: null` (the default), benchmark scores do not block promotion. If some tasks return results, missing tasks or accuracy metrics do not block it either. A floor of `0.0` still requires a result and a valid accuracy metric for every requested task. If either is missing, the evaluation is incomplete and exits 2. A benchmark with no task results at all also exits 2.
 
 :::tip
 Set `min_score` slightly below your pre-training average baseline. Goal: catch *regressions*, not require improvement on every task. A model that gains 5% on the target task while losing 2% on hellaswag is usually fine; one whose average drops 15% is broken.
@@ -98,7 +98,7 @@ With `min_score: null`, tasks without an accuracy metric are omitted from the re
 
 ## Output artifacts
 
-After eval, ForgeLM writes:
+ForgeLM attempts to write the following report. If the write fails, ForgeLM logs a warning and continues without a current report. An earlier report can remain in a shared directory. Check the log for the write warning or use a separate output directory for each run.
 
 ```text
 checkpoints/run/benchmark/

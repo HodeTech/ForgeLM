@@ -62,7 +62,7 @@ Düzenleyicinin sorduğu vs ForgeLM'in cevapladığı:
 - Implementasyon: `forgelm.trainer` post-training değerlendirme zinciri;
   ölçülmüş bir gerileme adayın yayımını durdurur. `auto_revert` adayı silmeyi dener ve önceki yayımı korur.
 - Kanıt: `safety_results.json` (prompt-başına sınıflandırma);
-  `model.reverted` olayındaki `reason` kapıyı, `detail` kararın gerekçesini gösterir.
+  `auto_revert: true` olduğunda ForgeLM, adayı silmeden önce `reason` (kapı) ve `detail` (kararın gerekçesi) alanlarıyla `model.reverted` olayını yazar. Silme başarısız olursa `model.revert_failed` bunu kayda geçirir. `auto_revert: false` olduğunda ölçülen gerilemede aday saklanır ve `model.reverted` yerine `pipeline.failed` yazılır.
 - Konfigürasyon: `evaluation.safety.enabled`,
   `evaluation.auto_revert`, `evaluation.safety.scoring`,
   `evaluation.safety.min_safety_score`.

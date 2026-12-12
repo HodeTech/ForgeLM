@@ -11,7 +11,7 @@ ForgeLM'in exit kodları kamuya açık bir kontrattır. CI/CD hatları, schedule
 
 | Exit | Sabit | Anlam | Tipik CI aksiyonu |
 |---|---|---|---|
-| **0** | `EXIT_SUCCESS` | Koşum tamamlandı ve model yayımlandı. Karara varan bütün değerlendirme kapıları geçti. | Hattı sürdürün |
+| **0** | `EXIT_SUCCESS` | Komut başarıyla tamamlandı. Başarılı bir eğitim çalışmasında karar üreten bütün değerlendirmeler geçti, model yayımlandı ve `pipeline.completed` yazıldı. | Hattı sürdürün |
 | **1** | `EXIT_CONFIG_ERROR` | YAML geçersiz, dosya yok, env var ayarsız veya argüman bozuk. | Hızlı başarısız |
 | **2** | `EXIT_TRAINING_ERROR` | Çalışma zamanı hatası veya kullanılabilir kanıt üretemeyen benchmark, güvenlik ya da judge değerlendirmesi. | Günlüğü ve raporu inceleyin |
 | **3** | `EXIT_EVAL_FAILURE` | Ölçülmüş eşik ihlali yayımı durdurdu. `evaluation.auto_revert` adayın silinmesinin denenip denenmeyeceğini belirler. | İhlali inceleyin |
@@ -86,7 +86,7 @@ Exit kodu kontrat tek başına yeterli — POSIX kabuklarda `$?`, cmd'de `%ERROR
 
 ## "exit 0" tam olarak ne garanti eder
 
-Kod 0, modelin yayımlandığı ve `pipeline.completed` olayının yazıldığı anlamına gelir. Tamamlanamayan benchmark, güvenlik ve judge değerlendirmeleri kod 2 ile durur. Ölçülmüş eşik ihlalleri kod 3 üretir. Validation loss ölçümü yoksa ilgili kapı `evaluation.loss_gate_completed` olayına `passed: null` ve gerekçeyi yazar.
+Başarılı bir eğitim çalışmasında kod 0, modelin yayımlandığı ve `pipeline.completed` olayının yazıldığı anlamına gelir. `--benchmark-only` ve `verify-audit` gibi eğitim dışı komutlar da model yayımlamadan başarıyla tamamlanıp kod 0 dönebilir. Tamamlanamayan benchmark, güvenlik ve judge değerlendirmeleri kod 2 ile durur. Ölçülmüş eşik ihlalleri kod 3 üretir. Validation loss ölçümü yoksa ilgili kapı `evaluation.loss_gate_completed` olayına `passed: null` ve gerekçeyi yazar.
 
 Model ve uyumluluk çıktıları için [İlk koşum](#/getting-started/first-run) sayfasına bakın.
 

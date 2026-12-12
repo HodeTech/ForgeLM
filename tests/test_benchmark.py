@@ -318,9 +318,10 @@ class TestRunBenchmarkGateDecision:
     """
 
     @staticmethod
-    def _run(raw_results, min_score=None, tmp_path=None, tasks=None, **task_metadata):
+    def _run(raw_results, min_score=None, tmp_path=None, tasks=None, tag_entry=None, **task_metadata):
         import sys
         import types
+        from fnmatch import filter as match_names
         from unittest.mock import patch
 
         fake = types.ModuleType("lm_eval")
@@ -328,6 +329,14 @@ class TestRunBenchmarkGateDecision:
         fake.models = types.ModuleType("lm_eval.models")
         fake.models.huggingface = types.ModuleType("lm_eval.models.huggingface")
         fake.models.huggingface.HFLM = lambda **kw: object()
+        fake.tasks = types.ModuleType("lm_eval.tasks")
+        task_index = {"ai2_arc": tag_entry} if tag_entry else {}
+        task_manager = types.SimpleNamespace(
+            match_tasks=lambda selectors: match_names(task_index, selectors[0]),
+            all_tags=list(task_index),
+            task_index=task_index,
+        )
+        fake.tasks.TaskManager = lambda: task_manager
 
         from forgelm import benchmark as bm
 
@@ -337,6 +346,7 @@ class TestRunBenchmarkGateDecision:
                 "lm_eval": fake,
                 "lm_eval.models": fake.models,
                 "lm_eval.models.huggingface": fake.models.huggingface,
+                "lm_eval.tasks": fake.tasks,
             },
         ):
             return bm.run_benchmark(
@@ -460,3 +470,21 @@ class TestMissingMetric:
             group_subtasks={"suite": ["subgroup"], "subgroup": ["a", "b"], "a": [], "b": []},
         )
         assert result.passed is True and result.average_score == pytest.approx(0.8)
+
+    @pytest.mark.parametrize("tag_shape", ["dict", "entry"])
+    @pytest.mark.parametrize("complete", [True, False])
+    def test_tag_uses_its_leaf_results(self, tag_shape, complete):
+        from types import SimpleNamespace
+
+        leaves = ["arc_easy", "arc_challenge"]
+        tag_entry = {"type": "tag", "task": leaves} if tag_shape == "dict" else SimpleNamespace(tags=set(leaves))
+        rows = {"arc_easy": {"acc,none": 0.9}}
+        if complete:
+            rows["arc_challenge"] = {"acc,none": 0.7}
+        result = self._run(rows, min_score=0.0, tasks=["ai2_arc"], tag_entry=tag_entry)
+
+        assert result.passed is complete and result.evaluation_completed is complete
+        if complete:
+            assert result.average_score == pytest.approx(0.8)
+        else:
+            assert "no results for: arc_challenge" in result.failure_reason

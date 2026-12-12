@@ -63,7 +63,7 @@ What the regulator asks vs. how ForgeLM answers:
 - Implementation: `forgelm.trainer` post-training evaluation chain;
   a measured regression blocks publication. `auto_revert` attempts candidate deletion while preserving the previous publication.
 - Evidence: `safety_results.json` (per-prompt classification);
-  `model.reverted` audit event with `reason` (the gate) and `detail` (the decision).
+  With `auto_revert: true`, ForgeLM writes `model.reverted` with `reason` (the gate) and `detail` (the decision) before attempting deletion. If deletion fails, `model.revert_failed` qualifies that record. With `auto_revert: false`, a measured regression retains the candidate and records `pipeline.failed` without a `model.reverted` event.
 - Configuration: `evaluation.safety.enabled`,
   `evaluation.auto_revert`, `evaluation.safety.scoring`,
   `evaluation.safety.min_safety_score`.

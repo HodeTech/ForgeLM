@@ -171,13 +171,11 @@ damgasıyla kurabilir. Uygulama: `forgelm/webhook.py`.
 
 ### Bu yaşam döngüsü durumlarından ikisinin neden ayrıldığı
 
-- **`training.failure` vs `training.reverted`** — dashboard'ların
-  "trainer çöktü" ile "trainer başarılı oldu fakat kalite / güvenlik /
-  hakem kapısı reddetti" durumlarını ayırt etmesi gerekir. Her ikisi
-  de operasyonel olarak eyleme dönüşürdür, ancak farklı runbook'lar
-  gerektirir. Faz 8, bir Slack kanalının iki vakayı farklı renk
-  kodlayabilmesi için (`#ff0000` ve `#ff9900`) tam da bu nedenle
-  `notify_reverted`'i tanıttı.
+- **`training.failure` ve `training.reverted`** — `auto_revert: false`
+  olduğunda ölçülen eşik ihlalinde aday saklanır ve `training.failure`
+  gönderilir. Çalışma zamanı hatalarında, eksik değerlendirmelerde ve
+  başarısız silmelerde de `training.failure` gönderilir. Otomatik silme
+  adayı kaldırdığında ForgeLM `training.reverted` gönderir.
 - **`approval.required`** — çalışma başarılı olduktan *sonra*, fakat
   operatör dağıtımı onaylamadan *önce* yayılır. Bu bir başarısızlık
   değil; bir duraklamadır. `training.failure` üzerinde otomatik

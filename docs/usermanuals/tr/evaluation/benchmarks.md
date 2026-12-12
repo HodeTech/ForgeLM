@@ -22,7 +22,7 @@ evaluation:
 
 ForgeLM görev skorlarının ortalamasını `min_score` ile karşılaştırır. Ortalama eşik altındaysa eğitim kod 3 ile durur. `auto_revert: true` adayın silinmesini dener. Varsayılan `false` adayı yayımlamadan saklar. Kapı geçerse sonraki değerlendirmeler çalışabilir.
 
-Eşik tanımlandığında eksik görev veya doğruluk metriği kod 2 üretir. Geçersiz bir skor veya çalıştırılamayan benchmark, eşik ayarından bağımsız olarak kod 2 üretir. Eğitim adayı korur. Ayrıntılar rapordaki `evaluation_completed` ve `failure_reason` alanlarındadır.
+Eşik tanımlandığında eksik görev veya doğruluk metriği kod 2 üretir. Geçersiz bir skor veya çalıştırılamayan benchmark, eşik ayarından bağımsız olarak kod 2 üretir. Eğitim adayı korur. ForgeLM raporu kaydedebilirse ayrıntılar `evaluation_completed` ve `failure_reason` alanlarında yer alır.
 
 ## Desteklenen görevler
 
@@ -51,7 +51,7 @@ evaluation:
     min_score: 0.50                      # ortalama doğruluk alt sınırı (0.0–1.0)
 ```
 
-`min_score` `null` olduğunda (varsayılan), benchmark'lar çalıştırılır ve sonuçlar kaydedilir, ancak skor terfini engellemez. `0.0` değeri alt sınır olmamasıyla eşdeğerdir.
+`min_score: null` (varsayılan) olduğunda benchmark skorları yayımı engellemez. Bazı görevler sonuç döndürüyorsa diğer görevlerin veya doğruluk metriklerinin eksikliği de yayımı durdurmaz. `0.0` eşiği her istenen görev için sonuç ve geçerli bir doğruluk metriği gerektirir. Bunlardan biri eksikse değerlendirme tamamlanamaz ve kod 2 döner. Hiç görev sonucu dönmezse de kod 2 döner.
 
 :::tip
 `min_score`'u pre-training ortalama baseline'ınızdan biraz altına ayarlayın. Hedef: *iyileştirme* zorunlu kılmak değil, *gerilemeyi* yakalamak. Hedef görevde %5 kazanan ama hellaswag'da %2 kaybeden model genelde iyidir; ortalaması %15 düşen bozuktur.
@@ -98,7 +98,7 @@ forgelm --config baseline.yaml --benchmark-only Qwen/Qwen2.5-7B-Instruct --outpu
 
 ## Çıktı artifact'ları
 
-Eval'den sonra ForgeLM şunları yazar:
+ForgeLM aşağıdaki raporu yazmayı dener. Yazma başarısız olursa bir uyarı kaydeder ve güncel rapor olmadan devam eder. Ortak dizinde önceki bir rapor kalabilir. Günlükte yazma uyarısını kontrol edin veya her çalışma için ayrı bir çıktı dizini kullanın.
 
 ```text
 checkpoints/run/benchmark/

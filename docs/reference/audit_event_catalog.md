@@ -171,12 +171,11 @@ webhook ping → audit entry by `run_name` + timestamp. Implementation:
 
 ### Why two of these split lifecycle states
 
-- **`training.failure` vs `training.reverted`** — dashboards need to tell
-  "the trainer crashed" apart from "the trainer succeeded, but the
-  quality / safety / judge gate said no". Both are operationally
-  actionable, but they require different runbooks. Faz 8 introduced
-  `notify_reverted` precisely so a Slack channel can colour-code the two
-  cases differently (`#ff0000` vs `#ff9900`).
+- **`training.failure` vs `training.reverted`** — a measured gate failure
+  with `auto_revert: false` retains the candidate and sends `training.failure`.
+  Runtime failures, incomplete evaluations, and failed deletions also send
+  `training.failure`. When auto-revert removes the failed candidate,
+  ForgeLM sends `training.reverted`.
 - **`approval.required`** — fires *after* the run succeeded but *before*
   the operator has approved deploy. It is not a failure; it is a pause.
   Receivers that auto-page on `training.failure` should **not** page on
