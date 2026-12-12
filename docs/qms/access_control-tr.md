@@ -26,7 +26,7 @@ Aşağıdaki kimlik-taşıyan yüzeyler:
 | `FORGELM_OPERATOR` env var | Her audit-log girişine damgalanır |
 | Approval gate (`forgelm approve` / `reject`) | Onay anında operatör id |
 | Reverse-PII / purge subcommand'ları | Her Madde 15 / 17 olayında operatör id |
-| Webhook lifecycle olayları | Operatör id webhook payload'a yayılır |
+| Webhook yaşam döngüsü olayları | Sekiz olay türünde de operatör kimliği yer almaz. İşlemi kimin yaptığını denetim günlüğünden doğrulayın. |
 | CI runner identity | CI runner'ın service-account credential'ı `FORGELM_OPERATOR`'a bound operatörün "gerçek" kimliğidir |
 
 ForgeLM kendisi RBAC, MFA veya directory federation uygulamaz —

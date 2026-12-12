@@ -6,7 +6,7 @@ model:
   load_in_4bit: true
   backend: "transformers" # Can be "transformers" or "unsloth"
   trust_remote_code: false # Security: set true only for models that require custom code
-  # offline: false  # Air-gapped mode: no HF Hub calls, models/datasets must be local
+  # offline: false  # Local HF cache, no webhooks. API judges, API teachers, wandb and mlflow are rejected.
   # Reproducibility: pin the base model + tokenizer to an HF Hub commit.
   # A 40-hex commit SHA is the only value that actually pins; a branch or tag
   # ("main", "v1.0") is accepted but can be repointed upstream, and ForgeLM
@@ -90,7 +90,7 @@ data:
 #   rope_scaling:                        # RoPE positional encoding extension
 #     type: "linear"                     # "linear", "dynamic", "yarn" take a scalar `factor`;
 #     factor: 4.0                        # Context length multiplier (4.0 = 4x original)
-#     # longrope (e.g. Phi-3) takes per-dimension lists instead of `factor`:
+#     # longrope (e.g. Phi-3) needs equal-length lists of positive finite values:
 #     #   type: "longrope"
 #     #   short_factor: [...]            # per-dimension short-context scaling
 #     #   long_factor: [...]             # per-dimension long-context scaling
@@ -168,7 +168,7 @@ data:
 #   deepspeed_config: "ds.json"     # path to a DeepSpeed JSON (the presets "zero2", "zero3", "zero3_offload" need a source checkout)
 #   # --- FSDP options (when strategy: "fsdp") ---
 #   # fsdp_strategy: "full_shard"   # "full_shard" or "shard_grad_op" (FSDP2 supports no other)
-#   # fsdp_auto_wrap: true
+#   # fsdp_auto_wrap: true       # FSDP2 wraps transformer layers. false selects NO_WRAP.
 #   # fsdp_offload: false
 
 # Authentication can be provided via HUGGINGFACE_TOKEN env var,
@@ -278,7 +278,8 @@ data:
 #   staging_ttl_days: 7               # age at which `purge --check-policy` reports final_model.staging.<run_id>/ overdue
 #   ephemeral_artefact_retention_days: 90   # compliance bundles + audit reports
 #   raw_documents_retention_days: 90        # ingested raw docs (PDF/DOCX/EPUB/TXT/MD)
-#   enforce: "log_only"               # reserved: no command acts on it yet ("log_only" | "warn_on_excess" | "block_on_excess")
+#   enforce: "log_only"               # Training logs counts. "warn_on_excess" warns, "block_on_excess" exits 3 on violations.
+# No automatic deletion. Inspect with forgelm purge --check-policy --config run.yaml --output-dir OUTPUT_DIR.
 
 # Phase 14 — Multi-stage training pipeline chains (SFT → DPO → GRPO).
 # Uncomment the ``pipeline:`` block below to run multiple training stages

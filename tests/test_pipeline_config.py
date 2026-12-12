@@ -684,3 +684,13 @@ class TestMergePreservesRootSecrets:
         merged = merge_pipeline_stage_config(root, stage, prev_output_model="./prev/model")
         assert merged.synthetic is not None
         assert merged.synthetic.api_key == "sk-REALKEY"
+
+
+def test_offline_stage_omits_root_only_api_teacher():
+    root = _root_cfg(
+        synthetic={"enabled": True, "teacher_backend": "api", "teacher_model": "teacher", "seed_prompts": ["hi"]},
+        pipeline={"stages": [{"name": "local", "model": {"name_or_path": "org/cached", "offline": True}}]},
+    )
+    merged = merge_pipeline_stage_config(root, root.pipeline.stages[0])
+    assert merged.model.offline and merged.synthetic is None
+    assert root.synthetic.enabled and root.synthetic.teacher_backend == "api"

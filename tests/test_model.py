@@ -293,6 +293,46 @@ class TestWithSlidingWindow:
             max_window_layers=2,
         )
 
+    @pytest.mark.parametrize(
+        "scaling",
+        [
+            {"type": "linear", "factor": 4.0},
+            {"rope_type": "dynamic", "factor": 2.0},
+            {"type": "yarn", "factor": 2.0, "original_max_position_embeddings": 128},
+            {"type": "longrope", "short_factor": [1.0] * 8, "long_factor": [2.0] * 8, "factor": 2.0},
+        ],
+    )
+    def test_qwen2_loads_local_weights_with_documented_scaling(self, tmp_path, scaling):
+        import torch
+        from transformers import AutoModelForCausalLM
+        from transformers.models.auto import auto_factory
+
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(123)
+            original = self._qwen2()
+            AutoModelForCausalLM.from_config(original).save_pretrained(tmp_path)
+            cfg = _cfg(
+                model={"name_or_path": str(tmp_path), "load_in_4bit": False, "offline": True},
+                training={"rope_scaling": scaling, "sliding_window_attention": 16},
+            )
+            with patch("torch.cuda.is_available", return_value=False):
+                kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
+            assert "device_map" not in kwargs
+            assert kwargs["local_files_only"] is True
+            with patch.object(
+                auto_factory, "find_adapter_config_file", wraps=auto_factory.find_adapter_config_file
+            ) as probe:
+                model = AutoModelForCausalLM.from_pretrained(tmp_path, **kwargs)
+            assert probe.call_args.kwargs["local_files_only"] is True
+            params = model.config.rope_parameters
+            assert params["rope_type"] == scaling.get("type", scaling.get("rope_type"))
+            assert params["rope_theta"] == original.rope_parameters["rope_theta"]
+            assert model.config.sliding_window == 16
+            with torch.no_grad():
+                logits = model(input_ids=torch.tensor([[1, 2, 3, 4]])).logits
+            assert tuple(logits.shape) == (1, 4, 64)
+            assert torch.isfinite(logits).all()
+
     def test_qwen2_layer_types_are_rederived_so_the_window_takes_effect(self):
         config = self._qwen2()
         assert set(config.layer_types) == {"full_attention"}
@@ -408,6 +448,20 @@ class TestWithSlidingWindow:
 
 class TestLoadTokenizer:
     """``_load_tokenizer`` ensures a pad_token and routes VLMs to AutoProcessor."""
+
+    def test_offline_forces_cache_only_for_tokenizer_and_config(self):
+        cfg = _cfg(
+            model={"name_or_path": "org/model", "offline": True, "load_in_4bit": False},
+            training={"rope_scaling": {"type": "linear", "rope_type": "linear", "factor": 2.0}},
+        )
+        hf = MagicMock()
+        hf.AutoConfig.from_pretrained.return_value = SimpleNamespace(rope_parameters={"rope_theta": 10000.0})
+        with patch.dict("sys.modules", {"transformers": hf}):
+            model_mod._load_tokenizer(cfg, trust_remote_code=False)
+            kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
+        assert hf.AutoTokenizer.from_pretrained.call_args.kwargs["local_files_only"] is True
+        assert hf.AutoConfig.from_pretrained.call_args.kwargs["local_files_only"] is True
+        assert kwargs["config"].rope_parameters == {"rope_theta": 10000.0, "rope_type": "linear", "factor": 2.0}
 
     def test_pad_token_falls_back_to_eos(self):
         # SimpleNamespace (not MagicMock) so the ``getattr(tok, "tokenizer",
@@ -1082,3 +1136,55 @@ class TestModelCardRevisionSnippet:
         body = open(path, encoding="utf-8").read()
         assert 'from_pretrained("org/model")' in body
         assert "revision=" not in body
+
+
+@pytest.mark.parametrize("count", [1, 2, 7, 9])
+def test_longrope_factors_must_match_checkpoint(tmp_path, count):
+    from forgelm.config import ConfigError
+
+    TestWithSlidingWindow._qwen2().save_pretrained(tmp_path)
+    cfg = _cfg(
+        model={"name_or_path": str(tmp_path), "load_in_4bit": False},
+        training={
+            "rope_scaling": {
+                "type": "longrope",
+                "short_factor": [1.0] * count,
+                "long_factor": [2.0] * count,
+                "factor": 2.0,
+            }
+        },
+    )
+    with pytest.raises(ConfigError, match="requires 8 factors for rotary dimension 16"):
+        model_mod._build_model_kwargs(cfg, False)
+
+
+def test_manual_mistral_window_changes_attention():
+    from pathlib import Path
+
+    import torch
+    import yaml
+    from transformers import MistralConfig, MistralForCausalLM
+
+    for lang in ("en", "tr"):
+        page = (Path(__file__).parents[1] / "docs" / "usermanuals" / lang / "training" / "long-context.md").read_text(
+            encoding="utf-8"
+        )
+        example = yaml.safe_load(page.split("```yaml\n", 1)[1].split("```", 1)[0])
+        assert example["model"]["name_or_path"] == "mistralai/Mistral-7B-Instruct-v0.1"
+        assert example["training"]["sliding_window_attention"] == 2048
+    cfg = MistralConfig(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        intermediate_size=64,
+        sliding_window=4096,
+    )
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed(55)
+        full = MistralForCausalLM(cfg).eval()
+        windowed = MistralForCausalLM(model_mod._with_sliding_window(MistralConfig.from_dict(cfg.to_dict()), 4)).eval()
+        windowed.load_state_dict(full.state_dict())
+        ids = torch.arange(1, 12).unsqueeze(0)
+        assert not torch.allclose(full(input_ids=ids).logits[:, -1], windowed(input_ids=ids).logits[:, -1])

@@ -371,3 +371,14 @@ class TestGeneratedConfigValidates:
         cfg = load_config(str(result.config_path))
         assert cfg.model.name_or_path == result.chosen_model
         assert cfg.training.trainer_type == TEMPLATES[name].trainer_type
+
+
+def test_medical_demo_leaves_gates_opt_in(tmp_path):
+    from forgelm.config import load_config
+
+    result = run_quickstart(
+        "medical-qa-tr", output_path=str(tmp_path / "demo.yaml"), dry_run=True, available_vram_gb=24
+    )
+    cfg = load_config(str(result.config_path))
+    assert cfg.evaluation is None and cfg.risk_assessment is None and cfg.compliance is None
+    assert set(yaml.safe_load(result.config_path.read_text())) == {"model", "data", "training", "lora"}

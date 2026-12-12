@@ -76,6 +76,8 @@ def _build_result_json_envelope(result) -> dict:
     # producer set one, the envelope says so explicitly instead of omitting
     # the key and looking identical to the old bug.
     if result.success is False:
+        if getattr(result, "retention_blocked", False) is True:
+            output["retention_blocked"] = True
         if getattr(result, "evaluation_incomplete", False) is True:
             output["evaluation_incomplete"] = True
         output["error"] = getattr(result, "error", None) or (

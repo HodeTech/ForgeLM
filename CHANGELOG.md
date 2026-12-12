@@ -22,6 +22,17 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Offline training skips webhooks and rejects API teachers, API judges, W&B and MLflow before dispatch.
+  Cached snapshots and prepared datasets apply to individual offline stages and benchmark tasks.
+  Approval notifications use the selected candidate’s own report.
+  The privacy page explains the CLI telemetry default and the library opt-out (#74, #95).
+- Training checks configured retention horizons and audits counts. `warn_on_excess` warns and
+  `block_on_excess` stops training with exit `3`. Only the audit log ages from the first event across runs.
+  A retention veto produces no evaluation evidence. Neither deletes files. Both wizards describe these modes (#92, #98).
+- FSDP training explicitly selects FSDP2 with Accelerate 1.10.1 or newer, maps sharding and wrapping options,
+  and warns on explicit legacy backward prefetch. Published adapters retain RoPE and sliding-window overrides.
+  LongRoPE checks factor counts against the checkpoint (#103, #104, #107).
+- Clarified chat screening, the scope of the medical QA demo and webhook delivery through Teams and Discord relays (#91, #97, #112).
 - Benchmark gates check the leaf tasks selected by harness tags or task YAML files. Failed `--stage` retries keep previously published model paths, including custom publication directories with `staging` in their name.
   When the auto-revert audit record cannot be written, ForgeLM retains the candidate and attempts to record the failed run.
 - Benchmark means exclude aggregate group rows. DeepSpeed training uses explicit loss baselines and still enforces absolute loss ceilings.
@@ -38,7 +49,7 @@ All notable changes to ForgeLM are documented here.
   config reference show the complete OpenAI-compatible endpoint URL (#122, #123, #124, #149).
 - A configured loss gate records an unmeasured verdict and its reason when validation loss is missing.
   GRPO configurations with loss thresholds also warn at load time (#117).
-- The Python result types expose additional evaluation status fields. The library API contract is 1.3.0.
+- The Python result types expose additional evaluation status fields and `TrainResult.retention_blocked`. The library API contract is 1.3.0.
 - Training evaluates a run-specific candidate before publishing it. Incomplete evaluation keeps the new weights
   at `staging_path` and preserves the previously published weights and integrity manifest. Pipeline preflight
   errors render structured output in JSON mode (F-PR1079-A1-01, F-PR1079-A1-03).

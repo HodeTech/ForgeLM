@@ -1373,7 +1373,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Offline mode: set the Hugging Face offline variables so Hub, transformers and datasets make no network calls. Models and datasets must be available locally. Does not stop webhooks, judge or synthetic-data API clients, or experiment trackers.",
+        help="Use the local Hugging Face cache. Training suppresses webhooks and rejects API judges, API teachers, W&B and MLflow.",
     )
     mode_group.add_argument(
         "--benchmark-only",

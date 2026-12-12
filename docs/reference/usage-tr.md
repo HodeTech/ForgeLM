@@ -60,7 +60,8 @@ forgelm --config my_config.yaml --log-level DEBUG      # Log seviyesi ayarla
 ```bash
 forgelm --config my_config.yaml --resume               # Son checkpoint'ten devam
 forgelm --config my_config.yaml --resume ./checkpoints/checkpoint-500
-forgelm --config my_config.yaml --offline              # İzole mod (HF Hub yok)
+# Çevrimdışı eğitim webhook gönderimini atlar ve API öğretmenini, API hakemini, wandb ve mlflow seçeneklerini reddeder.
+forgelm --config my_config.yaml --offline
 ```
 
 ### Çok Aşamalı Pipeline'lar (Faz 14, v0.7.0)
@@ -268,7 +269,7 @@ forgelm --config my_config.yaml --compliance-export ./audit/       # Uyumluluk b
 | `0` | Başarı | Modeli deploy et |
 | `1` | Config hatası | YAML'ı düzelt |
 | `2` | Eğitim hatası | GPU/bellek/bağımlılıkları kontrol et |
-| `3` | Değerlendirme hatası | Model eşiğin altında |
+| `3` | Denetim başarısız | Değerlendirme sonuçlarını veya `retention.enforce: block_on_excess` ile süreyi aşan dosyaları inceleyin. |
 | `4` | Onay bekleniyor | İnsan incelemesi gerekli (`require_human_approval: true`) |
 | `5` | Wizard iptal edildi | `forgelm --wizard` YAML üretmeden çıktı (Ctrl-C, non-tty reddi, kaydetmeyi reddetme) — `0`'dan ayrı ki CI "wizard tamamlandı" ile "wizard hiçbir şey yazmadı" arasını ayırt edebilsin |
 | `6` | Bütünlük arızası | Yalnızca `verify-audit` / `verify-annex-iv` / `verify-gguf` / `verify-integrity`: hedef artefakt başarıyla okundu ve hash/zincir/manifest kontrolü başarısız oldu — operatör hatası değil, güvenlik olayı. Aynı subcommand'larda bir çağıran/girdi hatası (bozuk yol, geçersiz girdi) hâlâ `1` ile çıkar |

@@ -162,3 +162,22 @@ def _isolate_wizard_state(request, tmp_path_factory, monkeypatch):
         return
     isolated = tmp_path_factory.mktemp("wizard_xdg_isolated")
     monkeypatch.setenv("XDG_CACHE_HOME", str(isolated))
+
+
+@pytest.fixture
+def hf_http_guard():
+    """Count attempts even if a Hub or Datasets client catches the failure."""
+    from contextlib import ExitStack, contextmanager
+    from importlib.util import find_spec
+    from unittest.mock import MagicMock, patch
+
+    @contextmanager
+    def guard():
+        send = MagicMock(side_effect=AssertionError("unexpected HTTP"))
+        with ExitStack() as stack:
+            for client in ("httpx.Client", "httpx2.Client", "requests.Session"):
+                if find_spec(client.split(".")[0]) is not None:
+                    stack.enter_context(patch(f"{client}.send", send))
+            yield send
+
+    return guard

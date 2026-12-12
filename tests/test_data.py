@@ -650,3 +650,88 @@ class TestLoadSingleDatasetPinsRevision:
         assert data_mod._load_single_dataset(str(d)) == "sentinel-dataset"
         assert seen == [{"path": str(d), "revision": None}]
         assert resolved == [], "a local directory has no Hub revision to resolve"
+
+
+@pytest.mark.parametrize("stage_only", [False, True])
+def test_offline_real_dataset_cache_does_not_contact_hub(
+    tmp_path, monkeypatch, minimal_config, stage_only, hf_http_guard
+):
+    from types import SimpleNamespace
+
+    import datasets
+    from huggingface_hub import constants
+
+    from forgelm.config import ForgeConfig, merge_pipeline_stage_config
+
+    for key in data_mod._HF_OFFLINE_ENV_VARS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(datasets.config, "HF_HUB_OFFLINE", False)
+    from forgelm.cli.subcommands import _cache
+
+    home = tmp_path / "airgap-bundle" / "huggingface"
+    monkeypatch.setenv("HF_HOME", str(home))
+    monkeypatch.delenv("HF_DATASETS_CACHE", raising=False)
+    dataset_cache = _cache._resolve_datasets_cache_dir(str(home / "datasets"))
+    assert _cache._resolve_env_datasets_cache_dir() == dataset_cache
+    monkeypatch.setattr(datasets.config, "HF_DATASETS_CACHE", home / "datasets")
+    model = {"name_or_path": "org/local", "offline": True}
+    raw = minimal_config(data={"dataset_name_or_path": "org/corpus"})
+    if stage_only:
+        raw["pipeline"] = {"stages": [{"name": "local", "model": model}]}
+        root = ForgeConfig(**raw)
+        assert not root.model.offline
+        config = merge_pipeline_stage_config(root, root.pipeline.stages[0])
+    else:
+        raw["model"] = model
+        config = ForgeConfig(**raw)
+    tokenizer = SimpleNamespace(eos_token="")
+    with hf_http_guard() as send:
+        with pytest.raises((ConnectionError, FileNotFoundError, OSError), match="org/corpus"):
+            data_mod.prepare_dataset(config, tokenizer)
+        assert not constants.HF_HUB_OFFLINE and not datasets.config.HF_HUB_OFFLINE
+        # Seed an Arrow cache using the installed Datasets writer.
+        source = tmp_path / "rows.jsonl"
+        source.write_text('{"text":"cached"}\n' * 20)
+        local = data_mod._load_single_dataset(str(source), offline=True)
+        import shutil
+        from pathlib import Path
+
+        cache = home / "datasets" / "org___corpus" / "default" / "0.0.0" / ("a" * 40)
+        shutil.copytree(Path(local["train"].cache_files[0]["filename"]).parent, cache)
+        for file in cache.glob("json-*.arrow"):
+            file.rename(cache / file.name.replace("json-", "corpus-"))
+        result = data_mod.prepare_dataset(config, tokenizer)
+        assert result["train"][0]["text"] == "cached"
+        send.assert_not_called()
+    assert not constants.HF_HUB_OFFLINE and not datasets.config.HF_HUB_OFFLINE
+
+
+def test_online_hf_reader_waits_for_nested_offline_scope(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    import datasets
+    from huggingface_hub import constants
+
+    from forgelm._offline import _hf_cache_scope
+
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(datasets.config, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(datasets.config, "HF_DATASETS_OFFLINE", False)
+    started = Event()
+
+    def online():
+        started.set()
+        with _hf_cache_scope(False):
+            return constants.HF_HUB_OFFLINE, datasets.config.HF_HUB_OFFLINE, datasets.config.HF_DATASETS_OFFLINE
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with _hf_cache_scope(True):
+            with _hf_cache_scope(True):
+                assert constants.HF_HUB_OFFLINE
+            assert datasets.config.HF_HUB_OFFLINE and datasets.config.HF_DATASETS_OFFLINE
+            other = pool.submit(online)
+            assert started.wait(timeout=5)
+            assert not other.done()
+        assert other.result(timeout=5) == (False, False, False)

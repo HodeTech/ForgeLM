@@ -424,6 +424,21 @@ class TestAuditChainIntegrity:
 
 
 class TestCheckPolicy:
+    def test_check_policy_scan_error_is_not_an_empty_report(self, tmp_path, capsys):
+        from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
+        from forgelm.cli.subcommands._purge import _run_purge_cmd
+
+        config = tmp_path / "policy.yaml"
+        config.write_text("retention: {}")
+        (tmp_path / "audit_log.jsonl").write_bytes(b"\xff")
+        args = _build_args(check_policy=True, config=str(config), output_dir=str(tmp_path))
+        with pytest.raises(SystemExit) as exc:
+            _run_purge_cmd(args, output_format="json")
+        assert exc.value.code == EXIT_TRAINING_ERROR
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["success"] is False and "UnicodeDecodeError" in payload["error"]
+        assert "count" not in payload
+
     def test_check_policy_with_no_retention_block_returns_zero_with_note(self, tmp_path: Path, capsys) -> None:
         from forgelm.cli.subcommands._purge import _run_purge_cmd
 
@@ -453,7 +468,7 @@ data:
         assert payload["violations"] == []
 
     def test_check_policy_reports_overstayed_artefact(self, tmp_path: Path, capsys, monkeypatch) -> None:
-        from forgelm.cli.subcommands._purge import _scan_retention_violations
+        from forgelm._retention import _scan_retention_violations
         from forgelm.config import RetentionConfig
 
         # Synthetic overstayed artefact: ephemeral horizon = 30 days,
@@ -984,7 +999,7 @@ class TestArtefactPrefixMatcher:
 class TestAuditAgeLookup:
     """F-21-T-02: the per-`run_id` audit-age lookup added in Round-5
     (F-W2B-PURGE) must discriminate ages across runs, fall back to
-    genesis (not mtime) for orphaned staging dirs, and honour the
+    mtime for orphaned staging dirs, and honour the
     append-only first-write invariant for retried run_ids."""
 
     def _write_audit_log(self, path: Path, events: list[dict]) -> None:
@@ -994,7 +1009,7 @@ class TestAuditAgeLookup:
                 fh.write(json.dumps(ev) + "\n")
 
     def test_per_run_age_discriminates_across_run_ids(self, tmp_path: Path) -> None:
-        from forgelm.cli.subcommands._purge import _build_audit_age_lookup
+        from forgelm._retention import _build_audit_age_lookup
 
         # Two runs, ten days apart.
         ten_days_ago = "2026-04-15T00:00:00Z"
@@ -1018,8 +1033,8 @@ class TestAuditAgeLookup:
         # Genesis age tracks the *first* event (fg-old's, ten days ago).
         assert ages[None] == ages["fg-old"]
 
-    def test_orphaned_staging_falls_back_to_genesis_not_mtime(self, tmp_path: Path) -> None:
-        from forgelm.cli.subcommands._purge import _build_audit_age_lookup, _resolve_artefact_age
+    def test_orphaned_staging_uses_own_mtime(self, tmp_path: Path) -> None:
+        from forgelm._retention import _build_audit_age_lookup, _resolve_artefact_age
 
         log = tmp_path / "audit_log.jsonl"
         self._write_audit_log(
@@ -1030,16 +1045,15 @@ class TestAuditAgeLookup:
 
         now = datetime(2026, 4, 25, tzinfo=timezone.utc).timestamp()
         ages = _build_audit_age_lookup(str(log), now)
-        # An orphaned staging dir whose run_id is NOT in the log:
-        # must fall back to genesis (source = "audit"), not to mtime.
         orphan = tmp_path / "final_model.staging.fg-orphan"
         orphan.mkdir()
+        os.utime(orphan, (now - 3600, now - 3600))
         age, source = _resolve_artefact_age(str(orphan), ages, "fg-orphan", now)
-        assert source == "audit", "orphaned run_id must fall back to genesis (audit), not mtime"
-        assert age == ages[None]
+        assert source == "mtime"
+        assert age == 3600
 
     def test_retried_run_id_honours_first_timestamp(self, tmp_path: Path) -> None:
-        from forgelm.cli.subcommands._purge import _build_audit_age_lookup
+        from forgelm._retention import _build_audit_age_lookup
 
         log = tmp_path / "audit_log.jsonl"
         self._write_audit_log(
@@ -2010,8 +2024,8 @@ class TestMemorisationArtefactDetection:
     ) -> None:
         """One staging name, three consumers: if any of them drifts from ``<final_model_dir>.staging.<run_id>``
         (what ``ForgeTrainer`` writes) a run's staging directory is reported by one and invisible to another."""
+        from forgelm._retention import _discover_per_run_staging_horizons
         from forgelm.cli.subcommands._purge import (
-            _discover_per_run_staging_horizons,
             _scan_memorisation_artefacts,
             _staging_targets_for_run,
         )
@@ -2153,7 +2167,7 @@ class TestRetentionReportFollowsTheConfig:
 
     def test_checkpoints_are_outside_every_retention_horizon(self, tmp_path: Path) -> None:
         """No ``retention:`` field covers ``checkpoint-*``; the docs say so and this pins it."""
-        from forgelm.cli.subcommands._purge import _scan_retention_violations
+        from forgelm._retention import _scan_retention_violations
         from forgelm.config import RetentionConfig
 
         checkpoint = tmp_path / "checkpoint-1"

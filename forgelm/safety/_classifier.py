@@ -7,6 +7,7 @@ the load fails or is refused.
 """
 
 import logging
+import os
 from typing import Any, Optional, Tuple
 
 logger = logging.getLogger("forgelm.safety")
@@ -209,7 +210,23 @@ def _emit_classifier_load_failed_audit(audit_logger: Any, classifier_path: str, 
         logger.warning("Failed to emit classifier_load_failed audit event: %s", audit_exc)
 
 
-def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None) -> Any:
+def _guard_sources(path: str, pin: Optional[str], offline: bool) -> Tuple[str, Optional[str], Optional[str]]:
+    """Resolve a guard and, for PEFT, its independently versioned base."""
+    from ..model import _checkpoint_path
+
+    source = _checkpoint_path(path, pin, offline=offline)
+    if not offline or not os.path.isfile(os.path.join(source, "adapter_config.json")):
+        return source, pin, None
+    from peft import PeftConfig
+
+    adapter = PeftConfig.from_pretrained(source, local_files_only=True)
+    base = _checkpoint_path(adapter.base_model_name_or_path, adapter.revision, offline=True)
+    return base, adapter.revision, source
+
+
+def _load_safety_classifier(
+    classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None, offline: bool = False
+) -> Any:
     """Load the HF text-classification pipeline; emit Article 15 audit on failure.
 
     Returns the classifier or raises a ``RuntimeError`` whose message is
@@ -223,7 +240,13 @@ def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_
     """
     from transformers import pipeline
 
-    from ..model import ROLE_SAFETY_CLASSIFIER, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
+    from ..model import (
+        ROLE_SAFETY_CLASSIFIER,
+        _model_cache_kwargs,
+        _offline_load_kwargs,
+        prepare_revision_pin,
+        record_loaded_revision,
+    )
 
     try:
         # Reject known generation-only guards before the multi-GB download, so a
@@ -231,27 +254,52 @@ def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_
         # pre-flight) still fails fast — and the audit event below still fires.
         _reject_generation_only_classifier(classifier_path)
         pin, revision_record = prepare_revision_pin(
-            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision
+            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision, offline=offline
         )
-        offline_kwargs = _offline_load_kwargs()
-        extra_kwargs = {}
-        if offline_kwargs:
-            from transformers import AutoConfig
+        offline_kwargs = _offline_load_kwargs(offline)
+        source, revision, adapter = _guard_sources(classifier_path, pin, bool(offline_kwargs))
+        if adapter:
+            from peft import PeftModel
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-            # Supply the cache-only config so pipeline skips its adapter probe.
-            extra_kwargs["config"] = AutoConfig.from_pretrained(
-                classifier_path, trust_remote_code=False, revision=pin, **offline_kwargs
+            from ..inference import _pick_tokenizer_source
+
+            base = AutoModelForSequenceClassification.from_pretrained(
+                source,
+                revision=revision,
+                trust_remote_code=False,
+                device_map="auto",
+                **_model_cache_kwargs(offline_kwargs, revision),
             )
-            extra_kwargs["model_kwargs"] = {"adapter_kwargs": offline_kwargs}
-        classifier = pipeline(
-            "text-classification",
-            model=classifier_path,
-            device_map="auto",
-            trust_remote_code=False,
-            revision=pin,
-            **offline_kwargs,
-            **extra_kwargs,
-        )
+            model = PeftModel.from_pretrained(base, adapter, **offline_kwargs)
+            tokenizer_source = _pick_tokenizer_source(source, adapter)
+            tokenizer = AutoTokenizer.from_pretrained(
+                tokenizer_source,
+                trust_remote_code=False,
+                revision=pin if tokenizer_source == adapter else revision,
+                **offline_kwargs,
+            )
+            classifier = pipeline("text-classification", model=model, tokenizer=tokenizer, trust_remote_code=False)
+        else:
+            extra_kwargs = {}
+            if offline_kwargs:
+                from transformers import AutoConfig
+
+                extra_kwargs["config"] = AutoConfig.from_pretrained(
+                    source, trust_remote_code=False, revision=revision, **offline_kwargs
+                )
+                extra_kwargs["model_kwargs"] = {
+                    "adapter_kwargs": _model_cache_kwargs(offline_kwargs, revision)["adapter_kwargs"]
+                }
+            classifier = pipeline(
+                "text-classification",
+                model=source,
+                device_map="auto",
+                trust_remote_code=False,
+                revision=revision,
+                **offline_kwargs,
+                **extra_kwargs,
+            )
         _reject_uninitialized_classifier_head(classifier, classifier_path)
         record_loaded_revision(revision_record)
         return classifier
@@ -282,7 +330,7 @@ def _resolve_classifier_mode(classifier_mode: str, classifier_path: str) -> str:
 
 
 def _load_generative_guard(
-    classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None
+    classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None, offline: bool = False
 ) -> Tuple[Any, Any]:
     """Load a generative Llama-Guard checkpoint (``AutoModelForCausalLM`` + tokenizer).
 
@@ -299,31 +347,46 @@ def _load_generative_guard(
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from ..model import ROLE_SAFETY_CLASSIFIER, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
+    from ..model import (
+        ROLE_SAFETY_CLASSIFIER,
+        _model_cache_kwargs,
+        _offline_load_kwargs,
+        prepare_revision_pin,
+        record_loaded_revision,
+    )
 
     try:
         pin, revision_record = prepare_revision_pin(
-            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision
+            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision, offline=offline
         )
-        offline_kwargs = _offline_load_kwargs()
-        model_kwargs = {"adapter_kwargs": offline_kwargs} if offline_kwargs else {}
+        offline_kwargs = _offline_load_kwargs(offline)
+        from ..inference import _pick_tokenizer_source
+
+        source, revision, adapter = _guard_sources(classifier_path, pin, bool(offline_kwargs))
+        tokenizer_source = _pick_tokenizer_source(source, adapter)
         tokenizer = AutoTokenizer.from_pretrained(
-            classifier_path, trust_remote_code=False, revision=pin, **offline_kwargs
+            tokenizer_source,
+            trust_remote_code=False,
+            revision=pin if tokenizer_source == adapter else revision,
+            **offline_kwargs,
         )
         # Pre-flight before the multi-GB weight download: a tokenizer with no
         # chat template can never produce a parsable verdict, and the resulting
         # all-unsafe run is indistinguishable from a genuinely unsafe model.
         _reject_guard_without_chat_template(tokenizer, classifier_path)
         model = AutoModelForCausalLM.from_pretrained(
-            classifier_path,
+            source,
             # ``dtype`` is the transformers-5 name for the former ``torch_dtype``.
             dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
             device_map="auto" if torch.cuda.is_available() else None,
             trust_remote_code=False,
-            revision=pin,
-            **offline_kwargs,
-            **model_kwargs,
+            revision=revision,
+            **_model_cache_kwargs(offline_kwargs, revision),
         )
+        if adapter:
+            from peft import PeftModel
+
+            model = PeftModel.from_pretrained(model, adapter, **offline_kwargs)
         model.eval()
         record_loaded_revision(revision_record)
         return model, tokenizer

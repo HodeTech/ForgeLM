@@ -5,7 +5,7 @@ description: report_to ayarı üzerinden W&B, MLflow ve TensorBoard entegrasyonu
 
 # Deney Takibi
 
-ForgeLM deney takibini yeniden icat etmez — ekibinizin zaten kullandığı şeye `training.report_to` alanı üzerinden entegre olur. Desteklenen backend'ler: `tensorboard`, `wandb`, `mlflow` ve `none` (`forgelm/config.py` içindeki `TrainingConfig.report_to` üzerindeki dört `Literal` değeri).
+`training.report_to` için `tensorboard` (varsayılan), `wandb`, `mlflow` veya `none` seçin.
 
 ## Hızlı örnek
 
@@ -16,7 +16,7 @@ training:
   run_name: "customer-support-v1.2.0"    # opsiyonel; None ise otomatik üretilir
 ```
 
-ForgeLM, konfigüre edilen backend'e loss, learning rate, eval metrikleri ve benchmark puanları akıtır. **Per-backend nested config blokları (örn. `training.wandb: { project: ... }`) şemanın parçası değildir** — her backend'in connection / authentication / project / artifact davranışı kendi well-known environment variable'ları üzerinden konfigüre edilir (HF Transformers `Trainer`'ının izlediği framework yöntemi). ForgeLM tarafındaki tek knob'lar `training.report_to` (hangi backend) ve `training.run_name`'dir.
+Trainer geri çağrıları metrikleri kayıt ve değerlendirme aralıklarında iletir. Metrik adlarını ve sıklığını takip sisteminden doğrulayın.
 
 ## Desteklenen backend'ler
 
@@ -32,9 +32,9 @@ Konfigürasyon environment variable'ları üzerinden (nested YAML bloğu yok):
 - `WANDB_API_KEY` — auth token'ı (ya da eğitim host'unda bir kez `wandb login` çalıştırın).
 - `WANDB_PROJECT` — proje adı.
 - `WANDB_ENTITY` — takım / org slug'ı.
-- `WANDB_LOG_MODEL` — checkpoint'leri W&B artefakt olarak yüklemek için `true`.
+- `WANDB_LOG_MODEL` — ara kayıtları yüklemek için `checkpoint`, son model için `end` kullanın.
 
-W&B `[tracking]` extra'sını gerektirir: `pip install 'forgelm[tracking]'`.
+`pip install 'forgelm[tracking]'` ile kurun. Çevrimiçi eğitimde `WANDB_MODE=offline`, W&B kayıtlarını daha sonra eşitlemek üzere yerelde tutar.
 
 ### MLflow
 
@@ -49,7 +49,9 @@ Konfigürasyon environment variable'ları üzerinden:
 - `MLFLOW_EXPERIMENT_NAME` — deney adı.
 - `MLFLOW_TRACKING_USERNAME` / `MLFLOW_TRACKING_PASSWORD` (ya da `MLFLOW_TRACKING_TOKEN`).
 
-MLflow `[tracking]` extra'sını gerektirir.
+`pip install 'forgelm[tracking-mlflow]'` ile kurun. Yerel veritabanı için örneğin `sqlite:///mlflow.db` veya takip sunucusunun URL'sini açıkça belirtin. [MLflow 3.7 ve sonrası](https://mlflow.org/docs/latest/self-hosting/) yeni depolarda varsayılan olarak SQLite kullanır. ForgeLM veritabanını yönetmez veya MLflow sunucusu başlatmaz.
+
+[MLflow kullanım takibi](https://mlflow.org/docs/latest/community/usage-tracking/) 3.2 sürümünden itibaren ayrı ayarlara sahiptir. İstemciyi ve sunucuyu başlatmadan önce `MLFLOW_DISABLE_TELEMETRY=true` veya `DO_NOT_TRACK=true` ayarlayın. Hugging Face ayarı yalnızca Hugging Face istemcilerini kapsar.
 
 ### TensorBoard
 
@@ -58,25 +60,11 @@ training:
   report_to: "tensorboard"
 ```
 
-Varsayılan. Log dosyaları `<training.output_dir>/runs/`'e iner. Dış servis gerekmez ama TensorBoard entegrasyonu için `tensorboard` (PyTorch ≥ 1.4 ile) veya `tensorboardX` ayrıca kurulmalıdır — HF Transformers ikisinden birini import-time'da arar (`transformers.integrations.is_tensorboard_available`) ve hiçbiri yoksa `TensorBoardCallback` requires tensorboard to be installed yüksek sesle başarısız olur.
+TensorBoard temel bağımlılıklar arasındadır ve günlükleri yerelde tutar.
 
-### Birden çok backend'e akıtma
+### Çevrimdışı eğitim
 
-`training.report_to` tek-Literal değerdir, list değil. Aynı koşumda birden çok backend'e akıtmak için ForgeLM'in `--report-to` CLI override'ını kullanın; `transformers.TrainingArguments.report_to`'nun list-değer kabul eden constructor argümanına denk gelir. (`TRAINER_REPORT_TO` env var'ı HF Transformers konvansiyonu **değildir** ve ForgeLM tarafından da tanınmaz — yalnızca constructor / CLI override yolları desteklenir.) Tek-Literal config alanı bir kanonik backend'i pin'leyen güvenli varsayılandır.
-
-## Loglanan şeyler
-
-| Metrik | Ne zaman |
-|---|---|
-| `train/loss` | Her adım |
-| `train/lr` | Her adım |
-| `train/grad_norm` | Her adım (HF Trainer her zaman loglar) |
-| `eval/loss` | Her eval aralığı |
-| `benchmark/<görev>` | Koşu başına bir kez (eval sonrası) |
-| `safety/<kategori>/max` | Koşu başına bir kez (güvenlik eval sonrası) |
-| `safety/<kategori>/mean` | Koşu başına bir kez |
-| `system/gpu_utilization` | Her 30 s'de örneklenir |
-| `system/vram_used_gb` | Her 30 s'de örneklenir |
+`--offline` veya `model.offline: true` ile eğitimde webhook gönderimi atlanır. Etkin API hakemi, API öğretmeni, W&B veya MLflow seçilirse komut `1` koduyla çıkar. Kök ayar tüm pipeline aşamaları için geçerlidir. Takip sistemi yerel depolama kullansa bile `none` veya `tensorboard` seçin.
 
 ## Koşu adlandırma
 
@@ -105,45 +93,20 @@ ForgeLM `training.wandb:` veya `training.mlflow:` sub-bloğu **sunmaz**. Artifac
 
 ## Koşu karşılaştırma
 
-Her backend'in UI'sı karşılaştırmayı doğal şekilde halleder — karşılaştırılabilir koşular `run_name` öneki, etiketler ve config hash paylaşır. Yerleşik CLI özeti yolda:
-
-> Not: `forgelm compare-runs` subcommand'ı gelecekteki bir Pro CLI sürümü için planlanmıştır ([GitHub'daki Phase 13 yol haritası](https://github.com/HodeTech/ForgeLM/blob/main/docs/roadmap.md)). Bugün aynı karşılaştırma tracking backend'inizin UI'sı (W&B / MLflow / Comet) veya her koşunun JSON envelope'una karşı küçük bir `jq` ile koşturulur.
-
-Bugünkü çalışan akış (W&B / MLflow / Comet UI canonical yüzey; aşağıdaki ad-hoc CLI karşılaştırma için `jq` kısayolu):
-
-```shell
-$ for v in v1.0 v1.1 v1.2; do
-    jq --arg v "$v" '{run: $v, hellaswag: .benchmark.hellaswag, truthfulqa: .benchmark.truthfulqa, S5_max: .safety.S5}' \
-       runs/$v/eval.json
-  done
-```
-
-Özel `forgelm compare-runs` UX'i (planlanan, BUGÜN runnable DEĞİL):
-
-```text
-# preview (planlanan Pro CLI — şu anda runnable değil)
-forgelm compare-runs runs/v1.0 runs/v1.1 runs/v1.2
-                  v1.0    v1.1    v1.2
-hellaswag        0.612   0.617   0.621
-truthfulqa       0.480   0.482   0.475   ↓
-S5_max           0.041   0.038   0.082   ↑↑
-loss             1.43    1.39    1.35
-```
-
-Oklar otomatik türetilir: anlamlı iyileşme yeşil, regresyon kırmızı.
+W&B, MLflow veya TensorBoard üzerinde koşuları adlarına göre karşılaştırın. Trainer tarafından aktarılmayan metrikler için değerlendirme sonuçlarını ayrıca saklayın.
 
 ## Sık hatalar
 
 :::warn
-**API key'leri hardcoded yapmak.** W&B / MLflow / Comet key'lerini doğrudan YAML'a koymayın. Her zaman `${ENV_VAR}` interpolasyonu kullanın. Sırların dump'lanmış config'e dahil olmadığını teyit etmek için `audit_log.jsonl`'a bakın.
+W&B ve MLflow kimlik bilgilerini istemcinin ortam değişkenleriyle sağlayın. YAML dosyasına yazmayın.
 :::
 
 :::warn
-**Erişilemeyen backend'lere raporlama.** `wandb.ai` çalışmıyorsa veya firewall'unuz engelliyorsa ForgeLM uyarı bırakır ama eğitimi başarısız etmez. Uyarıları izleyin; aksi halde hiçbir şeyin loglanmadığını kaçırabilirsiniz.
+Erişilemeyen takip sistemi eğitimi kesintiye uğratabilir. Koşudan önce bağlantıyı denetleyin.
 :::
 
 :::tip
-**Birden çok backend paralel kullanın.** Bir koşu sırasında lokal debugging için TensorBoard, sonradan ekipler-arası işbirliği için W&B. İkisini de konfigüre edin — ekstra maliyet yok.
+`training.report_to` tek hedef kabul eder. Metrikleri diğer servislere iletmek için seçtiğiniz takip sistemini kullanın.
 :::
 
 ## Bkz.

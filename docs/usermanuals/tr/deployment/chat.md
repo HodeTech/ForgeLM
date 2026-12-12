@@ -7,6 +7,8 @@ description: Akışlı REPL'de fine-tuned modelinizi sınayın.
 
 `forgelm chat` herhangi bir checkpoint'e karşı akışlı REPL açar — yerel, birleştirilmiş veya LoRA-adapter. Fine-tuning'in istediğiniz modeli üretip üretmediğini doğrulamanın en hızlı yolu.
 
+Sohbet, eğitim YAML dosyasını okumaz ve yanıtları tek tek taramaz. Modeli [`forgelm safety-eval`](#/evaluation/safety) ile ayrıca değerlendirin.
+
 ## Hızlı örnek
 
 ```shell
@@ -84,17 +86,7 @@ seçtiğinde sabitler. Konumsal argüman olarak yerel bir adaptör dizini ile
 
 ## Güvenlik routing'i
 
-> Not: `forgelm chat` üzerinde yerleşik `--safety` bayrağı gelecekteki bir Pro CLI sürümü için planlanmıştır ([GitHub'daki Phase 13 yol haritası](https://github.com/HodeTech/ForgeLM/blob/main/docs/roadmap.md)). Mevcut sürüm chat REPL'inde her-tur güvenlik taramasını **desteklemez**: `forgelm chat`'in `--safety` bayrağı yoktur ve hiçbir YAML config okumaz (chat subcommand parser'ında doğrulanabilir, `forgelm/cli/_parser.py`). `evaluation.safety.enabled: true` config bloğu yalnızca eğitim pipeline'ının auto-revert güvenlik kapısı (`forgelm/trainer.py`) ve bağımsız `forgelm safety-eval` subcommand'ı tarafından okunur — chat REPL'i tarafından asla. Aşağıdaki snippet planlanan `--safety` UX'in önizlemesidir; bugün runnable bir komut DEĞİLDİR.
-
-Planlanan `--safety` bayrağı altında (yalnız önizleme — yukarıdaki nota bakın) her prompt ve yanıt Llama Guard tarafından taranır:
-
-```text
-> [adversarial prompt]
-[Llama Guard S2 (şiddet içermeyen suç) flagledi — reddediliyor]
-Bunda yardım edemem. Soruyu farklı şekilde sormayı deneyin.
-```
-
-Deployment öncesi modeli jailbreak için sondalarken faydalı. Sıradan sohbette varsayılan kapalı.
+`forgelm chat` komutunda `--safety` seçeneği yoktur. Eğitim yapılandırmasındaki `evaluation.safety`, eğitim sırasında bir dizi sınama istemini değerlendirir. Bu sonuç daha sonraki istemleri veya yanıtları filtrelemez.
 
 ## Multi-turn yönetimi
 
@@ -155,5 +147,5 @@ Birçok prompt'u otomatik sondalarken toplu güvenlik taraması için `forgelm s
 ## Bkz.
 
 - [LLM-as-Judge](#/evaluation/judge) — karşılaştırmayı otomatikleştir.
-- [Llama Guard Güvenliği](#/evaluation/safety) — burada da aynı Llama Guard model kullanılır.
+- [Llama Guard Güvenliği](#/evaluation/safety) — dağıtımdan önce modeli değerlendirin.
 - [Deploy Hedefleri](#/deployment/deploy-targets) — memnun kalınca deploy.

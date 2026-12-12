@@ -139,13 +139,15 @@ PyTorch Fully Sharded Data Parallel (FSDP), DeepSpeed'e alternatif olarak PyTorc
 distributed:
   strategy: "fsdp"
   fsdp_strategy: "full_shard"
-  fsdp_auto_wrap: true                    # transformers 5.10+'ta yok sayılır (FSDP2 transformer katmanlarını hep sarar)
+  fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false                     # Offload parameters AND gradients (between forward/backward) to CPU
-  fsdp_backward_prefetch: "backward_pre"  # transformers 5.10+'ta yok sayılır (FSDP2 prefetch politikası almaz)
+  # fsdp_backward_prefetch is a legacy FSDP1 option
   fsdp_state_dict_type: "FULL_STATE_DICT" # State dict handling
 ```
 
-`fsdp_auto_wrap: false` ve `fsdp_backward_prefetch: backward_post` hâlâ kabul edilir, ancak FSDP2'de hiçbir şeyi değiştirmezler; bu yüzden ikisinden biri varsayılanından farklı ayarlandığında ForgeLM bir uyarı loglar.
+ForgeLM, Accelerate 1.10.1 veya üzeriyle FSDP2 kullanır. `full_shard` ileri geçişten sonra parametreleri
+yeniden böler. `shard_grad_op` geri geçişe kadar parametreleri bir arada tutar. `fsdp_auto_wrap: false`
+ile `NO_WRAP` seçilir. FSDP2 ön getirmeyi kendi yönetir. `fsdp_backward_prefetch` belirtirseniz uyarı alırsınız.
 
 ### FSDP'yi DeepSpeed yerine ne zaman seçmeli
 

@@ -16,8 +16,6 @@ import types
 from contextlib import ExitStack, contextmanager
 from typing import Any, Dict, Iterator, NoReturn, Optional
 
-import yaml
-
 from ..._model_publication import _model_publication_lock as _approval_decision_lock
 from ..._strict_json import dumps_strict
 from .._exit_codes import EXIT_CONFIG_ERROR, EXIT_TRAINING_ERROR
@@ -191,41 +189,34 @@ def _atomic_rename_or_move(src: str, dst: str) -> str:
         return "move"
 
 
-def _load_metrics_from_manifest(output_dir: str) -> dict:
-    """Read final metrics from ``compliance/training_manifest.yaml`` if present."""
-    manifest_path = os.path.join(output_dir, "compliance", "training_manifest.yaml")
-    if not os.path.isfile(manifest_path):
-        return {}
+def _approval_report(candidate: str, run_id: str) -> dict:
+    """Read only the selected candidate. The shared mirror can belong to any run."""
+    path = os.path.join(candidate, "compliance", "compliance_report.json")
     try:
-        with open(manifest_path, "r", encoding="utf-8") as fh:
-            manifest = yaml.safe_load(fh) or {}
-    except (OSError, yaml.YAMLError) as exc:
-        logger.warning("Could not read training manifest at %s: %s", manifest_path, exc)
-        return {}
-    # ``yaml.safe_load`` happily returns a list or scalar at the document root
-    # if a hand-edited or corrupt manifest reshapes the top level; guard the
-    # ``.get`` call so an unexpected root type degrades to empty metrics with a
-    # warning instead of raising AttributeError into the approval dispatcher.
-    if not isinstance(manifest, dict):
+        with open(path, encoding="utf-8") as fh:
+            report = json.load(fh)
+    except (OSError, ValueError) as exc:
         logger.warning(
-            "Unexpected manifest root type %s at %s; expected a YAML mapping.",
-            type(manifest).__name__,
-            manifest_path,
+            "Skipping approval webhook for %s. Cannot read candidate report (%s).", run_id, type(exc).__name__
         )
         return {}
-    metrics = manifest.get("final_metrics", {})
-    return metrics if isinstance(metrics, dict) else {}
+    if not isinstance(report, dict) or report.get("run_id") != run_id:
+        logger.warning("Skipping approval webhook for %s. Candidate report does not match this run.", run_id)
+        return {}
+    return report
 
 
-def _build_approval_notifier(output_dir: str):
-    """Construct a WebhookNotifier from a co-located forgelm config, if any.
+def _load_metrics_from_manifest(report: dict) -> dict:
+    """Match the operator summary while using the same run-bound report as the webhook."""
+    evaluation = report.get("evaluation_results")
+    metrics = evaluation.get("metrics") if isinstance(evaluation, dict) else None
+    if not isinstance(metrics, dict):
+        return {}
+    return {k: round(v, 4) if isinstance(v, float) else v for k, v in metrics.items() if not k.startswith("benchmark/")}
 
-    Approve / reject runs do not require ``--config``; the operator just
-    points at the training output directory. We look for the webhook config
-    inside ``<output_dir>/compliance/compliance_report.json``; if it is not
-    there the notifier returns a no-op ``WebhookNotifier`` whose
-    ``_resolve_url`` yields ``None`` so the gate still completes cleanly.
-    """
+
+def _build_approval_notifier(report: dict):
+    """Use only the webhook settings persisted for this candidate."""
     from ...webhook import WebhookNotifier
 
     class _Carrier:
@@ -239,18 +230,8 @@ def _build_approval_notifier(output_dir: str):
             else:
                 self.webhook = webhook_cfg  # None → _resolve_url returns None cleanly
 
-    config_path = os.path.join(output_dir, "compliance", "compliance_report.json")
-    webhook_cfg = None
-    if os.path.isfile(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as fh:
-                report = json.load(fh)
-            if isinstance(report, dict):
-                raw_cfg = report.get("webhook_config")
-                webhook_cfg = raw_cfg if isinstance(raw_cfg, dict) else None
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.debug("Could not load co-located webhook config from %s: %s", config_path, exc)
-    return WebhookNotifier(_Carrier(webhook_cfg))
+    raw_cfg = report.get("webhook_config")
+    return WebhookNotifier(_Carrier(raw_cfg if isinstance(raw_cfg, dict) else None))
 
 
 def _output_error_and_exit(output_format: str, msg: str, exit_code: int) -> NoReturn:
@@ -578,8 +559,10 @@ def _run_approve_cmd(args, output_format: str) -> None:
 
         _mirror_published_compliance(output_dir, final_path)
 
-    metrics = _cli_facade._load_metrics_from_manifest(output_dir)
-    notifier = _cli_facade._build_approval_notifier(output_dir)
+        report = _approval_report(final_path, run_id)
+
+    metrics = _cli_facade._load_metrics_from_manifest(report)
+    notifier = _cli_facade._build_approval_notifier(report)
     run_name = os.path.basename(os.path.normpath(output_dir)) or "approved"
     # Best-effort: the model is already promoted and the granted event already
     # committed.  A webhook is a notification, not a gate — a notifier failure
@@ -677,7 +660,9 @@ def _run_reject_cmd(args, output_format: str) -> None:
                 EXIT_TRAINING_ERROR,
             )
 
-    notifier = _cli_facade._build_approval_notifier(output_dir)
+        report = _approval_report(staging_path, run_id)
+
+    notifier = _cli_facade._build_approval_notifier(report)
     run_name = os.path.basename(os.path.normpath(output_dir)) or "rejected"
     reason = f"{_EVT_HUMAN_APPROVAL_REJECTED}: {args.comment}" if args.comment else _EVT_HUMAN_APPROVAL_REJECTED
     # Best-effort (see approve handler): the rejection is already recorded in the

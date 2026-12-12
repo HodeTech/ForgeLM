@@ -72,7 +72,7 @@ The four artefact kinds the operator can act on in-tool: `corpus_rows`, `staging
 
 Article 5(1)(e) requires personal data to be kept "no longer than is necessary".  ForgeLM ships a config block so the operator can declare their retention horizon and the tool can warn / refuse runs that violate it.
 
-> **As shipped:** the horizons are only *reported* by `forgelm purge --check-policy` (read-only; exits 0 however many it finds).  `retention.enforce` is reserved: no command acts on it (the training CLI only logs a warning when it is set), so nothing warns, refuses or deletes on age.  Ages come from the audit log first (the run's first event, else the log's first event) and fall back to `mtime`.  Read the warn / refuse and `mtime` passages below as the original design; §12 lists the deviations.
+> Training checks enabled horizons. `purge --check-policy` remains read-only and exits 0 on a successful scan.
 
 ### 3.1 Prior-state acknowledgement (audited 2026-05-02)
 
@@ -116,37 +116,26 @@ class RetentionConfig(BaseModel):
     # operator running a multi-week review cycle should bump this.
     staging_ttl_days: int = Field(default=7, ge=0)
 
-    # Ephemeral artefact retention (data audit reports, synthetic-data
-    # snapshots, GRPO completion logs). Default 90 days = one quarter, which
-    # is long enough to debug a regression but short enough to limit
-    # storage-limitation exposure on subject names that may have leaked into
-    # `lang_sample` fields.
+    # Covers the shared compliance/ directory and data_audit_report.json.
     ephemeral_artefact_retention_days: int = Field(default=90, ge=0)
 
-    # Raw-document retention (typically `data/raw_documents/<run_id>/`).
-    # Phase 21 implementation note: this field was added to the shipped
-    # RetentionConfig after the original design draft — the `forgelm
-    # purge --check-policy` scan ages each `raw_documents/<run_id>/`
-    # directory against its owning run's audit-genesis timestamp.
-    # Default 90 days; matches the typical ingestion-window cadence in
-    # most deployer QMS templates.
+    # Shared raw_documents/ and ingestion_output/ directories under output_dir.
     raw_documents_retention_days: int = Field(default=90, ge=0)
 
     # Enforcement mode: how strict is the policy?
     # - "log_only": writes a notice to the audit log; never refuses a run.
     # - "warn_on_excess": logger.warning + audit notice; run continues.
-    # - "block_on_excess": ConfigError, training does not start.
+    # - "block_on_excess": stop before training with exit 3.
     enforce: Literal["log_only", "warn_on_excess", "block_on_excess"] = "log_only"
 ```
 
-`ForgeConfig` grows an optional `retention: Optional[RetentionConfig] = None` field.  When unset, the existing default-permissive behaviour holds (no retention check).  When set, `forgelm purge --check-policy` reports against it.  The trainer pre-flight gate this section originally described was never built (§12).
+Omitting `retention` skips the scan. An empty block selects the defaults.
 
 ### 3.3 mtime caveat (and the in-band age field)
 
-The retention check uses filesystem `mtime` as the primary age signal, which is **unreliable in isolation** — a `cp -p`, a tape restore, or a `touch` resets it without changing the data age.  Phase 21 mitigates this in two layers:
-
-1. **Belt:** for run-scoped artefacts (compliance/, data audit reports, staging dirs), the *canonical* age is the `timestamp` field on the run's audit-log genesis event — that field is HMAC-signed when `FORGELM_AUDIT_SECRET` is set and cannot be silently reset by a filesystem operation.  Phase 21 prefers this in-band timestamp; mtime is the fallback when no audit log is present.
-2. **Suspenders:** for stand-alone JSONL corpora (no audit log next to them), Phase 21 still uses mtime but logs a `data.retention_age_source=mtime` note on the violation so an operator reading the report knows the age signal is filesystem-derived.
+For staging directories, use the first audit event matching the run. Without a matching run, use the older of
+the first audit event and filesystem `mtime`, or `mtime` alone if no event exists. Starting a new log must
+not reset the age of existing files. Shared directories may therefore appear older than their current contents.
 
 The `--check-policy` JSON output includes `age_source ∈ {audit, mtime}` per artefact; a downstream consumer can filter for `audit`-sourced ages if it distrusts `mtime`.
 
@@ -154,18 +143,20 @@ The `--check-policy` JSON output includes `age_source ∈ {audit, mtime}` per ar
 
 Three sites:
 
-1. **`ForgeTrainer.train()` pre-flight** *(designed; not implemented, see §12)* (before any data is read): scan `output_dir` for artefacts whose `mtime` exceeds the retention window; emit per-violation audit events; honour `enforce`.
+1. **Training preflight** checks `training.output_dir`. The CLI checks blocking policies before loading each model
+   and dataset. `ForgeTrainer.train()` checks again before training. The `data.retention_checked` event carries
+   aggregate counts, mode and decision. A blocking violation returns an unsuccessful `TrainResult` and exits 3.
 2. **`forgelm purge --check-policy` (no --row-id / --run-id)**: read-only scan; reports violations as a structured summary (text + JSON output formats).
 3. **`forgelm audit`** (existing subcommand) *(designed; not implemented, see §12)*: when `retention` is set in the loaded config, the audit report's `notes` block lists violations as a friendly heads-up.
 
 ### 3.5 What "violation" means
 
 For each retention horizon:
-- Compare artefact `mtime` against `now - <horizon>_days`.
+- Compare the age from section 3.3 with the configured number of days. A zero horizon disables this check.
 - If older, the artefact has passed the operator-declared retention horizon; review whether it is still necessary.
 - The audit log itself is **never deleted automatically** even when the policy says it has overstayed.  The tool only flags; the operator makes the deletion call by hand, after checking whether the entries are still necessary for their purpose or a specific Union or Member State obligation (Art. 17(3)(b)) or legal claim (Art. 17(3)(e)) still requires them.
 
-The compliance artefacts (`compliance/*.json`) are tied to a specific run; their lifetime is the run's lifetime, not a separate horizon.  In-place deletion is specified via `forgelm purge --run-id <id> --kind artefacts` (§4.1) which is meant to remove `<output_dir>/compliance/*.json` for the named run while leaving the audit log + final model intact (as shipped, the resolver only matches filenames that embed the run id, and the standard bundle uses fixed basenames, so it finds nothing — see the purge reference) — useful when an operator wants to regenerate the bundle after an Article 17 corpus erasure changed the lineage.  Whole-`<output_dir>` deletion remains the operator's manual escalation when the entire run is being scrubbed.
+The scan checks the shared `compliance/` directory as a unit. A separate `forgelm purge --run-id <id> --kind artefacts` operation matches filenames containing the run ID. The standard bundle uses fixed basenames, so that operation does not remove it. See the purge reference.
 
 ---
 
@@ -192,7 +183,7 @@ A single invocation does exactly one of the three.  Combining flags is a `Config
 | `--kind {staging,artefacts}` | run mode | enum | Which derived artefacts to erase.  `staging` = `final_model.staging.*`; `artefacts` = `compliance/`, `data_audit_report.json`, derived JSONL snapshots (design intent; what shipped is in §12). |
 | `--output-dir <dir>` | run mode | str | Where to look for the run.  Default `./` (current dir). |
 | `--check-policy` | policy mode | bool | Dry-run scan; reports violations against the loaded config's `retention` block. |
-| `--config <path>` | policy mode (optional) | str | Config to load for the retention block; defaults to `./forgelm.yaml` then walks up. |
+| `--config <path>` | policy mode (optional) | str | Supply the retention block explicitly. With no config the report checks nothing. |
 | `--justification <text>` | always optional | str | Free-text reason recorded in the audit event.  Strongly recommended for compliance review. |
 | `--dry-run` | always optional (corpus / run mode only) | bool | Print what would be deleted; do not modify.  **Mutually exclusive with `--check-policy`** (which is itself a dry-run report); combining the two is a `ConfigError`. |
 | `--yes` *(not yet implemented; Phase 28+ backlog)* | always optional | bool | The original design called for a `--yes` flag to skip an interactive "confirm erasure of row X?" prompt. The shipped `forgelm purge` is **non-interactive by default** — it never prompts, so `--yes` was not wired in v0.5.5. CI invocations get the same behaviour as TTY invocations: the operator-supplied `--justification` carries the consent record into the audit chain. The flag is preserved on the Phase 28+ backlog if a future interactive review-prompt mode lands. |
@@ -207,7 +198,7 @@ Standard ForgeLM 0/1/2/3/4 contract — all codes from `forgelm.cli._exit_codes`
 | 0 | `EXIT_SUCCESS` | Erasure completed (or `--dry-run` reported successfully). |
 | 1 | `EXIT_CONFIG_ERROR` | Config-level error: no mode flag, `--run-id` without `--kind`, `--row-id` without `--corpus`, a directory passed as `--corpus` (rejected even with `--row-matches=all`), unknown row-id (corpus mode), unknown run-id (run mode), multi-row match without `--row-matches=all`. Flag combinations the argument parser rejects exit 2 instead (§12). (`--yes` is not implemented — see §3.5 for the consent model; the shipped `forgelm purge` is non-interactive on every invocation, so there is no "missing `--yes` on a non-TTY" failure mode.) |
 | 2 | `EXIT_TRAINING_ERROR` | Runtime / I/O failure: corpus unreadable, audit-log write failure, atomic-rename failure, partial commit recovery. |
-| 3 | `EXIT_EVAL_FAILURE` | Reserved for the trainer pre-flight gate when `enforce: block_on_excess` is configured (no such gate exists today; see §3.4 in the spirit of the master `error-handling.md` exit-code contract).  **Not** used by `forgelm purge --check-policy` — that path is a report, not a gate; see §10 Q5 + the paragraph below. |
+| 3 | `EXIT_EVAL_FAILURE` | Training only. An overdue artefact triggered `block_on_excess`. |
 | 4 | `EXIT_AWAITING_APPROVAL` | Reserved for its trainer-pipeline meaning per `docs/standards/error-handling.md` ("Training + evals passed, but `require_human_approval: true` — staged, awaiting human sign-off").  **Not** reused by `forgelm purge`. Since the shipped `forgelm purge` is non-interactive (no prompt, no `--yes` flag), there is no "operator declined the prompt" path; consent is recorded in the operator-supplied `--justification` and the audit chain. |
 
 **`--check-policy` exits 0 on a successful report** (per §10 Q5 — the resolved decision: report-not-gate semantic).  Operators who want a CI gate use `--output-format json` and test the report themselves (for example `jq -e '.success == true and has("count") and .count == 0'` under `set -o pipefail`; `count` is absent when no `retention:` block was loaded); CI then branches on that rather than on the exit code.  This keeps the public contract `docs/standards/error-handling.md` (the exit-code table in that standard) consistent across every ForgeLM subcommand: `forgelm purge` never exits 3 (the trainer pre-flight gate that would have used it was never built), so a code 3 can never mean "report found something".
@@ -444,7 +435,7 @@ The closure plan §15.5 lists three open items that intersect Phase 21:
 
 ### Q5. Should `--check-policy` return non-zero when violations are found?
 
-**Decision:** no.  `--check-policy` is a *report*, not a *gate*.  The trainer pre-flight gate that was meant to be the CI gate (`enforce: block_on_excess`) was never built, so CI tests the JSON report.  Mixing gate + report semantics into one exit code makes the tool harder to script.  Operators who want a CI gate use `--output-format json` and test the report themselves (see §4.3).
+**Decision.** A successful `--check-policy` report exits 0. Use `retention.enforce: block_on_excess` for the training gate.
 
 ### Q6. Should we delete the synthetic-data snapshots on row erasure?
 
@@ -465,7 +456,7 @@ The closure plan §15.5 lists three open items that intersect Phase 21:
 
 ## 12. Implementation status
 
-The design above shipped in v0.5.5, with the deviations listed after this list:
+The original erasure implementation shipped in v0.5.5. The training preflight was added later.
 
 - **`RetentionConfig`** (§3): pinned in `forgelm/config.py` as a top-level `retention:` block with five fields (`audit_log_retention_days`, `staging_ttl_days`, `ephemeral_artefact_retention_days`, `raw_documents_retention_days`, `enforce`). `EvaluationConfig.staging_ttl_days` was deprecated with `DeprecationWarning` + alias-forwarding to `retention.staging_ttl_days` and has since been removed (v0.8.0); §3.1 describes that historical window.
 - **`forgelm purge` subcommand** (§4): pinned in `forgelm/cli/subcommands/_purge.py` with `--row-id`, `--corpus`, `--run-id`, `--kind`, `--check-policy`, atomic-rewrite + recovery semantics.
@@ -476,13 +467,13 @@ The design above shipped in v0.5.5, with the deviations listed after this list:
 **Deviations from the design, as shipped today:**
 
 - `--kind artefacts` matches `compliance/` filenames that embed the run id as a token.  The exporter writes fixed basenames (`compliance_report.json`, `training_manifest.yaml`, ...), so on a standard output directory the command finds nothing: it fails safe (nothing is deleted, `data.erasure_failed` with `NoMatchingArtefacts`, exit 1).  The fixed allow-list that §4.4 describes, plus an ownership check, is open work.
-- Retention horizons are reported by `forgelm purge --check-policy` and never enforced; `retention.enforce` is reserved and no command acts on it (the training CLI logs a warning when it is set).  There is no trainer pre-flight gate: nothing exits 3 or refuses a run on age.
+- The retention preflight records aggregate counts. Only the separate policy report lists individual paths.
 - The legacy `final_model.staging/` is purged only when it holds a `staging_run_id` marker equal to the run id.  Nothing in ForgeLM writes that marker.
-- `--check-policy` ages the raw-documents directories (`raw_documents/`, `ingestion_output/`) from the audit log's first event, not per run; it reads `--config` only when given (no `./forgelm.yaml` discovery) and, without a `retention:` block, reports that nothing was checked.  `--dry-run` combined with `--check-policy` is not rejected.
+- The report checks shared raw-document directories under the supplied output directory. Pass `--config` explicitly.
 - The `data.erasure_warning_external_copies` event is emitted in row mode only, and only when `--config` is given; run mode reads the config only for `training.final_model_dir`, to name the staging directory.
 - Mode flags that conflict (for example `--row-id` with `--run-id`, or `--kind logs`) are rejected by the argument parser, which exits 2 without a JSON envelope; other configuration errors exit 1.  A run id is not looked up in the audit log: it is "unknown" only when no matching artefact exists.
 - With `FORGELM_AUDIT_SECRET` set, the per-directory salt is XOR-combined with the first 16 bytes of the secret (`salt_source=env_var`), so a row's `target_id` changes when the secret rotates.  `forgelm reverse-pii` derives its `query_hash` the same way in its default plaintext mode; `--salt-source` switches it to a hash-mask scan that looks for digests inside the corpus.
 - `data.erasure_warning_memorisation` fires whenever a model directory, a `<final_model_dir>.staging[.<run_id>]` directory or a `checkpoint-*` directory exists under `--output-dir` or, with `--config`, under the training directories the config names (and `merge.output_dir`); the check does not tie any of them to the erased row.
 - The recovery paths of §4.4 assume the temp file survives a failed rename; the shipped code removes it (best effort) instead.
-- Neither the trainer pre-flight gate nor the `forgelm audit` retention notes of §3.4 exist.
+- `forgelm audit` does not add the proposed retention notes.
 - The `recommendation` field listed for the new events in §5.1 is not emitted, and the test table in §7 predates the shipped tests (for example, a dry-run appends audit events, and erasing the same row twice exits 1 with `NoMatchingRow`); `tests/test_gdpr_erasure.py` is the source of truth.

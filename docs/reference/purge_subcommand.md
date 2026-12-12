@@ -57,9 +57,12 @@ Erases a single row identified by its `id` (or `row_id`) field from a JSONL trai
 
 ### Retention-policy report (`--check-policy`)
 
-Read-only scan. Walks `<output_dir>`, compares each artefact's age (canonical: the run's first audit event for a `final_model.staging.<run_id>/` directory, else the audit log's genesis `timestamp`; fallback: filesystem `mtime` with `age_source=mtime`) against the loaded config's `retention:` horizons, and emits a structured violation list. The config can be a full training config or a YAML file whose only top-level key is `retention:`; a file with any other top-level key is validated as a full config. Staging directories are looked up as `<final_model_dir>.staging[.<run_id>]`: a full config supplies `final_model_dir` from its `training` block (and its pipeline stages), a `retention:`-only file leaves the default `final_model`. **No horizon covers `checkpoint-*` directories**: a run saves them under `training.output_dir` (as many as `save_total_limit` keeps) and the report never lists them, so remove them through your storage layer.
+The audit log ages from its first valid event. An empty log has no records to expire.
+A run-specific staging directory uses the first event with its own `run_id`, falling back to its own
+`mtime` if unmatched. Other files and directories use their own modification time.
+Pass `--config` with a full training config or a retention-only file. The latter scans staging for `final_model`.
 
-**Shared output directories.** `compliance/`, `data_audit_report.json` and the raw-document directories are aged from the audit log's *first* event, not from when the file was last written. In a directory reused for many runs, a bundle written today can be reported as past its horizon: check the file's own date before deleting anything the report lists.
+A directory's `mtime` does not establish the age of every document inside it. Review the contents before deleting anything.
 
 **Successful policy reports always exit 0** (report-not-gate semantic per design §10 Q5). Config-load failures exit `EXIT_CONFIG_ERROR` (1) — an explicit `--config` that is missing, unreadable, or fails Pydantic validation surfaces as a non-zero so the operator does not mistake "loader failed" for "no violations". Operators wiring a CI gate use `--output-format json` and test the report themselves, for example `jq -e '.success == true and has("count") and .count == 0'` under `set -o pipefail`: `count` is absent when no `retention:` block was loaded, so the gate fails instead of passing on a directory that was never checked, and `--output-dir` must be the real training output directory (a missing one reports `count: 0`).
 
@@ -151,7 +154,7 @@ With `--output-format json` every invocation that gets past argument parsing pri
       "path": "<output_dir>/compliance",
       "age_days": 121.4,
       "horizon_days": 90,
-      "age_source": "audit"
+      "age_source": "mtime"
     },
     {
       "artefact_kind": "staging_dir[fg-old]",
@@ -165,7 +168,7 @@ With `--output-format json` every invocation that gets past argument parsing pri
 }
 ```
 
-`artefact_kind` is one of `audit_log`, `staging_dir`, `staging_dir[<run_id>]`, `compliance_bundle`, `data_audit_report` or `raw_documents[<dir>]`. `age_source` ∈ `{audit, mtime}` — `audit` is the age counted from the audit log (the run's first event for a staging directory, else the log's first event); `mtime` is the filesystem fallback flagged for the operator's awareness. When no `retention:` block was loaded (no `--config`, or a config without one) the envelope is `{"success": true, "violations": [], "note": "..."}` with no `count`: nothing was checked.
+`artefact_kind` is one of `audit_log`, `staging_dir`, `staging_dir[<run_id>]`, `compliance_bundle`, `data_audit_report` or `raw_documents[<dir>]`. `age_source` ∈ `{audit, mtime}` — `audit` is the age counted from the audit log (the matching run’s first event for staging or the first event for the log itself); `mtime` means the file modification time determined the age. When no `retention:` block was loaded (no `--config`, or a config without one) the envelope is `{"success": true, "violations": [], "note": "..."}` with no `count`: nothing was checked.
 
 **Failure envelope (any mode)** — `_output_error_and_exit`:
 

@@ -112,12 +112,14 @@ FSDP shards similarly to ZeRO-3 but uses PyTorch's native FullyShardedDataParall
 distributed:
   strategy: "fsdp"
   fsdp_strategy: "full_shard"             # full_shard | shard_grad_op
-  fsdp_auto_wrap: true                    # ignored on transformers 5.10+ (FSDP2 always wraps transformer layers)
+  fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false                     # offload parameters to CPU between forward/backward
   fsdp_state_dict_type: "FULL_STATE_DICT" # FULL_STATE_DICT | SHARDED_STATE_DICT
 ```
 
-`no_shard` and `hybrid_shard` are rejected when the config loads: transformers 5.10+, which ForgeLM requires, runs FSDP2, and FSDP2 supports neither. `fsdp_auto_wrap: false` and `fsdp_backward_prefetch: backward_post` are still accepted but change nothing under FSDP2, so ForgeLM logs a warning when either is set.
+`no_shard` and `hybrid_shard` fail validation. ForgeLM requests FSDP2 with Accelerate 1.10.1 or later. `full_shard` reshards after the forward pass.
+`shard_grad_op` keeps parameters gathered until backward. Set `fsdp_auto_wrap: false` for `NO_WRAP`.
+FSDP2 handles prefetch internally. Explicit `fsdp_backward_prefetch` settings trigger a warning.
 
 `DistributedConfig` has no `fsdp_auto_wrap_policy` or `fsdp_offload_params` field — auto-wrap is the plain boolean `fsdp_auto_wrap`, and CPU offload is `fsdp_offload` (no `_params` suffix).
 

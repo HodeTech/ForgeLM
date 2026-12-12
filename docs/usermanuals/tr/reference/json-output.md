@@ -221,6 +221,10 @@ Eğitim sonuç zarfını **stdout** akışına yazar. `success`, `awaiting_appro
 
 Eğitim tamamlanamayan değerlendirme sonrasında ağırlıkları koruyup `2` koduyla çıktığında JSON zarfında `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` ve gerekçeyi içeren `error` yer alır. Güvenlik değerlendirmesi çalıştıysa `safety` bloğunda `evaluation_completed` ve `empty_response_count` alanları bulunur. Bu durumda `final_model_path` ve `staging_path` aynı aday dizinini gösterir.
 
+Saklama politikası eğitimi durdurduğunda çıkış kodu `3`, sonuç alanı `retention_blocked: true` olur.
+Pipeline aşamasında `gate_decision` değeri `retention_blocked` olur. Bu denemede değerlendirme yapılmadığından
+`evaluation_passed` ve `training_manifest` boştur. Dağıtık eğitimde JSON çıktısını yalnızca rank 0 yazar.
+
 Ölçülmüş eşik ihlalinde eğitim `3` ile çıkar. Aday saklandığında `reverted: false` ve `staging_path` döner. Başarısız koşum bir insan onayı isteği oluşturmaz.
 
 Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir. `safety` bloğundaki `report_written` alanı, `safety_results.json` dosyasının kaydedilip kaydedilmediğini gösterir. Yazma denenmediyse değer `null` olur.

@@ -61,14 +61,14 @@ Desteklenen onay mekanizması CLI subcommand çifti `forgelm approve` / `forgelm
 ```bash
 forgelm approvals --pending --output-dir <dir>            # onay bekleyen koşumları listele
 forgelm approve  <run-id> --output-dir <dir> --comment "..."  # staging → final_model'e promote
-forgelm reject   <run-id> --output-dir <dir> --comment "..."  # staged modeli at
+forgelm reject   <run-id> --output-dir <dir> --comment "..."  # reddi kaydet ve bekleyen dosyaları koru
 ```
 
 **Not:** `approve` ve `reject` positional `run_id` alır (`--run-id`
 flag'i yoktur); `--comment "..."` reviewer notunu
 `human_approval.granted` / `human_approval.rejected` event'ına yazar.
 `--output-dir <dir>` zorunludur ve `audit_log.jsonl` +
-`final_model.staging/` içeren training output dizinini gösterir.
+`<final_model_dir>.staging.<run_id>/` içeren eğitim çıktı dizinini gösterir.
 
 Her çağrı `FORGELM_OPERATOR` (onaylayanın kimliği) gerektirir ve zincire `human_approval.granted` / `human_approval.rejected` olayı yazar. Self-servis "bu koşuyu terfi ettir" otomasyonu v0.6.0+ Pro CLI (public roadmap'te Phase 13) için planlanmıştır; o zamana kadar CLI gate audit-grade arayüzdür.
 
@@ -95,7 +95,10 @@ ForgeLM yerleşik bir quorum gate'i **göndermez**. `approval.quorum` alanı yok
 
 ## Timeout
 
-ForgeLM staged koşumları **timeout etmez**. `approval.timeout_hours`, `human_approval.timeout` event'i veya auto-fail saati yoktur. Staged koşum süresiz bekler. `retention.staging_ttl_days` bunu değiştirmez: yalnızca `forgelm purge --check-policy`'nin horizon'dan eski staging dizinlerini listelemesini sağlar. Hiçbir şey otomatik silinmez ya da sona erdirilmez ve rapor approval gate'e dokunmaz. Bir staging dizinini kendiniz kaldırmak (`forgelm purge --run-id <id> --kind staging`) bekleyen modeli atar ve onayı karara bağlanmamış bırakır; kararın audit log'da görünmesini istiyorsanız önce bir `forgelm reject` kaydedin.
+Staging aşamasındaki koşumlar açık bir karar bekler. `retention.staging_ttl_days` sonraki eğitimi engelleyebilir
+veya uyarı üretebilir. Onayı geçersiz kılmaz ve dosya silmez. `forgelm purge --check-policy` raporunu inceleyin.
+Gerekiyorsa önce `forgelm reject` ile ret kararını kaydedin. Ardından staging dizinini
+`forgelm purge --run-id <id> --kind staging --output-dir <dir> --config config.yaml` ile kaldırın.
 
 ## Bekleyen koşuları inceleme
 

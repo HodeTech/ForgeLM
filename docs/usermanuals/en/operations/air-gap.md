@@ -5,7 +5,7 @@ description: Train and evaluate without internet — pre-cache everything, run i
 
 # Air-Gap Operation
 
-For regulated industries (defence, healthcare, certain financial sectors) and high-security customer environments, training must happen on networks with no internet access. ForgeLM is designed to operate fully air-gapped: every internet-touching step has an offline equivalent.
+Before disconnecting, cache the resources needed by the run and select local alternatives for services that require a network connection.
 
 ## What needs to be online (one-time)
 
@@ -13,57 +13,62 @@ Before going air-gapped, pre-cache:
 
 | Resource | Where to cache |
 |---|---|
-| Base model | `~/.cache/huggingface/hub/` |
+| Base model | `$HF_HUB_CACHE` |
 | Tokeniser | (same — bundled with model) |
-| Llama Guard | `~/.cache/huggingface/hub/` |
-| `lm-evaluation-harness` task definitions | `~/.cache/lm-evaluation-harness/` |
+| Llama Guard | `$HF_HUB_CACHE` |
+| `lm-evaluation-harness` task datasets | `$HF_DATASETS_CACHE` |
 | Python packages (`forgelm` + extras) | local pip wheel cache |
 
 Pre-cache from a connected machine:
 
 ```shell
+$ export HF_HUB_CACHE="$(pwd)/airgap-bundle/huggingface/hub"
+$ export HF_DATASETS_CACHE="$(pwd)/airgap-bundle/huggingface/datasets"
 $ forgelm cache-models \
     --model "Qwen/Qwen2.5-7B-Instruct" \
     --safety "meta-llama/Llama-Guard-3-8B" \
-    --output ./airgap-bundle/
+    --output "$HF_HUB_CACHE"
 
 $ forgelm cache-tasks \
     --tasks hellaswag,arc_easy,truthfulqa,mmlu \
-    --output ./airgap-bundle/
+    --output "$HF_DATASETS_CACHE"
 ```
 
-Transfer `airgap-bundle/` to the offline host (USB, scp, whatever your security policy allows).
+Copy local training files separately. For a Hub dataset, run
+`python3 -c 'from datasets import load_dataset; load_dataset("org/corpus")'` with your dataset ID in the same connected shell.
+`cache-tasks` prepares only the selected evaluation tasks. Transfer `airgap-bundle/` to the offline host,
+preserving subdirectories and symlinks. Run the following commands from its parent directory.
 
 ## On the air-gapped host
 
-Set environment variables to point at the local cache and disable any network calls:
+Set these variables before starting Python so Hugging Face clients use the local cache from the first import.
 
 ```shell
 $ export HF_HOME="$(pwd)/airgap-bundle/huggingface"
+$ export HF_HUB_CACHE="$HF_HOME/hub"
+$ export HF_DATASETS_CACHE="$HF_HOME/datasets"
 $ export TRANSFORMERS_OFFLINE=1
 $ export HF_HUB_OFFLINE=1
 $ export HF_DATASETS_OFFLINE=1
+$ export HF_HUB_DISABLE_TELEMETRY=1
 
 $ forgelm --config configs/run.yaml --offline
 ```
 
-The `--offline` flag sets HuggingFace offline environment variables. Configure other network clients separately; the flag does not disable them. Required models, tokenisers, and datasets must be cached before disconnecting:
+Training with `--offline` or `model.offline: true` skips webhook delivery and rejects enabled API judges, API teachers, W&B and MLflow with exit code `1`. The root setting applies to every pipeline stage. The CLI sets Hugging Face offline flags. Pre-cache every dependency and enforce network isolation on the host, including for custom code.
 
-```text
-ERROR: model "meta-llama/Llama-Guard-3-8B" not in local cache.
-       Pre-cache from a connected machine: forgelm cache-models --safety meta-llama/Llama-Guard-3-8B
-```
+When only a stage is offline, it uses its effective tracker and judge settings. Synthetic generation runs separately at the root, so an online root’s API teacher is omitted from offline stages.
 
 ## `--offline` scope and disconnected-run preparation
 
 | Subsystem | Flag effect or required operator preparation |
 |---|---|
 | HuggingFace Hub downloads | `--offline` sets the HF offline flags; pre-cache the required artifacts. |
-| W&B / MLflow | Set `training.report_to` to `none` (or `tensorboard`), or configure local-only MLflow with a file URI; `--offline` does not disable these integrations. |
-| OpenAI / Anthropic judges | Disable API-backed evaluation or use a local judge; `--offline` does not disable API clients. |
-| Webhooks | `--offline` does not disable configured delivery. Omit the `webhook:` block, or leave `url` / `url_env` unset, to disable it; `allow_private_destinations` permits private destinations in addition to public ones. |
+| W&B / MLflow | Select `training.report_to: none` or `tensorboard`. Even a local MLflow URI is rejected. |
+| Judges / teachers | Omit `judge_api_key_env` and use a local judge. Select a `local` or `file` teacher. |
+| Webhook | No delivery, even with `allow_private_destinations: true`. |
 | pip install (during runtime) | Install required dependencies before disconnecting; `--offline` does not control pip. |
-| Telemetry | ForgeLM has no own telemetry service. The `forgelm` CLI sets `HF_HUB_DISABLE_TELEMETRY=1` (unless you set it yourself) so TRL and `huggingface_hub` send no anonymous usage ping; using ForgeLM as a library does not set it. Configure external integrations separately. |
+| Telemetry | The CLI defaults `HF_HUB_DISABLE_TELEMETRY` to `1` and respects explicit values. Library callers must set it before importing Hugging Face packages. Other clients have their own settings. |
 
 ## Local synthetic data
 
@@ -73,13 +78,11 @@ If you need synthetic data generation in air-gap, use a local teacher:
 synthetic:
   enabled: true
   teacher_model: "Qwen/Qwen2.5-72B-Instruct"  # HF Hub id — must be cached
-  teacher_backend: "local"                    # not "api" — no network call
+  teacher_backend: "local"
+  seed_prompts: ["Explain how to return an order."]
 ```
 
-There is no nested `synthetic.teacher:` sub-block (`provider` / `model` / `load_in_4bit`) — `teacher_model` and
-`teacher_backend` are flat fields on `synthetic:`. An API-backed teacher (`teacher_backend: "api"`, e.g. OpenAI /
-Anthropic) requires network access and is not disabled by `--offline`; use `teacher_backend: "local"` or `"file"` in
-an air-gap.
+Set `teacher_model` and `teacher_backend` directly under `synthetic`. Cache the model before disconnecting.
 
 ## Local LLM-as-judge
 
@@ -87,12 +90,11 @@ an air-gap.
 evaluation:
   llm_judge:
     enabled: true
-    judge_model: "Qwen/Qwen2.5-72B-Instruct"  # plain string — local model path or HF Hub id
+    judge_model: "Qwen/Qwen2.5-72B-Instruct"
+    eval_dataset: "eval_prompts.jsonl"
 ```
 
-`judge_model` is a plain string field, not a nested `{provider, model}` object — a local HF path/id with no `judge_api_key_env` set (the default) resolves to a local judge.
-
-A 72B local judge is slower than `gpt-4o-mini` but the quality is comparable for typical use cases. See [LLM-as-Judge](#/evaluation/judge).
+Keep the evaluation prompts and the model on the host. See [LLM-as-Judge](#/evaluation/judge).
 
 ## Evaluation in air-gap
 

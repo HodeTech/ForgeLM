@@ -33,7 +33,7 @@ flowchart LR
 
 ```yaml
 model:
-  name_or_path: "Qwen/Qwen2.5-7B-Instruct"
+  name_or_path: "mistralai/Mistral-7B-Instruct-v0.1"
   max_length: 32768
   load_in_4bit: true
 
@@ -45,23 +45,28 @@ training:
   trainer_type: "sft"
   packing: true                         # critical for throughput
   neftune_noise_alpha: 5.0              # add training-time embedding noise
-  rope_scaling:
-    type: "linear"
-    factor: 4.0                         # 8K base × 4 = 32K
-  sliding_window_attention: 4096        # process in 4K windows
+  sliding_window_attention: 2048
 
 data:
   dataset_name_or_path: "data/long-docs.jsonl"
 ```
 
+The [Mistral v0.1 configuration](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.1/blob/main/config.json) supports 32,768 positions and a 4,096-token sliding window.
+This example narrows the window to 2,048 tokens. The native context length needs no RoPE scaling.
+Keep `forgelm_context.json` with the adapter when moving it. ForgeLM restores the effective RoPE and
+window settings from that file before constructing the model layers.
+For Hub adapters, ForgeLM checks for the file online and downloads the adapter and tokenizer from the same commit. Offline runs use only the local cache.
+
 ## RoPE scaling types
+
+ForgeLM maps `type` to `rope_type` and merges the settings into the checkpoint configuration, preserving `rope_theta` unless you override it. On models with separate full and sliding attention parameters, scaling applies to full attention layers.
 
 | Type | Best for | Notes |
 |---|---|---|
 | `linear` | Conservative extension (2-4×) | Simple, well-understood, slight quality loss at extreme factors. |
 | `dynamic` | Aggressive extension (4-8×) | Adjusts scaling based on input length at inference. |
 | `yarn` | Maximum extension (8-32×) | Yarn (Yet another RoPE extensioN) — best quality at extreme contexts. Recommended for >32K. |
-| `longrope` | Per-dim scaling | Learns separate scaling per RoPE dimension. Most flexible, most VRAM. |
+| `longrope` | Per dimension | Set `short_factor` and `long_factor` to equal-length lists of positive finite numbers matching the model’s rotary dimensions. |
 
 For most projects pushing 8K → 32K, `linear` with `factor: 4.0` works. For 8K → 128K, use `yarn`.
 

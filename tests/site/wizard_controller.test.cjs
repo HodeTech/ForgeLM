@@ -18,7 +18,7 @@ test('v3 saved ceilings migrate according to the old deletion setting', () => {
   const step = defaults.STEPS.findIndex(item => item.id === 'compliance');
   for (const autoRevert of [false, true]) {
     const page = bootWizard(saved({ v: 3, step, autoRevert, maxAcceptableLoss: 2 }));
-    assert.equal(page.saved().v, 4);
+    assert.equal(page.saved().v, 5);
     assert.equal(page.saved().maxAcceptableLoss, autoRevert ? 2 : null);
     assert.equal(page.yamlOutput.innerHTML.includes('max_acceptable_loss'), autoRevert);
   }
@@ -366,4 +366,28 @@ test('Reset on the review step starts over and saves the defaults', () => {
   reset.events.click();
   assert.equal(page.counterCurrent.textContent, '1');
   assert.equal(page.saved().trainerType, defaults.defaultState().trainerType);
+});
+
+test('retention can be explicitly enabled with default horizons, saved and disabled', () => {
+  const step = defaults.STEPS.findIndex(item => item.id === 'operations');
+  const legacy = saved({ v: 4, step, retentionEnforce: 'log_only' });
+  const page = bootWizard(legacy);
+  assert.equal(page.saved().retentionEnforce, 'off');
+  assert.ok(!defaults.buildYaml(page.saved()).includes('retention:'));
+  const input = page.byId(idFor('retentionEnforce'));
+  for (const mode of ['log_only', 'warn_on_excess', 'block_on_excess', 'off']) {
+    input.value = mode;
+    input.events.change();
+    const restored = bootWizard(page.saved()).saved();
+    assert.equal(restored.retentionEnforce, mode);
+    const yaml = defaults.buildYaml(restored);
+    assert.equal(yaml.includes('retention:'), mode !== 'off');
+    if (mode !== 'off') assert.ok(yaml.includes('enforce: "' + mode + '"'));
+  }
+  assert.equal(bootWizard({ ...legacy, retentionStaging: 3 }).saved().retentionEnforce, 'log_only');
+  const days = page.byId(idFor('retentionStaging'));
+  days.value = '0';
+  days.events.input();
+  assert.equal(input.value, 'log_only');
+  assert.ok(defaults.buildYaml(page.saved()).includes('staging_ttl_days: 0'));
 });

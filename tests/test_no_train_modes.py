@@ -169,7 +169,8 @@ class TestBenchmarkOnlyLoader:
         cfg_path = tmp_path / "config.yaml"
         cfg_path.write_text(yaml.safe_dump(cfg.model_dump(mode="json")))
         transformers = MagicMock()
-        transformers.AutoTokenizer.from_pretrained.side_effect = OSError("Requested snapshot is absent from the cache")
+        snapshot = MagicMock(side_effect=OSError("Requested snapshot is absent from the cache"))
+        monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
         monkeypatch.setitem(sys.modules, "transformers", transformers)
         monkeypatch.setitem(sys.modules, "torch", MagicMock())
         monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: None)
@@ -202,10 +203,11 @@ class TestBenchmarkOnlyLoader:
         assert "cache" in payload["error"]
         assert "Traceback" not in out.err
         query.assert_not_called()
+        transformers.AutoTokenizer.from_pretrained.assert_not_called()
         if len(revision) == 40:
-            assert transformers.AutoTokenizer.from_pretrained.call_args.kwargs["local_files_only"] is True
+            snapshot.assert_called_once_with("org/base", revision=revision, local_files_only=True)
         else:
-            transformers.AutoTokenizer.from_pretrained.assert_not_called()
+            snapshot.assert_not_called()
 
     def test_peft_checkpoint_without_base_model_fails_loudly(self, tmp_path, minimal_config):
         """If adapter_config.json lacks ``base_model_name_or_path`` we cannot

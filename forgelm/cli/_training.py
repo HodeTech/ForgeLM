@@ -133,6 +133,13 @@ def _run_training_pipeline(config, args, json_output: bool) -> None:
         )
 
     try:
+        from .._model_publication import _PublicationWorkers
+        from .._retention import _retention_preflight
+
+        if (blocked := _retention_preflight(config)) is not None:
+            if _PublicationWorkers().is_primary:
+                _output_result(blocked, args.output_format)
+            sys.exit(EXIT_EVAL_FAILURE)
         if not config.model.offline:
             setup_authentication(config.auth.hf_token if config.auth else None)
         else:
@@ -151,7 +158,8 @@ def _run_training_pipeline(config, args, json_output: bool) -> None:
         logger.info("Preserving intermediate checkpoints (action=keep).")
         manage_checkpoints(config.training.output_dir, action="keep")
 
-        _output_result(result, args.output_format)
+        if _PublicationWorkers().is_primary:
+            _output_result(result, args.output_format)
         # ``awaiting_approval`` is the authoritative discriminator (set only when
         # the gate fired). Route on it rather than the bare config flag: a run
         # whose post-train gate auto-reverted has success=False and falls through

@@ -335,7 +335,9 @@ def test_standalone_revision_offline_uses_only_cached_inputs(command, tmp_path, 
     assert all(os.environ[var] == "1" for var in _HF_OFFLINE_ENV_VARS)
     query.assert_not_called()
     cached.assert_called_once_with("org/base", "release-tag")
-    snapshot.assert_called_once_with("org/adapter", local_files_only=True)
+    assert snapshot.call_count == 2
+    snapshot.assert_any_call("org/base", revision=sha, local_files_only=True)
+    snapshot.assert_any_call("org/adapter", local_files_only=True)
     for loader in (transformers.AutoTokenizer, transformers.AutoModelForCausalLM):
         assert loader.from_pretrained.call_args.kwargs["local_files_only"] is True
         assert loader.from_pretrained.call_args.kwargs["revision"] == sha

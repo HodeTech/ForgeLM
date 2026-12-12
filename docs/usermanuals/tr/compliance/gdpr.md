@@ -45,7 +45,12 @@ Rapor satırları kaynak dokümanlara atfetmez, hash manifest taşımaz ve düz 
 
 ### Saklama sınırlaması (Md. 5(1)(e))
 
-ForgeLM ham kullanıcı verisini saklamaz — sizin kontrol ettiğiniz JSONL artifact'lar üretir. Saklama ufukları tanımlanabilir ve **raporlanır, zorlanmaz**:
+`retention:` tanımlandığında her koşumun `training.output_dir` dizini taranır. CLI, engelleme modunda modeli ve
+veri setini yüklemeden önce kontrol yapar. `ForgeTrainer.train()` eğitim başlamadan önce yeniden kontrol eder.
+`data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
+`warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
+Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.
+`forgelm purge --check-policy` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
 
 ```yaml
 retention:
@@ -53,7 +58,11 @@ retention:
   ephemeral_artefact_retention_days: 365
 ```
 
-`forgelm purge --check-policy --config config.yaml --output-dir <training.output_dir>` o dizinde ufku aşmış artefaktları listeler ve kaç tane bulursa bulsun 0 ile çıkar (`--output-dir` verilmezse `training.output_dir`'i değil, bulunulan dizini tarar). `config.yaml`, eğitim config'iniz ya da yalnızca yukarıdaki `retention:` bloğunu içeren bir dosya olabilir. Hiçbir şey otomatik silinmez ve bunun için audit log'a bir şey yazılmaz; süresi geçeni silmek depolama katmanınızın işidir. (`retention.enforce` ayrılmıştır: henüz hiçbir komut onu kullanmaz.) ForgeLM `raw_documents/` veya `ingestion_output/` dizinlerini oluşturmaz; bu yüzden `raw_documents_retention_days`, yalnızca kaynak dokümanları `<training.output_dir>/raw_documents/` ya da `ingestion_output/` altında tutuyorsanız etkili olur.
+`forgelm purge --check-policy --config config.yaml --output-dir <training.output_dir>`
+
+Kontrolü atlamak için bloğu kaldırın. `retention: {}` varsayılanları etkinleştirir. Sıfır, ilgili süreyi devre dışı bırakır.
+Tarama, `training.final_model_dir` ve varsayılan `final_model` yanındaki staging dizinlerini kapsar.
+`checkpoint-*` dizinleri kapsam dışındadır. Bunları depolama katmanınızda ayrıca yönetin.
 
 ## Veri sahibi talepleri
 

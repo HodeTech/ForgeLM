@@ -33,6 +33,7 @@ def _publication_worker(rank, root):
         "gloo", init_method=(root / "store").as_uri(), rank=rank, world_size=2, timeout=timedelta(seconds=30)
     )
     try:
+        _check_collective_retention(root, rank)
         for case in ("publish", "save-failure", "merge-failure", "recovery-only", "malformed", "config-failure"):
             output = root / case
             trainer = trainer_module.ForgeTrainer.__new__(trainer_module.ForgeTrainer)
@@ -51,7 +52,7 @@ def _publication_worker(rank, root):
             trainer.notifier = MagicMock()
             trainer.dataset = {"train": ["sample"]}
             trainer.tokenizer = MagicMock()
-            trainer.trainer = SimpleNamespace(is_fsdp_enabled=False)
+            trainer.trainer = SimpleNamespace(is_fsdp_enabled=False, model=None)
             trainer._run_with_oom_recovery = lambda _: SimpleNamespace(metrics={})
             trainer._apply_resource_usage = MagicMock(return_value=None)
 
@@ -98,6 +99,108 @@ def _publication_worker(rank, root):
             (output / f"result-{rank}.json").write_text(json.dumps(outcome), encoding="utf-8")
     finally:
         dist.destroy_process_group()
+
+
+def _check_collective_retention(root, rank):
+    """Real Gloo workers must all see the primary's decision, even on an I/O error."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    import torch.distributed as dist
+
+    from forgelm._retention import _retention_preflight
+    from forgelm.cli._exit_codes import EXIT_EVAL_FAILURE
+    from forgelm.cli._pipeline import PipelineOrchestrator
+    from forgelm.cli._training import _run_training_pipeline
+    from forgelm.config import PipelineConfig
+
+    cfg = ForgeConfig(
+        model={"name_or_path": "org/model"},
+        lora={},
+        data={"dataset_name_or_path": "org/data"},
+        training={"output_dir": str(root / "policy")},
+        retention={"enforce": "block_on_excess"},
+    )
+    if rank == 0:
+        old = root / "policy" / "data_audit_report.json"
+        old.parent.mkdir()
+        old.write_text("{}")
+        os.utime(old, (1, 1))
+    dist.barrier()
+    stdout = StringIO()
+    with redirect_stdout(stdout), pytest.raises(SystemExit) as stopped:
+        _run_training_pipeline(cfg, SimpleNamespace(output_format="json"), True)
+    assert stopped.value.code == EXIT_EVAL_FAILURE
+    if rank == 0:
+        assert json.loads(stdout.getvalue())["retention_blocked"] is True
+    else:
+        assert stdout.getvalue() == ""
+
+    pipeline = PipelineConfig(output_dir=str(root / "pipeline"), stages=[{"name": "first"}])
+    orchestrator = PipelineOrchestrator(cfg.model_copy(update={"pipeline": pipeline}), b"yaml", output_format="json")
+    stdout = StringIO()
+    with redirect_stdout(stdout):
+        assert orchestrator.run() == EXIT_EVAL_FAILURE
+    if rank == 0:
+        result = json.loads(stdout.getvalue())
+        assert result["stages"][0]["gate_decision"] == "retention_blocked"
+        events = [json.loads(line) for line in (root / "pipeline" / "audit_log.jsonl").read_text().splitlines()]
+        assert {event["run_id"] for event in events} == {result["pipeline_run_id"]}
+        assert sum(event["event"] == "pipeline.started" for event in events) == 1
+    else:
+        assert stdout.getvalue() == ""
+
+    _check_collective_resume(root, orchestrator, rank)
+
+    audit = MagicMock(run_id=f"rank-{rank}")
+    with patch("forgelm._retention._scan_retention_violations") as scan:
+        scan.return_value = [{"artefact_kind": "staging_dir"}] if rank == 0 else []
+        early = _retention_preflight(cfg)
+        assert early is not None and not early.success
+        result = _retention_preflight(cfg, audit)
+        assert result is not None and result.run_id == "rank-0" and not result.success
+        scan.return_value = []
+        assert _retention_preflight(cfg, audit) is None
+        scan.side_effect = PermissionError("cannot read policy directory")
+        with pytest.raises(RuntimeError, match="cannot read policy directory"):
+            _retention_preflight(cfg, audit)
+        assert scan.call_count == (4 if rank == 0 else 0)
+        assert audit.log_event.call_count == (3 if rank == 0 else 0)
+
+
+def _check_collective_resume(root, orchestrator, rank):
+    """Only the primary observes the rename. All ranks consume the same promoted state."""
+    from unittest.mock import patch
+
+    from forgelm.cli._exit_codes import EXIT_CONFIG_ERROR, EXIT_SUCCESS
+    from forgelm.config import PipelineStage
+
+    promoted = root / "policy" / "final_model"
+    staging = root / "policy" / "final_model.staging.fg-waiting"
+    orchestrator.pipeline.stages.append(
+        PipelineStage(name="next", training={"trainer_type": "sft", "output_dir": str(root / "next")})
+    )
+    state = orchestrator._init_state()
+    first = state.stages[0]
+    first.status = "gated_pending_approval"
+    first.output_model = first.staging_path = str(staging)
+    if rank == 0:
+        staging.mkdir()
+    orchestrator._save_state(state)
+    resolve = orchestrator._resolve_resume_skiplist
+    with patch.object(orchestrator, "_resolve_resume_skiplist", wraps=resolve) as decision:
+        assert orchestrator.run(resume_from="next") == EXIT_CONFIG_ERROR
+        if rank == 0:
+            staging.rename(promoted)
+        with patch.object(orchestrator, "_run_stage_loop", return_value=EXIT_SUCCESS) as loop:
+            assert orchestrator.run(resume_from="next") == EXIT_SUCCESS
+        assert decision.call_count == (2 if rank == 0 else 0)
+        previous = loop.call_args.kwargs["state"].stages[0]
+        assert previous.status == "completed" and previous.published
+        assert previous.output_model == str(promoted) and previous.staging_path is None
+        assert loop.call_args.kwargs["stages_to_skip_completed"] == ["first"]
 
 
 def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_path):
@@ -496,6 +599,7 @@ class TestFsdp1OnlyStrategiesAreRejectedAtConfigTime:
         """What the schema accepts must be what ``TrainingArguments`` accepts (no config that dies later)."""
         from types import SimpleNamespace
 
+        from accelerate import FullyShardedDataParallelPlugin
         from transformers import TrainingArguments
 
         from forgelm.trainer import ForgeTrainer
@@ -510,58 +614,23 @@ class TestFsdp1OnlyStrategiesAreRejectedAtConfigTime:
         )
         kwargs: dict = {}
         ForgeTrainer._apply_distributed_config(SimpleNamespace(), kwargs, dist_cfg)
-        TrainingArguments(output_dir=str(tmp_path), use_cpu=True, report_to=[], **kwargs)
+
+        assert kwargs["fsdp"] is True
+        assert kwargs["fsdp_config"]["version"] == 2
+        args = TrainingArguments(output_dir=str(tmp_path), use_cpu=True, report_to=[], **kwargs)
+        plugin = FullyShardedDataParallelPlugin(**args.fsdp_plugin_args)
+        assert plugin.fsdp_version == 2
+        assert plugin.reshard_after_forward is (strategy == "full_shard")
+        assert plugin.state_dict_type.name == state_dict
+        assert (plugin.auto_wrap_policy is not None) is auto_wrap
+        assert (type(plugin.cpu_offload).__name__ == "CPUOffloadPolicy") is offload
+        assert plugin.backward_prefetch is None
 
 
-class TestInertFsdpOptionsAreCalledOut:
-    """``fsdp_auto_wrap: false`` and ``fsdp_backward_prefetch: backward_post`` are ignored by FSDP2; say so (#104)."""
-
-    @staticmethod
-    def _config(**distributed):
-        from tests._helpers.factories import minimal_config
-
-        return ForgeConfig(**minimal_config(distributed={"strategy": "fsdp", **distributed}))
-
-    @staticmethod
-    def _warnings(config, caplog):
-        import logging
-
-        from forgelm.cli._config_load import _warn_inert_fsdp_options
-
-        with caplog.at_level(logging.WARNING):
-            _warn_inert_fsdp_options(config)
-        return [r.getMessage() for r in caplog.records if "distributed.fsdp_" in r.getMessage()]
-
-    def test_the_defaults_are_silent(self, caplog):
-        assert self._warnings(self._config(), caplog) == []
-
-    def test_turning_auto_wrap_off_is_called_out(self, caplog):
-        warned = self._warnings(self._config(fsdp_auto_wrap=False), caplog)
-        assert len(warned) == 1 and "fsdp_auto_wrap=false has no effect" in warned[0]
-
-    def test_backward_post_is_called_out(self, caplog):
-        warned = self._warnings(self._config(fsdp_backward_prefetch="backward_post"), caplog)
-        assert len(warned) == 1 and "backward_post" in warned[0]
-
-    def test_other_strategies_and_no_distributed_block_are_silent(self, caplog):
-        from tests._helpers.factories import minimal_config
-
-        deepspeed = ForgeConfig(**minimal_config(distributed={"strategy": "deepspeed", "fsdp_auto_wrap": False}))
-        plain = ForgeConfig(**minimal_config())
-        assert self._warnings(deepspeed, caplog) == []
-        assert self._warnings(plain, caplog) == []
-
-    def test_a_dry_run_reaches_the_warning(self, tmp_path, caplog, minimal_config):
-        import logging
-        from unittest.mock import patch
-
-        from forgelm.cli import EXIT_SUCCESS, main
-
-        cfg_path = tmp_path / "config.yaml"
-        cfg_path.write_text(yaml.dump(minimal_config(distributed={"strategy": "fsdp", "fsdp_auto_wrap": False})))
-        with caplog.at_level(logging.WARNING):
-            with patch("sys.argv", ["forgelm", "--config", str(cfg_path), "--dry-run"]):
-                with pytest.raises(SystemExit) as exc_info:
-                    main()
-        assert exc_info.value.code == EXIT_SUCCESS
-        assert any("fsdp_auto_wrap=false has no effect" in r.getMessage() for r in caplog.records)
+@pytest.mark.parametrize("prefetch", ["backward_pre", "backward_post"])
+def test_fsdp_warns_only_on_explicit_legacy_prefetch(minimal_config, caplog, prefetch):
+    ForgeConfig(**minimal_config(distributed={"strategy": "fsdp", "fsdp_auto_wrap": False}))
+    ForgeConfig(**minimal_config(distributed={"strategy": "deepspeed", "fsdp_backward_prefetch": prefetch}))
+    assert "distributed.fsdp_" not in caplog.text
+    ForgeConfig(**minimal_config(distributed={"strategy": "fsdp", "fsdp_backward_prefetch": prefetch}))
+    assert f"distributed.fsdp_backward_prefetch={prefetch} has no effect" in caplog.text

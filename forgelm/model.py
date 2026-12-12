@@ -93,21 +93,35 @@ def _hf_offline_mode() -> bool:
     return any(os.environ.get(var, "").strip().lower() not in _FALSEY_ENV_VALUES for var in _HF_OFFLINE_ENV_VARS)
 
 
-def _offline_load_kwargs() -> Dict[str, bool]:
+def _offline_load_kwargs(offline: bool = False) -> Dict[str, bool]:
     """Pass cache-only behavior explicitly when HF was imported before CLI setup."""
-    return {"local_files_only": True} if _hf_offline_mode() else {}
+    return {"local_files_only": True} if offline or _hf_offline_mode() else {}
+
+
+def _model_cache_kwargs(cache: Dict[str, bool], revision: Optional[str]) -> Dict[str, Any]:
+    """Transformers probes adapter_config.json separately using only adapter_kwargs."""
+    if not cache:
+        return {}
+    adapter: Dict[str, Any] = dict(cache)
+    if revision is not None:
+        adapter["revision"] = revision
+    return {**cache, "adapter_kwargs": adapter}
 
 
 def _cached_adapter_path(path: str, *, offline: bool) -> str:
-    """Resolve cached adapter files locally before PEFT can probe the Hub."""
+    return _checkpoint_path(path, None, offline=offline)
+
+
+def _checkpoint_path(path: str, revision: Optional[str], *, offline: bool) -> str:
+    """Resolve a single local snapshot before loaders can build Hub request headers."""
     if not offline:
         return path
     if os.path.isdir(path):
         return os.path.abspath(path)
     from huggingface_hub import snapshot_download
 
-    # Some PEFT versions probe file_exists() even with local_files_only.
-    return snapshot_download(path, local_files_only=True)
+    kwargs = {"revision": revision} if revision is not None else {}
+    return snapshot_download(path, local_files_only=True, **kwargs)
 
 
 def _normalize_model_revision(revision: Optional[str]) -> Optional[str]:
@@ -352,7 +366,7 @@ def _benchmark_base_revision(base_path: str, configured_base: str, revision: Opt
     return None
 
 
-def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optional[str]:
+def _prepare_explicit_revision(repo_id: str, revision: Optional[str], *, offline: bool = False) -> Optional[str]:
     """Resolve an opt-in post-training Hub revision without querying for unset or local inputs."""
     if revision is None:
         return None
@@ -363,7 +377,7 @@ def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optiona
                 "Pass the local PEFT checkpoint separately with --adapter (adapter= in Python)."
             )
         return None
-    pin, _ = prepare_revision_pin(repo_id, role=ROLE_BASE_MODEL, requested=revision)
+    pin, _ = prepare_revision_pin(repo_id, role=ROLE_BASE_MODEL, requested=revision, offline=offline)
     return _require_revision_sha(pin) if pin is not None else None
 
 
@@ -489,19 +503,20 @@ def _load_tokenizer(config: Any, trust_remote_code: bool, revision: Optional[str
     config-claimed guarantee that is only three-quarters true, which is worse
     than no claim at all.
     """
+    offline_kwargs = _offline_load_kwargs(getattr(config.model, "offline", False) is True)
     mm_cfg = getattr(config.model, "multimodal", None)
     if mm_cfg and mm_cfg.enabled:
         logger.info("Multimodal VLM mode enabled — loading with AutoProcessor.")
         from transformers import AutoProcessor
 
         tokenizer = AutoProcessor.from_pretrained(
-            config.model.name_or_path, trust_remote_code=trust_remote_code, revision=revision
+            config.model.name_or_path, trust_remote_code=trust_remote_code, revision=revision, **offline_kwargs
         )
     else:
         from transformers import AutoTokenizer
 
         tokenizer = AutoTokenizer.from_pretrained(
-            config.model.name_or_path, trust_remote_code=trust_remote_code, revision=revision
+            config.model.name_or_path, trust_remote_code=trust_remote_code, revision=revision, **offline_kwargs
         )
 
     # AutoProcessor (VLM) wraps the text tokenizer under ``.tokenizer`` and does
@@ -531,11 +546,15 @@ def _device_map_for(config: Any, is_distributed: bool):
     return None  # CPU-only
 
 
-def _load_model_config(name_or_path: str, *, trust_remote_code: bool, revision: Optional[str] = None) -> Any:
+def _load_model_config(
+    name_or_path: str, *, trust_remote_code: bool, revision: Optional[str] = None, offline: bool = False
+) -> Any:
     """Load the checkpoint's config object (the one every override below edits before the weights are built)."""
     from transformers import AutoConfig
 
-    return AutoConfig.from_pretrained(name_or_path, trust_remote_code=trust_remote_code, revision=revision)
+    return AutoConfig.from_pretrained(
+        name_or_path, trust_remote_code=trust_remote_code, revision=revision, **_offline_load_kwargs(offline)
+    )
 
 
 def _text_config(model_config: Any) -> Any:
@@ -566,8 +585,33 @@ def _merge_rope_parameters(current: dict, requested: dict) -> dict:
     return {**current, "full_attention": {**per_layer_type["full_attention"], **requested}}
 
 
+def _validate_longrope_dimension(text: Any, requested: dict) -> None:
+    """Match Transformers' rotary frequency count before allocating checkpoint weights."""
+    from .config import ConfigError
+
+    current = getattr(text, "rope_parameters", None) or {}
+    current = current.get("full_attention", current)
+    partial = requested.get(
+        "partial_rotary_factor", current.get("partial_rotary_factor", getattr(text, "partial_rotary_factor", 1.0))
+    )
+    head_dim = getattr(text, "head_dim", None) or text.hidden_size // text.num_attention_heads
+    rotary_dim = int(head_dim * partial)
+    expected = len(range(0, rotary_dim, 2))
+    for name in ("short_factor", "long_factor"):
+        actual = len(requested[name])
+        if actual != expected:
+            raise ConfigError(
+                f"training.rope_scaling.{name} requires {expected} factors for rotary dimension {rotary_dim}, got {actual}."
+            )
+
+
 def _config_with_rope_scaling(
-    name_or_path: str, rope_scaling: dict, *, trust_remote_code: bool, revision: Optional[str] = None
+    name_or_path: str,
+    rope_scaling: dict,
+    *,
+    trust_remote_code: bool,
+    revision: Optional[str] = None,
+    offline: bool = False,
 ) -> Any:
     """Load the model's config and apply ``training.rope_scaling`` to it.
 
@@ -582,11 +626,15 @@ def _config_with_rope_scaling(
     For a multimodal checkpoint the RoPE settings live in the text sub-config, which is where they are applied.
     A transformers without ``rope_parameters`` gets the legacy ``rope_scaling`` attribute instead.
     """
-    model_config = _load_model_config(name_or_path, trust_remote_code=trust_remote_code, revision=revision)
+    model_config = _load_model_config(
+        name_or_path, trust_remote_code=trust_remote_code, revision=revision, offline=offline
+    )
     target = _text_config(model_config)
     requested = dict(rope_scaling)
-    if "type" in requested and "rope_type" not in requested:
-        requested["rope_type"] = requested.pop("type")
+    if "type" in requested:
+        requested.setdefault("rope_type", requested.pop("type"))
+    if requested.get("rope_type") == "longrope":
+        _validate_longrope_dimension(target, requested)
     if hasattr(target, "rope_parameters"):
         target.rope_parameters = _merge_rope_parameters(dict(getattr(target, "rope_parameters", None) or {}), requested)
     else:
@@ -648,7 +696,12 @@ def _build_model_kwargs(config: Any, trust_remote_code: bool, revision: Optional
     dist_cfg = getattr(config, "distributed", None)
     is_distributed = bool(dist_cfg and dist_cfg.strategy)
 
-    kwargs: dict = {"trust_remote_code": trust_remote_code, "revision": revision}
+    offline = getattr(config.model, "offline", False) is True
+    kwargs: dict = {
+        "trust_remote_code": trust_remote_code,
+        "revision": revision,
+        **_model_cache_kwargs(_offline_load_kwargs(offline), revision),
+    }
     device_map = _device_map_for(config, is_distributed)
     if device_map is not None:
         kwargs["device_map"] = device_map
@@ -684,11 +737,15 @@ def _build_model_kwargs(config: Any, trust_remote_code: bool, revision: Optional
         if rope_scaling:
             logger.info("RoPE scaling enabled: %s", rope_scaling)
             model_config = _config_with_rope_scaling(
-                config.model.name_or_path, rope_scaling, trust_remote_code=trust_remote_code, revision=revision
+                config.model.name_or_path,
+                rope_scaling,
+                trust_remote_code=trust_remote_code,
+                revision=revision,
+                offline=offline,
             )
         else:
             model_config = _load_model_config(
-                config.model.name_or_path, trust_remote_code=trust_remote_code, revision=revision
+                config.model.name_or_path, trust_remote_code=trust_remote_code, revision=revision, offline=offline
             )
         if sliding_window:
             logger.info("Sliding window attention override: %d tokens", sliding_window)
@@ -795,6 +852,10 @@ def get_model_and_tokenizer(config: Any) -> Tuple[Any, Any]:
         offline=getattr(config.model, "offline", False),
     )
 
+    path = _checkpoint_path(config.model.name_or_path, pin, offline=bool(_offline_load_kwargs(config.model.offline)))
+    if path != config.model.name_or_path:
+        # Keep the caller's Hub identity for provenance and portable PEFT exports.
+        config = config.model_copy(update={"model": config.model.model_copy(update={"name_or_path": path})})
     tokenizer = _load_tokenizer(config, trust_remote_code, revision=pin)
     model_kwargs = _build_model_kwargs(config, trust_remote_code, revision=pin)
 

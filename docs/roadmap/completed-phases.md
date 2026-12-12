@@ -668,13 +668,9 @@ graph TD
    forgelm chat ./outputs/my_run
    ```
 
-   `forgelm chat`'s shipping form takes a positional checkpoint path
-   plus optional `--adapter`. It performs no safety screening and does
-   not read a YAML config: a per-turn Llama Guard screen via `--safety`
-   is not implemented, and the flag-form preview
-   (`forgelm chat ... --safety`) is NOT runnable. Screen a model with
-   `forgelm safety-eval --model <path> --default-probes` (or the
-   `evaluation.safety` block during training) before exposing it.
+   A training-time `evaluation.safety` result describes a checkpoint on a fixed probe set.
+   It does not filter replies generated later in `forgelm chat`.
+
 
 3. [x] **`forgelm export` — HF → GGUF conversion**
    Wraps `llama-cpp-python`'s `convert_hf_to_gguf.py`; no reimplementation. Handles adapter merge (LoRA + base → merged fp16) before conversion. Supports quants: `q2_k`, `q3_k_m`, `q4_k_m`, `q5_k_m`, `q8_0`, `f16`. SHA-256 of output artifact appended to `model_integrity.json`. Optional dependency: `pip install forgelm[export]`.

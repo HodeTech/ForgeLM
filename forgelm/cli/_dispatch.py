@@ -11,10 +11,8 @@ import sys
 
 from .._strict_json import dumps_strict
 from ._config_load import (
-    _apply_offline_flag,
     _disable_hub_telemetry,
     _load_config_or_exit,
-    _warn_inert_fsdp_options,
     enable_hf_offline,
 )
 from ._exit_codes import EXIT_CONFIG_ERROR, EXIT_SUCCESS, EXIT_TRAINING_ERROR, _clamp_exit_code
@@ -251,9 +249,9 @@ def _main_inner() -> None:
     preflight_evaluation = args.dry_run or not any(
         (args.fit_check, args.benchmark_only, args.merge, args.generate_data, args.compliance_export)
     )
-    config = _load_config_or_exit(args.config, json_output, preflight_evaluation=preflight_evaluation)
-    _apply_offline_flag(config, args.offline)
-    _warn_inert_fsdp_options(config)
+    config = _load_config_or_exit(
+        args.config, json_output, preflight_evaluation=preflight_evaluation, offline=args.offline
+    )
 
     if config.pipeline is not None:
         _dispatch_pipeline_mode(config, args, json_output)

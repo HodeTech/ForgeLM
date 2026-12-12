@@ -42,7 +42,7 @@ forgelm --config job.yaml
 
 ```
 ForgeLM/
-├── forgelm/                # Core Python package (32 single-file modules besides __init__/__main__, + 5 sub-packages)
+├── forgelm/                # Core Python package (34 single-file modules besides __init__/__main__, + 5 sub-packages)
 │   ├── __init__.py         # Lazy imports for fast CLI startup
 │   ├── cli/                # CLI sub-package (Phase 15 split)
 │   │   ├── _parser.py          # 19 subcommands + global flags
@@ -87,6 +87,8 @@ ForgeLM/
 │   ├── webhook.py          # Webhook notifications (Slack/Teams)
 │   ├── _http.py            # SSRF-guarded HTTP chokepoint
 │   ├── _artifact_paths.py  # Isolated model-directory validation
+│   ├── _offline.py         # Offline integration validation
+│   ├── _retention.py       # Retention preflight and reporting
 │   ├── _strict_json.py     # Strict JSON readers and writers
 │   ├── _trl_compat.py      # TRL preference-class export compatibility
 │   ├── _version.py         # __version__ + __api_version__ (decoupled)

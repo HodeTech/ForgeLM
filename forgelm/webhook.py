@@ -64,7 +64,8 @@ class WebhookNotifier:
         # (``forgelm/cli/subcommands/_approve.py``). Narrowing this to
         # ``ForgeConfig`` would be a type that lies about the contract the
         # class actually honours — see ``_resolve_url``'s ``getattr`` note.
-        self.config = config.webhook
+        offline = getattr(getattr(config, "model", None), "offline", False) is True
+        self.config = None if offline else config.webhook
 
     def _resolve_url(self) -> Optional[str]:
         """Pick the webhook URL from the config, falling back to url_env."""

@@ -33,7 +33,7 @@ flowchart LR
 
 ```yaml
 model:
-  name_or_path: "Qwen/Qwen2.5-7B-Instruct"
+  name_or_path: "mistralai/Mistral-7B-Instruct-v0.1"
   max_length: 32768
   load_in_4bit: true
 
@@ -45,23 +45,28 @@ training:
   trainer_type: "sft"
   packing: true                         # throughput için kritik
   neftune_noise_alpha: 5.0              # eğitim-zamanı embedding gürültüsü
-  rope_scaling:
-    type: "linear"
-    factor: 4.0                         # 8K base × 4 = 32K
-  sliding_window_attention: 4096        # 4K pencerelerde işle
+  sliding_window_attention: 2048
 
 data:
   dataset_name_or_path: "data/long-docs.jsonl"
 ```
 
+[Mistral v0.1 yapılandırması](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.1/blob/main/config.json) 32.768 konum ve 4.096 tokenlık bir kayan pencere tanımlar.
+Örnek, pencereyi 2.048 tokene indirir. Bu bağlam uzunluğu için RoPE ölçeklemesi gerekmez.
+Bir adaptörü taşırken `forgelm_context.json` dosyasını yanında tutun. ForgeLM, model katmanlarını
+oluşturmadan önce bu dosyadaki etkin RoPE ve pencere ayarlarını uygular.
+Hub adaptörlerinde ForgeLM bu dosyayı çevrimiçi arar ve adaptör ile tokenizer dosyalarını aynı commit'ten indirir. Çevrimdışı koşular yalnızca yerel önbelleği kullanır.
+
 ## RoPE scaling tipleri
+
+ForgeLM, `type` değerini `rope_type` olarak okur ve ayarları modelin yapılandırmasıyla birleştirir. Siz değiştirmedikçe `rope_theta` korunur. Tam ve kayan pencere dikkat parametreleri ayrı olan modellerde ölçekleme tam dikkat katmanlarına uygulanır.
 
 | Tip | En iyi kullanım | Notlar |
 |---|---|---|
 | `linear` | Muhafazakar uzatma (2-4×) | Basit, iyi anlaşılan; aşırı faktörlerde hafif kalite kaybı. |
 | `dynamic` | Agresif uzatma (4-8×) | Inference'ta girdi uzunluğuna göre ölçeği ayarlar. |
 | `yarn` | Maksimum uzatma (8-32×) | YaRN — uç bağlamlarda en iyi kalite. >32K için önerilir. |
-| `longrope` | Boyut başına ölçekleme | Per-dim ölçeği öğrenir. En esnek, en çok VRAM. |
+| `longrope` | Boyut başına | `short_factor` ve `long_factor` için modelin RoPE boyutlarına uygun, eşit uzunlukta, pozitif ve sonlu sayı listeleri verin. |
 
 8K → 32K için çoğu projede `linear` ve `factor: 4.0` yeterli. 8K → 128K için `yarn` kullanın.
 

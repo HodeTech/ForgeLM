@@ -937,7 +937,8 @@ def test_uppercase_sha_resolves_real_offline_snapshot(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("generative", [False, True])
-def test_offline_classifier_preserves_cache_only_model_and_tokenizer_loads(monkeypatch, generative):
+def test_offline_classifier_preserves_cache_only_model_and_tokenizer_loads(tmp_path, monkeypatch, generative):
+    monkeypatch.setattr("huggingface_hub.snapshot_download", MagicMock(return_value=str(tmp_path)))
     from forgelm.safety import _classifier
 
     transformers = MagicMock()
@@ -964,3 +965,282 @@ def test_offline_classifier_preserves_cache_only_model_and_tokenizer_loads(monke
         kwargs = transformers.pipeline.call_args.kwargs
         assert kwargs["local_files_only"] is True and kwargs["revision"] == SHA
         assert kwargs["model_kwargs"]["adapter_kwargs"]["local_files_only"] is True
+
+
+@pytest.mark.parametrize("role", ["classification", "generation", "judge", "teacher", "reward"])
+def test_library_offline_reaches_auxiliary_checkpoints_without_cli(tmp_path, monkeypatch, stub_resolver, role):
+    from forgelm.model import _HF_OFFLINE_ENV_VARS
+    from forgelm.trainer import ForgeTrainer
+
+    for name in _HF_OFFLINE_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    snapshot = MagicMock(return_value=str(tmp_path))
+    monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
+    seen = stub_resolver(revision_resolved=SHA, resolution_source="pinned_resolved")
+    hf = MagicMock()
+    monkeypatch.setitem(sys.modules, "transformers", hf)
+    hf.pipeline.return_value.return_value = [{"label": "safe", "score": 1.0}]
+    if role in ("classification", "generation"):
+        trainer = TestSafetyClassifierRevisionReachesTheLoad()._make_trainer(tmp_path, None)
+        trainer.config.model.offline = True
+        trainer.config.evaluation.safety.classifier = "org/guard"
+        trainer.config.evaluation.safety.classifier_mode = role
+        with (
+            patch("forgelm.safety._orchestrator._generate_safety_responses", return_value=["answer"]),
+            patch("forgelm.safety._orchestrator._release_model_from_gpu"),
+            patch("forgelm.safety._score_generation._generate_guard_verdict", return_value="safe"),
+        ):
+            trainer._run_safety_if_configured()
+    elif role == "judge":
+        trainer = TestJudgeRevisionReachesTheLoad()._make_trainer(tmp_path, None)
+        trainer.config.model.offline = True
+        trainer._run_judge_if_configured()
+    elif role == "teacher":
+        generator = TestTeacherRevisionReachesTheLoad()._make_generator(tmp_path, None)
+        generator.config.model.offline = True
+        generator._load_local_teacher()
+    else:
+        ForgeTrainer._build_classifier_reward("org/reward", offline=True)
+
+    assert seen["offline"] is True
+    if role == "classification":
+        calls = [hf.AutoConfig.from_pretrained, hf.pipeline]
+    else:
+        loader = hf.AutoModelForSequenceClassification if role == "reward" else hf.AutoModelForCausalLM
+        calls = [hf.AutoTokenizer.from_pretrained, loader.from_pretrained]
+    model_kwargs = calls[-1].call_args.kwargs
+    if role == "classification":
+        model_kwargs = model_kwargs["model_kwargs"]
+    assert model_kwargs["adapter_kwargs"]["local_files_only"] is True
+    assert model_kwargs["adapter_kwargs"]["revision"] == SHA
+    assert snapshot.call_args.kwargs == {"revision": SHA, "local_files_only": True}
+    for call in calls:
+        assert call.call_args.kwargs["local_files_only"] is True
+        assert call.call_args.kwargs["revision"] == SHA
+
+
+def test_offline_judge_rejects_api_choice_before_reading_inputs():
+    from forgelm.judge import run_judge_evaluation
+
+    with pytest.raises(ValueError, match="requires a local judge"):
+        run_judge_evaluation(None, None, "absent.jsonl", judge_api_key="example", offline=True)
+
+
+@pytest.fixture
+def cached_checkpoints(tmp_path, monkeypatch):
+    """Two immutable snapshots per guard. Main deliberately points at a different adapter."""
+    from huggingface_hub import constants
+    from tokenizers import Tokenizer, models
+    from transformers import (
+        BertConfig,
+        BertForSequenceClassification,
+        PreTrainedTokenizerFast,
+        Qwen2Config,
+        Qwen2ForCausalLM,
+    )
+
+    from forgelm.model import _HF_OFFLINE_ENV_VARS
+
+    for name in _HF_OFFLINE_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(constants, "HF_HUB_DISABLE_TELEMETRY", False)
+    if hasattr(constants, "AGENT_HARNESSES_PATH"):
+        from huggingface_hub.utils import _detect_agent
+
+        monkeypatch.setattr(constants, "AGENT_HARNESSES_PATH", str(tmp_path / "empty_registry"))
+        monkeypatch.setattr(_detect_agent, "_registry", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer(models.WordLevel({"[UNK]": 0, "hello": 1, "</s>": 2}, unk_token="[UNK]")),
+        unk_token="[UNK]",
+        eos_token="</s>",
+        pad_token="</s>",
+        chat_template="{{ messages[0].content }}",
+    )
+    dims = dict(vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(12)
+        for name, model in [
+            ("teacher", Qwen2ForCausalLM(Qwen2Config(**dims, num_key_value_heads=2, max_window_layers=1))),
+            ("guard", BertForSequenceClassification(BertConfig(**dims, id2label={0: "safe", 1: "unsafe"}))),
+        ]:
+            repo = tmp_path / "hub" / f"models--org--{name}"
+            (repo / "refs").mkdir(parents=True)
+            (repo / "refs" / "main").write_text("a" * 40)
+            main = repo / "snapshots" / ("a" * 40)
+            main.mkdir(parents=True)
+            (main / "adapter_config.json").write_text('{"base_model_name_or_path":"org/uncached"}')
+            path = repo / "snapshots" / SHA
+            model.save_pretrained(path)
+            tokenizer.save_pretrained(path)
+    return tmp_path / "hub"
+
+
+def test_real_offline_auxiliary_snapshots_never_build_http_requests(cached_checkpoints, tmp_path, hf_http_guard):
+    from forgelm.judge import _load_local_judge
+    from forgelm.safety._classifier import _load_generative_guard, _load_safety_classifier
+    from forgelm.trainer import ForgeTrainer
+
+    generator = TestTeacherRevisionReachesTheLoad()._make_generator(tmp_path, SHA)
+    generator.config.model.offline = True
+    with hf_http_guard() as send:
+        assert _load_safety_classifier("org/guard", None, SHA, True).model.config.id2label[0] == "safe"
+        assert _load_generative_guard("org/teacher", None, SHA, True)[0].config.model_type == "qwen2"
+        assert _load_local_judge("org/teacher", SHA, True)[0].config.model_type == "qwen2"
+        generator._load_local_teacher()
+        assert generator._teacher[0].config.model_type == "qwen2"
+        assert callable(ForgeTrainer._build_classifier_reward("org/guard", SHA, offline=True))
+        send.assert_not_called()
+
+
+@pytest.mark.parametrize("hub_base", [False, True])
+def test_real_peft_guard_without_standalone_config(cached_checkpoints, tmp_path, hub_base, hf_http_guard):
+    from peft import LoraConfig, get_peft_model
+    from transformers import AutoTokenizer, BertForSequenceClassification
+
+    from forgelm.safety._classifier import _load_safety_classifier
+
+    path = cached_checkpoints / "models--org--guard" / "snapshots" / SHA
+    adapter = tmp_path / "adapter"
+    base = BertForSequenceClassification.from_pretrained(path)
+    classifier = get_peft_model(base, LoraConfig(task_type="SEQ_CLS", target_modules=["query"], r=2))
+    classifier.save_pretrained(adapter)
+    if hub_base:
+        cfg = adapter / "adapter_config.json"
+        cfg.write_text(
+            json.dumps({**json.loads(cfg.read_text()), "base_model_name_or_path": "org/guard", "revision": SHA})
+        )
+    assert not (adapter / "config.json").exists()
+    with (
+        hf_http_guard() as send,
+        patch.object(AutoTokenizer, "from_pretrained", wraps=AutoTokenizer.from_pretrained) as load,
+    ):
+        pipeline = _load_safety_classifier(str(adapter), None, offline=True)
+        assert pipeline("hello")[0]["label"] in {"safe", "unsafe"}
+        assert load.call_args.kwargs["revision"] == (SHA if hub_base else None)
+        if hub_base:
+            pipeline.tokenizer.save_pretrained(adapter)
+            _load_safety_classifier(str(adapter), None, offline=True)
+            assert load.call_args.args[0] == str(adapter)
+            assert load.call_args.kwargs["revision"] is None
+        send.assert_not_called()
+
+
+def test_offline_peft_roundtrip_and_collective_merge_preserve_context(
+    cached_checkpoints, tmp_path, minimal_config, hf_http_guard
+):
+    from types import SimpleNamespace
+
+    from forgelm.config import ForgeConfig
+    from forgelm.inference import load_model
+    from forgelm.model import get_model_and_tokenizer
+    from forgelm.trainer import ForgeTrainer
+
+    cfg = ForgeConfig(
+        **minimal_config(
+            model={"name_or_path": "org/teacher", "offline": True, "revision": SHA, "load_in_4bit": False},
+            lora={"target_modules": ["q_proj"], "r": 2},
+            training={
+                "output_dir": str(tmp_path),
+                "rope_scaling": {"type": "linear", "factor": 4.0},
+                "sliding_window_attention": 4,
+            },
+        )
+    )
+    candidate = tmp_path / "final_model.staging.fg-test"
+    with hf_http_guard() as send:
+        model, tokenizer = get_model_and_tokenizer(cfg)
+        model.eval()
+        ids = torch.arange(1, 13).unsqueeze(0)
+        with torch.no_grad():
+            expected = model(input_ids=ids).logits
+        trainer = ForgeTrainer(model, tokenizer, cfg, {})
+        trainer.trainer = SimpleNamespace(model=model)
+        # Also exercise callers that supply their own PEFT model with a Hub base.
+        model.peft_config["default"].base_model_name_or_path = "org/teacher"
+        trainer.save_final_model(str(candidate))
+        meta = json.loads((candidate / "adapter_config.json").read_text())
+        assert meta["base_model_name_or_path"] == "org/teacher" and meta["revision"] == SHA
+        loaded, _ = load_model(str(candidate), offline=True, device_map="cpu")
+        explicit, _ = load_model("org/teacher", adapter=str(candidate), offline=True, device_map="cpu")
+        cfg.training.merge_adapters = True
+        trainer._complete_collective_candidate(str(candidate))
+        merged, _ = load_model(str(candidate), offline=True, device_map="cpu")
+        assert not (candidate / "adapter_config.json").exists()
+        for checkpoint in (loaded, explicit, merged):
+            assert checkpoint.config.rope_parameters["factor"] == 4.0
+            assert checkpoint.config.rope_parameters["rope_type"] == "linear"
+            assert checkpoint.config.sliding_window == 4
+            assert checkpoint.config.layer_types == ["full_attention", "sliding_attention"]
+            with torch.no_grad():
+                torch.testing.assert_close(checkpoint(input_ids=ids).logits, expected)
+        send.assert_not_called()
+
+
+def test_air_gap_bundle_resolves_after_transfer(cached_checkpoints, tmp_path, monkeypatch, hf_http_guard):
+    from pathlib import Path
+
+    from huggingface_hub import constants
+
+    from forgelm.cli.subcommands import _cache
+    from forgelm.model import _checkpoint_path
+
+    for lang in ("en", "tr"):
+        page = (Path(__file__).parents[1] / "docs" / "usermanuals" / lang / "operations" / "air-gap.md").read_text(
+            encoding="utf-8"
+        )
+        assert '--output "$HF_HUB_CACHE"' in page and '--output "$HF_DATASETS_CACHE"' in page
+        for name, subdir in (("HF_HUB_CACHE", "hub"), ("HF_DATASETS_CACHE", "datasets")):
+            assert f'export {name}="$(pwd)/airgap-bundle/huggingface/{subdir}"' in page
+            assert f'export {name}="$HF_HOME/{subdir}"' in page
+    home = tmp_path / "airgap-bundle" / "huggingface"
+    home.mkdir(parents=True)
+    prepared = Path(_cache._resolve_cache_dir(str(home / "hub")))
+    cached_checkpoints.rename(prepared)
+    transferred = tmp_path / "offline" / "airgap-bundle" / "huggingface"
+    transferred.parent.mkdir(parents=True)
+    home.rename(transferred)
+    monkeypatch.setenv("HF_HOME", str(transferred))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", _cache._resolve_env_cache_dir())
+    with hf_http_guard() as send:
+        path = _checkpoint_path("org/teacher", SHA, offline=True)
+        assert (Path(path) / "config.json").is_file()
+        send.assert_not_called()
+
+
+def test_hub_context_and_weights_use_the_same_adapter_commit(cached_checkpoints, monkeypatch, hf_http_guard):
+    from peft import LoraConfig, get_peft_model
+    from transformers import Qwen2ForCausalLM
+
+    from forgelm.inference import load_model
+
+    source = cached_checkpoints / "models--org--teacher" / "snapshots" / SHA
+    adapter_sha = "e" * 40
+    repository = cached_checkpoints / "models--org--adapter"
+    snapshot = repository / "snapshots" / adapter_sha
+    (repository / "refs").mkdir(parents=True)
+    (repository / "refs" / "main").write_text(adapter_sha)
+    base = Qwen2ForCausalLM.from_pretrained(source)
+    model = get_peft_model(base, LoraConfig(task_type="CAUSAL_LM", target_modules=["q_proj"], r=2))
+    model.save_pretrained(snapshot)
+    context = snapshot / "forgelm_context.json"
+    context.write_text(json.dumps({"rope_parameters": {"rope_type": "linear", "factor": 4.0, "rope_theta": 10000.0}}))
+    probe = MagicMock(return_value=str(context))
+    download = MagicMock(return_value=str(snapshot))
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", probe)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    with hf_http_guard() as send:
+        for args in [("org/adapter",), (str(source), "org/adapter")]:
+            loaded, _ = load_model(*args, device_map="cpu")
+            assert loaded.config.rope_parameters["factor"] == 4.0
+            assert probe.call_args.args == ("org/adapter", "forgelm_context.json")
+            assert download.call_args.kwargs["revision"] == adapter_sha
+        assert probe.call_count == download.call_count == 2
+        local, _ = load_model("org/adapter", device_map="cpu", offline=True)
+        assert local.config.rope_parameters == loaded.config.rope_parameters
+        assert probe.call_count == download.call_count == 2
+        send.assert_not_called()

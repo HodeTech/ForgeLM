@@ -63,6 +63,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import ValidationError
 
 from .._eval_inputs import _validate_evaluation_inputs, _validate_pipeline_evaluation_inputs
+from .._model_publication import _PublicationWorkers
 from .._strict_json import dumps_strict
 from ..config import ConfigError, ForgeConfig, PipelineConfig, PipelineStage, merge_pipeline_stage_config
 from ._exit_codes import (
@@ -396,15 +397,8 @@ class PipelineOrchestrator:
         self.config_hash: str = _compute_pipeline_config_hash(pipeline_yaml_bytes)
         self.output_format: str = output_format
         self.paths: Dict[str, str] = _pipeline_paths(root_cfg)
-        # Lazy-initialised audit-log writer.  Pinned to the pipeline run
-        # id on first event so every ``pipeline.*`` entry in the JSONL
-        # stream carries the same top-level ``run_id`` (Phase 14 review
-        # final-round F-B-1).  Pre-fix, ``_audit_event`` constructed a
-        # fresh ``AuditLogger`` per call → every event got a different
-        # auto-generated ``fg-<random>`` run_id, breaking SIEM-style
-        # grouping and the Article 12 record-keeping correlation
-        # contract.  The pipeline_run_id is set in state.pipeline_run_id
-        # before any event fires, so the caller passes it through.
+        self._workers: Optional[_PublicationWorkers] = None
+        # Cache one writer pinned to the shared pipeline run ID across every transition.
         self._audit_logger: Optional[Any] = None
 
     # -- run-mode entry points ------------------------------------------------
@@ -744,10 +738,11 @@ class PipelineOrchestrator:
         # ``skipped_due_to_prior_revert``.
         stage_state.status = "failed"
         # 'passed' in gate_decision attests a completed stage to the verifier.
-        stage_state.gate_decision = None if stage_state.published else "failed"
+        if stage_state.gate_decision != "retention_blocked":
+            stage_state.gate_decision = None if stage_state.published else "failed"
         if stage_state.published:
             stage_state.evaluation_passed = True
-        elif exit_code == EXIT_EVAL_FAILURE:
+        elif exit_code == EXIT_EVAL_FAILURE and stage_state.gate_decision != "retention_blocked":
             stage_state.evaluation_passed = False
         state.stopped_at = stage.name
         new_worst = max(worst_exit, exit_code)
@@ -778,12 +773,7 @@ class PipelineOrchestrator:
         stage_filter: Optional[str],
         input_model_override: Optional[str],
     ) -> int:
-        """Setup + invoke a single stage's trainer.  Returns the per-stage exit code.
-
-        Caller is responsible for translating the returned exit code
-        into the next-state transition via :meth:`_handle_stage_outcome`.
-        Extracted from :meth:`run` for Sonar python:S3776 hygiene.
-        """
+        """Prepare a stage and return its exit code for _handle_stage_outcome."""
         stage_state = state.stages[index]
         stage_state.index = index
         stage_state.name = stage.name
@@ -944,6 +934,8 @@ class PipelineOrchestrator:
             cause = "failed with a training error"
         elif prior is not None and prior.exit_code == EXIT_CONFIG_ERROR:
             cause = "failed with a config error"
+        elif prior is not None and prior.gate_decision == "retention_blocked":
+            cause = "was blocked by the retention policy before evaluation"
         elif prior is not None and prior.exit_code == EXIT_EVAL_FAILURE:
             cause = "failed an evaluation gate"
         else:
@@ -1101,30 +1093,14 @@ class PipelineOrchestrator:
             )
         return None
 
-    def run(
+    def _prepare_execution(
         self,
-        *,
-        stage_filter: Optional[str] = None,
-        resume_from: Optional[str] = None,
-        force_resume: bool = False,
-        input_model_override: Optional[str] = None,
-    ) -> int:
-        """Execute the pipeline.  Returns a process exit code.
-
-        ``stage_filter`` and ``resume_from`` are mutually exclusive; the
-        caller (CLI parser) validates this before reaching here.
-
-        Exit-code aggregation uses ``worst_exit = max(worst_exit, code)``
-        across stages, giving the numeric precedence:
-        ``EXIT_AWAITING_APPROVAL (4)`` > ``EXIT_EVAL_FAILURE (3)`` >
-        ``EXIT_TRAINING_ERROR (2)`` > ``EXIT_CONFIG_ERROR (1)`` >
-        ``EXIT_SUCCESS (0)``.  An approval gate triggers an immediate
-        ``break`` (later stages stay ``pending``) and any other non-zero
-        outcome sets ``chain_broken = True`` (later stages skip with
-        ``skipped_due_to_prior_revert``), so multi-stage compounding is
-        rare — in practice the return value reflects the single failing
-        stage's exit code.
-        """
+        stage_filter: Optional[str],
+        resume_from: Optional[str],
+        force_resume: bool,
+        input_model_override: Optional[str],
+    ) -> Optional[Tuple[PipelineState, List[str], Optional[str]]]:
+        """Decide once on rank zero, including any promotions during resume."""
         # 0. Pre-flight: output_dir collisions across stages.  Same
         # guard that ``dry_run`` runs; mirrored here so an operator
         # who skipped ``--dry-run`` doesn't silently overwrite
@@ -1132,21 +1108,20 @@ class PipelineOrchestrator:
         collision_msg = self._check_output_dir_collisions()
         if collision_msg is not None:
             logger.error(collision_msg)
-            return EXIT_CONFIG_ERROR
+            return None
 
-        # 1. Load (or initialise) state.
-        state, state_err = self._prepare_resume_or_init_state(
+        state, _ = self._prepare_resume_or_init_state(
             resume_from=resume_from, force_resume=force_resume, stage_filter=stage_filter
         )
         if state is None:
-            return state_err  # type: ignore[return-value]
+            return None
 
         # 2. Determine which stages to execute.
         stages_to_skip_completed: List[str] = []
         if resume_from is not None:
-            skiplist, skiplist_err = self._resolve_resume_skiplist(state=state, resume_from=resume_from)
+            skiplist, _ = self._resolve_resume_skiplist(state=state, resume_from=resume_from)
             if skiplist is None:
-                return skiplist_err  # type: ignore[return-value]
+                return None
             stages_to_skip_completed = skiplist
 
         # 2a. ``--stage`` validation + auto-chain seeding.
@@ -1160,7 +1135,7 @@ class PipelineOrchestrator:
                 logger.error("%s", exc)
                 if self.output_format == "json":
                     print(dumps_strict({"success": False, "error": str(exc)}))
-                return EXIT_CONFIG_ERROR
+                return None
             prev_output_for_filter = seed
             # Use the same spelling in both manifest entries so chain verification
             # accepts equivalent paths from an earlier run's state.
@@ -1180,7 +1155,30 @@ class PipelineOrchestrator:
             logger.error("Pipeline evaluation inputs are invalid: %s", exc)
             if self.output_format == "json":
                 print(dumps_strict({"success": False, "error": str(exc)}))
+            return None
+
+        return state, stages_to_skip_completed, prev_output_for_filter
+
+    def run(
+        self,
+        *,
+        stage_filter: Optional[str] = None,
+        resume_from: Optional[str] = None,
+        force_resume: bool = False,
+        input_model_override: Optional[str] = None,
+    ) -> int:
+        """Broadcast the primary's resolved plan, run the stages, and return the worst exit code.
+
+        Filter and resume are mutually exclusive. An approval gate stops
+        execution immediately and other failures skip the remaining stages.
+        """
+        self._workers = _PublicationWorkers.from_launcher(self.root_cfg)
+        setup = self._workers.on_primary(
+            lambda: self._prepare_execution(stage_filter, resume_from, force_resume, input_model_override)
+        )
+        if setup is None:
             return EXIT_CONFIG_ERROR
+        state, stages_to_skip_completed, prev_output_for_filter = setup
 
         # 3. Emit pipeline.started + webhook (fresh runs only).
         if resume_from is None:
@@ -1205,7 +1203,8 @@ class PipelineOrchestrator:
 
         # 5+6. Final state + manifest + summary.
         self._finalise_pipeline(state, worst_exit)
-        self._emit_summary(state)
+        if self._workers.is_primary:
+            self._emit_summary(state)
         return worst_exit
 
     def dry_run(self) -> int:
@@ -1427,11 +1426,13 @@ class PipelineOrchestrator:
             return None
 
     def _save_state(self, state: PipelineState) -> None:
-        """Persist state file + refresh pipeline manifest.
+        """Propagate rank-zero write failures to all ranks before the next collective."""
+        if self._workers:
+            self._workers.on_primary(lambda: self._write_state(state))
+        else:
+            self._write_state(state)
 
-        Both writes are atomic.  Manifest export is delegated to
-        :mod:`forgelm.compliance` so the schema lives in one place.
-        """
+    def _write_state(self, state: PipelineState) -> None:
         _atomic_write_json(self.paths["state_file"], _serialise_state(state))
         # Lazy import — compliance has its own heavy deps for the
         # Annex-IV verifier path; only needed when we actually export.
@@ -1441,34 +1442,13 @@ class PipelineOrchestrator:
         _atomic_write_json(self.paths["manifest_file"], manifest)
 
     def _audit_event(self, event: str, *, pipeline_run_id: str, **fields: Any) -> None:
-        """Append-only audit log entry under the **pipeline** root output dir.
+        """Write each pipeline transition once, under the shared pipeline ID.
 
-        Two separate audit-log streams exist on a multi-stage run:
-
-        - **Pipeline-level** (this method): ``<pipeline.output_dir>/
-          audit_log.jsonl`` — carries ``pipeline.*`` lifecycle events
-          (started / stage_started / stage_completed / stage_gated /
-          stage_reverted / force_resume / completed).
-        - **Stage-level** (emitted by each ``ForgeTrainer``):
-          ``<stage.training.output_dir>/audit_log.jsonl`` — carries the
-          existing ``training.*`` vocabulary unchanged from a single-
-          stage v0.6.0 run.
-
-        Both files are append-only JSONL.  Reviewers can correlate by
-        joining on ``pipeline_run_id`` (present in every pipeline event)
-        with the per-stage ``training_manifest.json`` ``training_run_id``.
-        See ``docs/guides/pipeline.md`` "Audit events" for the full
-        join key matrix.
-
-        Phase 14 review final-round F-B-1: the ``AuditLogger`` instance
-        is cached on the orchestrator and pinned to the pipeline run
-        id, so every entry's top-level ``run_id`` field equals the
-        pipeline run id (instead of a fresh auto-generated
-        ``fg-<random>`` per event, which broke SIEM-style grouping and
-        the Article 12 correlation contract).  ``pipeline_run_id`` is
-        now a required keyword argument so callers cannot silently
-        regress this.
+        Each stage also keeps its own training audit log. See the audit
+        event mapping in ``docs/guides/pipeline.md`` for correlation.
         """
+        if self._workers and not self._workers.is_primary:
+            return
         try:
             from ..compliance import AuditLogger
 
@@ -1491,6 +1471,8 @@ class PipelineOrchestrator:
         ``getattr`` so a fork that pinned an older webhook module
         doesn't crash here).
         """
+        if self._workers and not self._workers.is_primary:
+            return
         try:
             from ..webhook import WebhookNotifier
 
@@ -1594,13 +1576,7 @@ class PipelineOrchestrator:
         stage_name: str,
         stage_state: PipelineStageState,
     ) -> Optional[Any]:
-        """Run a single stage's :class:`ForgeTrainer` lifecycle.
-
-        Returns the ``TrainResult`` on success, ``None`` on import /
-        runtime failure (caller maps to the right exit code via
-        ``stage_state.error``).  Extracted from ``_run_single_stage``
-        for Sonar python:S3776 cognitive-complexity hygiene.
-        """
+        """Return the stage result, or record import/runtime failures in stage_state.error."""
         # Defer heavy imports so dry-run / --stage on a different stage
         # doesn't load torch.
         try:
@@ -1619,6 +1595,10 @@ class PipelineOrchestrator:
         # a per-stage failure rather than a Python traceback that
         # strands the pipeline state.
         try:
+            from .._retention import _retention_preflight
+
+            if (blocked := _retention_preflight(stage_cfg)) is not None:
+                return blocked
             if not stage_cfg.model.offline:
                 setup_authentication(stage_cfg.auth.hf_token if stage_cfg.auth else None)
             model, tokenizer = get_model_and_tokenizer(stage_cfg)
@@ -1644,11 +1624,7 @@ class PipelineOrchestrator:
         input_model_override: Optional[str],
         state: PipelineState,
     ) -> int:
-        """Materialise the per-stage ForgeConfig, run the trainer, record results.
-
-        Returns the per-stage exit code; the caller decides what to do
-        with it (continue, halt, gate).
-        """
+        """Run one stage and capture only the evidence produced by this attempt."""
         stage_state.input_source = self._resolve_input_source(
             input_model_override=input_model_override,
             stage_model_set=stage.model is not None,
@@ -1685,6 +1661,12 @@ class PipelineOrchestrator:
             return EXIT_CONFIG_ERROR
         if result is None:
             return EXIT_TRAINING_ERROR
+
+        if getattr(result, "retention_blocked", False) is True:
+            stage_state.gate_decision = "retention_blocked"
+            stage_state.error = result.error
+            stage_state.training_manifest = None
+            return EXIT_EVAL_FAILURE
 
         # Capture results onto the stage state.
         stage_state.metrics = {k: float(v) for k, v in (result.metrics or {}).items() if isinstance(v, (int, float))}
@@ -1855,11 +1837,11 @@ def run_pipeline_from_args(
         )
     except (ConfigError, ValidationError) as e:
         logger.error("Pipeline configuration error: %s", e)
-        if output_format == "json":
+        if output_format == "json" and (orchestrator._workers is None or orchestrator._workers.is_primary):
             print(dumps_strict({"success": False, "error": str(e)}))
         return EXIT_CONFIG_ERROR
     except Exception as e:  # noqa: BLE001 — best-effort: top-of-CLI pipeline catch mirrors cli/_training.py. The orchestrator crosses state-file I/O, manifest generation, per-stage merge/validation, and trainer invocation; any leak must surface as a structured CLI failure (traceback in the log) and the 2-key JSON envelope on stdout rather than a raw traceback that breaks JSON parsers.  # NOSONAR
         logger.exception("Pipeline run failed.")
-        if output_format == "json":
+        if output_format == "json" and (orchestrator._workers is None or orchestrator._workers.is_primary):
             print(dumps_strict({"success": False, "error": str(e)}))
         return EXIT_TRAINING_ERROR

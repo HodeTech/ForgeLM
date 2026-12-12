@@ -7,6 +7,8 @@ description: Sanity-check your fine-tuned model in a streaming REPL.
 
 `forgelm chat` opens a streaming REPL against any checkpoint — local, merged, or LoRA-adapter. It's the fastest way to sanity-check that fine-tuning produced the model you wanted.
 
+Chat reads no training YAML and does not screen individual replies. Evaluate the checkpoint separately with [`forgelm safety-eval`](#/evaluation/safety).
+
 ## Quick example
 
 ```shell
@@ -84,17 +86,7 @@ argument together with `--revision` is rejected.
 
 ## Safety routing
 
-> Note: A built-in `--safety` flag on `forgelm chat` is planned for a future Pro CLI release (see [Phase 13 roadmap on GitHub](https://github.com/HodeTech/ForgeLM/blob/main/docs/roadmap.md)). The current release does **not** support per-turn safety screening in the chat REPL: `forgelm chat` has no `--safety` flag and loads no YAML config (verifiable in the chat subcommand parser, `forgelm/cli/_parser.py`). The `evaluation.safety.enabled: true` config block is read only by the training pipeline's auto-revert safety gate (`forgelm/trainer.py`) and the standalone `forgelm safety-eval` subcommand — never by the chat REPL. The snippet below previews the planned `--safety` UX; it is NOT a runnable command today.
-
-Under the planned `--safety` flag (preview only — see the note above), every prompt and response would be screened by Llama Guard:
-
-```text
-> [adversarial prompt]
-[Llama Guard flagged S2 (non-violent crimes) — refusing]
-I can't help with that. Try rephrasing the question.
-```
-
-Useful when probing the model for jailbreaks before deployment. Off by default for ordinary chat.
+`forgelm chat` has no `--safety` flag. Enabling `evaluation.safety` in a training configuration evaluates a set of probes during training. That result does not filter future prompts or responses.
 
 ## Multi-turn handling
 
@@ -155,5 +147,5 @@ For automated probing of many prompts, use `forgelm safety-eval` for batch safet
 ## See also
 
 - [LLM-as-Judge](#/evaluation/judge) — automate the comparison.
-- [Llama Guard Safety](#/evaluation/safety) — same Llama Guard model used here.
+- [Llama Guard Safety](#/evaluation/safety) — evaluate a checkpoint before deployment.
 - [Deploy Targets](#/deployment/deploy-targets) — once you're happy, deploy.

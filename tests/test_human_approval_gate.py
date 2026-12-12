@@ -529,14 +529,12 @@ class TestForgelmApprove:
         assert ei.value.code == 1
 
     def test_approve_resolves_metrics_from_manifest(self, tmp_path: Path, monkeypatch) -> None:
-        import yaml
-
         run_id = "fg-metrics00000aa"
         output_dir = self._seed_run(tmp_path, run_id)
-        compliance_dir = output_dir / "compliance"
+        compliance_dir = output_dir / "final_model.staging" / "compliance"
         compliance_dir.mkdir()
-        (compliance_dir / "training_manifest.yaml").write_text(
-            yaml.safe_dump({"final_metrics": {"eval_loss": 0.42, "accuracy": 0.95}}),
+        (compliance_dir / "compliance_report.json").write_text(
+            json.dumps({"run_id": run_id, "evaluation_results": {"metrics": {"eval_loss": 0.42, "accuracy": 0.95}}}),
             encoding="utf-8",
         )
         monkeypatch.setenv("FORGELM_OPERATOR", "alice")
@@ -1232,3 +1230,37 @@ class TestGrantedOperatorApproverFields:
         assert granted[0]["approver"] == "alice"
         assert granted[0]["operator"] != granted[0]["approver"], "the format divergence is deliberate (see docstring)"
         assert granted[0]["operator"].startswith(granted[0]["approver"] + "@")
+
+
+@pytest.mark.parametrize("action", ["approve", "reject"])
+@pytest.mark.parametrize("offline,mismatch", [(True, False), (False, False), (False, True)])
+def test_decision_uses_only_selected_candidate(tmp_path, minimal_config, monkeypatch, action, offline, mismatch):
+    from types import SimpleNamespace
+
+    from forgelm.cli import _run_approve_cmd, _run_reject_cmd
+    from forgelm.compliance import export_compliance_artifacts, generate_training_manifest
+    from forgelm.config import ForgeConfig
+
+    monkeypatch.setenv("FORGELM_OPERATOR", "approver")
+    run_id = "fg-candidate"
+    candidate = tmp_path / f"final_model.staging.{run_id}"
+    _write_required_event(tmp_path / "audit_log.jsonl", run_id, str(candidate))
+    for root, name, disabled in [(tmp_path, "PREVIOUS", not offline), (candidate, "CURRENT", offline)]:
+        monkeypatch.setenv(name, f"https://example.org/{name}")
+        config = ForgeConfig(
+            **minimal_config(webhook={"url_env": name, "notify_on_success": True, "notify_on_failure": True})
+        )
+        config.model.offline = disabled
+        report = generate_training_manifest(
+            config, {"eval_loss": 0.2}, run_id=run_id if root == candidate and not mismatch else "fg-previous"
+        )
+        export_compliance_artifacts(report, str(root / "compliance"))
+
+    args = SimpleNamespace(output_dir=str(tmp_path), run_id=run_id, comment="decision")
+    with patch("forgelm.webhook.safe_post") as post:
+        (_run_approve_cmd if action == "approve" else _run_reject_cmd)(args, output_format="text")
+    if offline or mismatch:
+        post.assert_not_called()
+    else:
+        post.assert_called_once()
+        assert post.call_args.args[0] == "https://example.org/CURRENT"

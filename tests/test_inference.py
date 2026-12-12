@@ -387,7 +387,20 @@ class TestAdaptiveSample:
 
 
 class TestLoadModel:
-    def test_basic_load_no_adapter(self):
+    def test_context_sidecar_cannot_override_unrelated_base_settings(self, tmp_path):
+        from forgelm.inference import _adapter_context_kwargs
+
+        (tmp_path / "forgelm_context.json").write_text('{"vocab_size": 1}')
+        with pytest.raises(ValueError, match="Invalid adapter context"):
+            _adapter_context_kwargs("org/base", str(tmp_path), None, True, False)
+
+    def test_basic_load_no_adapter(self, monkeypatch):
+        from huggingface_hub.errors import RemoteEntryNotFoundError
+
+        monkeypatch.setattr(
+            "huggingface_hub.hf_hub_download",
+            MagicMock(side_effect=RemoteEntryNotFoundError("no sidecar", response=MagicMock())),
+        )
         mock_model = MagicMock()
         mock_tokenizer = MagicMock()
         mock_tokenizer.pad_token = None

@@ -61,14 +61,14 @@ The supported approval mechanism is the CLI subcommand pair `forgelm approve` / 
 ```bash
 forgelm approvals --pending --output-dir <dir>            # list runs awaiting approval
 forgelm approve  <run-id> --output-dir <dir> --comment "..."  # promote staging → final_model
-forgelm reject   <run-id> --output-dir <dir> --comment "..."  # discard the staged model
+forgelm reject   <run-id> --output-dir <dir> --comment "..."  # record rejection and keep staged files
 ```
 
 **Note:** `approve` and `reject` take a positional `run_id` (not
 `--run-id`); `--comment "..."` is the reviewer note that lands in
 the `human_approval.granted` / `human_approval.rejected` event.
 `--output-dir <dir>` is required and points at the training output
-directory containing `audit_log.jsonl` and `final_model.staging/`.
+directory containing `audit_log.jsonl` and `<final_model_dir>.staging.<run_id>/`.
 
 Each invocation requires `FORGELM_OPERATOR` (the approver's identity) and writes a `human_approval.granted` / `human_approval.rejected` event to the chain. Self-service "promote this run" automation is roadmapped for v0.6.0+ Pro CLI (Phase 13 in the public roadmap); until then the CLI gate is the audit-grade interface.
 
@@ -95,7 +95,10 @@ ForgeLM does **not** ship a built-in quorum gate. There is no `approval.quorum` 
 
 ## Timeouts
 
-ForgeLM does **not** time out staged runs. There is no `approval.timeout_hours`, no `human_approval.timeout` event, and no auto-fail clock. A staged run waits indefinitely. `retention.staging_ttl_days` does not change that: it only makes `forgelm purge --check-policy` list staging directories older than the horizon. Nothing is deleted or expired automatically, and the report never touches the approval gate. Removing a staging directory yourself (`forgelm purge --run-id <id> --kind staging`) discards the pending model and leaves the approval undecided, so record a `forgelm reject` first if you want the decision on the audit log.
+Staged runs wait for an explicit decision. `retention.staging_ttl_days` can trigger a training warning or
+block a subsequent run. It never expires an approval or removes files. Review `forgelm purge --check-policy`,
+record rejection with `forgelm reject` if appropriate, then explicitly remove the staged model with
+`forgelm purge --run-id <id> --kind staging --output-dir <dir> --config config.yaml`.
 
 ## Inspecting pending runs
 

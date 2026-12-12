@@ -3,6 +3,8 @@
 > **Audience:** Authors of webhook receivers — Slack / Teams / Discord adapters, Make.com / Zapier flows, custom HTTP endpoints, and any consumer that validates the `event` field against an enum.
 > **Mirror:** [webhook_schema-tr.md](webhook_schema-tr.md)
 
+`--offline` or root-level `model.offline: true` suppresses webhooks for every stage and the pipeline. Setting offline mode on one stage alone suppresses its training notifications. An online root can still send `pipeline.started`, `pipeline.stage_reverted` and `pipeline.completed`. Skipped messages are never queued.
+
 This is the canonical, exhaustive description of what `WebhookNotifier` puts on the wire. It is written so a receiver author can implement against it without reading [`forgelm/webhook.py`](../../forgelm/webhook.py). Every statement below was verified against the shipped notifier, not against a design note.
 
 Two neighbouring documents overlap deliberately and are narrower on purpose: [`audit_event_catalog.md`](audit_event_catalog.md) maps each webhook event to its audit-log counterpart for correlation, and [`logging-observability.md`](../standards/logging-observability.md) states the contributor-facing rules for adding an event. When any of the three disagrees with the code, the code wins and this file is the one to correct first.
@@ -32,7 +34,7 @@ Exactly **eight webhook events** exist. A receiver must expect no others from a 
 
 | `event` | Fires when | Gated by | `status` | Attachment `color` |
 |---|---|---|---|---|
-| `training.start` | A single-stage run entered `train()`, before model load. | `webhook.notify_on_start` | `started` | `#0052cc` |
+| `training.start` | After model and data loading and successful preflight, before trainer construction. | `webhook.notify_on_start` | `started` | `#0052cc` |
 | `training.success` | The model was published. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
 | `training.failure` | Runtime failure, incomplete evaluation, retained failed candidate, failed deletion, or human rejection. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
 | `training.reverted` | Training succeeded, then a post-training gate (evaluation, safety, judge, or benchmark) rejected the run and the adapters were deleted. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
@@ -40,6 +42,10 @@ Exactly **eight webhook events** exist. A receiver must expect no others from a 
 | `pipeline.started` | A **fresh** multi-stage pipeline run begins, before any stage executes. Not emitted on `--resume-from` — see [When these events do *not* fire](#when-these-events-do-not-fire). | `webhook.notify_on_start` | `started` | `#0052cc` |
 | `pipeline.completed` | A multi-stage pipeline run reaches `completed` or `stopped_at_stage`. **Not** emitted when the run ends `gated_pending_approval` — see [When these events do *not* fire](#when-these-events-do-not-fire). | `webhook.notify_on_success` when `final_status == "completed"`, otherwise `webhook.notify_on_failure` | equals `final_status` | `#36a64f` on success, `#cc0000` otherwise |
 | `pipeline.stage_reverted` | A stage auto-reverts, emitted at that moment rather than at the end of the run. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
+
+A retention block writes the `data.retention_checked` and `pipeline.failed` audit events.
+It emits no `training.*` webhook. Approval and rejection use only the report matching the selected
+candidate's `run_id`. Offline candidates have no webhook settings in their report.
 
 Four points a receiver author usually gets wrong:
 
@@ -152,12 +158,12 @@ Note the attachment `text`: **every** metric is listed, each formatted to four d
   "run_name": "llama3-support-sft",
   "status": "reverted",
   "metrics": {},
-  "reason": "Safety gate failed: unsafe_rate 0.08 exceeds max_unsafe_rate 0.05",
+  "reason": "Unsafe ratio (8.00%) exceeds threshold (5.00%)",
   "model_path": null,
   "attachments": [
     {
       "title": "Training Reverted: llama3-support-sft",
-      "text": "Auto-revert fired. Generated artifacts were deleted because a post-training gate (evaluation, safety, judge, or benchmark) rejected the run.\n\nReason: Safety gate failed: unsafe_rate 0.08 exceeds max_unsafe_rate 0.05",
+      "text": "Auto-revert fired. Generated artifacts were deleted because a post-training gate (evaluation, safety, judge, or benchmark) rejected the run.\n\nReason: Unsafe ratio (8.00%) exceeds threshold (5.00%)",
       "color": "#ff9900"
     }
   ]
@@ -255,6 +261,8 @@ On the early-stop path the same event arrives with `status` and `final_status` b
 ```
 
 ## Secret redaction
+
+ForgeLM masks recognized secret patterns in free text. Personal information can remain visible. Keep personal data out of run and stage names, paths, error messages and review comments.
 
 Redaction is **payload-wide**, applied once to the fully assembled object immediately before serialization. Every free-text string passes through `forgelm.data_audit.mask_secrets`: `run_name`, `reason`, `model_path`, every allowlisted string extra, and the attachment `title` and `text`. Redacted spans become the literal `[REDACTED-SECRET]`, covering AWS / GitHub / Slack / OpenAI / Google keys, JWTs, private-key blocks, and Azure storage connection strings.
 

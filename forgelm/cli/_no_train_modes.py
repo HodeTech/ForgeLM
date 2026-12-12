@@ -86,6 +86,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
             backend=config.model.backend,
             load_in_4bit=config.model.load_in_4bit,
             trust_remote_code=config.model.trust_remote_code,
+            offline=config.model.offline,
             revision=_benchmark_base_revision(base_path, config.model.name_or_path, config.model.revision),
         )
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
@@ -105,6 +106,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
         limit=bench_cfg.limit,
         output_dir=output_dir,
         min_score=bench_cfg.min_score,
+        offline=config.model.offline,
     )
     evaluation_completed = getattr(result, "evaluation_completed", True) is not False
 

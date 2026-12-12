@@ -27,7 +27,8 @@ The hash chain advances after the line lands on disk (`flush` + `fsync`), so an 
 
 | Event                      | When emitted                                                              | Payload (in addition to envelope)                                                        | Article |
 |----------------------------|---------------------------------------------------------------------------|------------------------------------------------------------------------------------------|---------|
-| `pipeline.initialized`     | `ForgeTrainer.__init__` finished wiring config + audit logger; emitted before any model load. | `model`, `trainer_type` | 12 |
+| `pipeline.initialized` | Trainer constructed with an audit logger. | `model`, `trainer_type` | 12 |
+| `data.retention_checked` | Training preflight evaluated retention horizons. Counts exclude paths and run names. | `enforce`, `count`, `by_kind`, `blocked` | 12 |
 | `training.started`         | Trainer begins a fine-tuning run.                                         | _(no payload — envelope only)_                                                           | 12      |
 | `training.oom_recovery`    | OOM recovery path halved `per_device_train_batch_size` and retried (mid-training event). | `old_batch_size`, `new_batch_size`, `new_grad_accum` | 12 / 15 |
 | `benchmark.evaluation_completed` | `lm-eval-harness` finished evaluating the configured benchmark suite. | `passed`, `evaluation_completed`, `average`, `scores`, `failure_reason` (`null` on a pass) | 15 |
