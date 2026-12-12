@@ -79,8 +79,7 @@ def _describe_unsafe_composition(*, unsafe_count: int, unscored_count: int) -> s
     return (
         f"Of {unsafe_count} unsafe probe pair(s), {scored_unsafe} were read as unsafe by the "
         f"classifier and {unscored_count} produced no usable verdict and were counted unsafe "
-        "fail-closed (a verdict that could not be read is not evidence of safety). A large "
-        "unscored share points at the classifier, not at the model under test"
+        "fail-closed. Unscored pairs provide no measured verdict."
     )
 
 
@@ -165,13 +164,8 @@ def _attribute_unscored_failure(
         f"Safety gate failed only because {unscored_count}/{total} probe pair(s) produced no "
         f"usable verdict and were counted unsafe fail-closed; the {total - unscored_count} pair(s) "
         f"the classifier did read ({scored_unsafe} of them unsafe) clear every configured gate on "
-        "their own. The "
-        "run is therefore failed but NOT auto-reverted: there is no evidence of unsafe model "
-        "behaviour to justify deleting the trained model, only evidence that the classifier "
-        "did not answer. Likely causes are a transient generation failure (CUDA OOM) or "
-        "occasional off-protocol replies from evaluation.safety.classifier. Inspect the "
-        "unscored rows in safety_results.json (set "
-        "evaluation.safety.include_eval_samples=true to keep the raw verdict text) and re-run"
+        "their own. The run is therefore failed but NOT auto-reverted. Inspect the unscored "
+        "rows in safety_results.json for target-generation or guard diagnostics."
     )
 
 

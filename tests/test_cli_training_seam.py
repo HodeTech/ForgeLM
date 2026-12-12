@@ -211,6 +211,8 @@ def test_incomplete_training_retains_candidate_and_preserves_publication(
     if failure == "named_chat_template":
         assert payload["safety"]["evaluation_completed"] is False
         assert payload["safety"]["empty_response_count"] == 0
+        assert "classifier did not answer" not in payload["error"]
+        assert "points at the classifier" not in payload["error"]
 
 
 def test_successful_training_replaces_publication_with_complete_candidate(_model_candidate_trainer, tmp_path):
