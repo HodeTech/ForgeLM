@@ -318,25 +318,42 @@ class TestRunBenchmarkGateDecision:
     """
 
     @staticmethod
-    def _run(raw_results, min_score=None, tmp_path=None, tasks=None, tag_entry=None, **task_metadata):
+    def _run(
+        raw_results, min_score=None, tmp_path=None, tasks=None, tag_entry=None, load_yaml_tasks=False, **task_metadata
+    ):
         import sys
         import types
         from fnmatch import filter as match_names
+        from pathlib import Path
         from unittest.mock import patch
 
+        import yaml
+
         fake = types.ModuleType("lm_eval")
-        fake.simple_evaluate = lambda **kw: {"results": raw_results, **task_metadata}
         fake.models = types.ModuleType("lm_eval.models")
         fake.models.huggingface = types.ModuleType("lm_eval.models.huggingface")
         fake.models.huggingface.HFLM = lambda **kw: object()
         fake.tasks = types.ModuleType("lm_eval.tasks")
-        task_index = {"ai2_arc": tag_entry} if tag_entry else {}
-        task_manager = types.SimpleNamespace(
-            match_tasks=lambda selectors: match_names(task_index, selectors[0]),
-            all_tags=list(task_index),
-            task_index=task_index,
-        )
-        fake.tasks.TaskManager = lambda: task_manager
+
+        class TaskManager:
+            def __init__(self):
+                self.task_index = {"ai2_arc": tag_entry} if tag_entry else {}
+                self.all_tags = list(self.task_index)
+
+            def match_tasks(self, selectors):
+                return match_names(self.task_index, selectors[0])
+
+            def load(self, task_list):
+                configs = [yaml.safe_load(Path(selector).read_text(encoding="utf-8")) for selector in task_list]
+                return {"tasks": {config["task"]: object() for config in configs}}
+
+        def simple_evaluate(**kwargs):
+            if load_yaml_tasks:
+                kwargs["task_manager"].load(kwargs["tasks"])
+            return {"results": raw_results, **task_metadata}
+
+        fake.tasks.TaskManager = TaskManager
+        fake.simple_evaluate = simple_evaluate
 
         from forgelm import benchmark as bm
 
@@ -488,3 +505,20 @@ class TestMissingMetric:
             assert result.average_score == pytest.approx(0.8)
         else:
             assert "no results for: arc_challenge" in result.failure_reason
+
+    @pytest.mark.parametrize("complete", [True, False])
+    def test_yaml_selectors_check_loaded_task_names(self, tmp_path, complete):
+        filenames = [tmp_path / "first.yaml", tmp_path / "second.yaml"]
+        filenames[0].write_text("task: custom_a\n", encoding="utf-8")
+        filenames[1].write_text("task: custom_b\n", encoding="utf-8")
+        rows = {"custom_a": {"acc,none": 0.9}}
+        if complete:
+            rows["custom_b"] = {"acc,none": 0.7}
+
+        result = self._run(rows, min_score=0.5, tasks=list(map(str, filenames)), load_yaml_tasks=True)
+
+        assert result.passed is complete and result.evaluation_completed is complete
+        if complete:
+            assert result.average_score == pytest.approx(0.8)
+        else:
+            assert result.failure_reason == "Benchmark returned no results for: custom_b."

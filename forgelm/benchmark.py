@@ -112,6 +112,21 @@ def _resolve_task_selectors(tasks: List[str], task_manager: Any) -> set[str]:
     return names
 
 
+def _benchmark_task_manager() -> Tuple[Any, set[str]]:
+    """Capture leaf names from the same task load used by the evaluator."""
+    from lm_eval.tasks import TaskManager
+
+    loaded_names: set[str] = set()
+
+    class RecordingTaskManager(TaskManager):
+        def load(self, task_list: Any) -> Any:
+            loaded = super().load(task_list)
+            loaded_names.update(loaded["tasks"])
+            return loaded
+
+    return RecordingTaskManager(), loaded_names
+
+
 def _missing_task_results(requested: set[str], result: Dict[str, Any], rows: Dict[str, Any]) -> List[str]:
     """Check requested tasks and the harness's resolved leaves for omitted rows."""
     configs = result.get("configs", {})
@@ -228,12 +243,12 @@ def run_benchmark(
     requested: set[str] = set()
     try:
         if min_score is not None:
-            from lm_eval.tasks import TaskManager
-
-            task_manager = TaskManager()
-            requested = _resolve_task_selectors(tasks, task_manager)
+            task_manager, loaded_names = _benchmark_task_manager()
             task_kwargs["task_manager"] = task_manager
         results = lm_eval.simple_evaluate(model=lm_obj, tasks=tasks, limit=limit, **task_kwargs)
+        if min_score is not None:
+            # Older harness versions call load_task_or_group instead of load.
+            requested = loaded_names or _resolve_task_selectors(tasks, task_manager)
     except Exception as e:  # noqa: BLE001 — lm-eval crosses task validation, dataset loading and model generation.  # NOSONAR python:S5754
         logger.exception("Benchmark evaluation failed")
         return unavailable(f"Evaluation execution failed: {e}")

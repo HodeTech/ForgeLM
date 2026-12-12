@@ -74,6 +74,8 @@ Note the `if: always()` on artifact upload — even on failure, the audit log an
 
 Set `FORGELM_AUDIT_SECRET` as one masked GitLab CI/CD variable available to both `train` and `deploy`. Training uses it to sign the audit log. Deployment uses the same value for `verify-audit --require-hmac` and approval.
 
+The manual `deploy` job must succeed for the pipeline to succeed. It uploads the updated run directory even if a later step fails, preserving the model artefacts and approval audit entry.
+
 ```yaml
 # .gitlab-ci.yml
 stages:
@@ -115,6 +117,7 @@ deploy:
   tags: [gpu]
   needs: [train]
   when: manual
+  allow_failure: false
   before_script:
     - apt-get update
     - apt-get install -y --no-install-recommends jq
@@ -139,6 +142,10 @@ deploy:
       fi
       forgelm verify-integrity "$model_path"
       ./scripts/promote-to-prod.sh "$model_path"
+  artifacts:
+    when: always
+    paths:
+      - checkpoints/run/
 ```
 
 ## Jenkins

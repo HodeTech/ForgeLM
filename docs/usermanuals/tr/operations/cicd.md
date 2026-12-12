@@ -74,6 +74,8 @@ Artifact upload'taki `if: always()` önemli — başarısızlıkta bile audit lo
 
 `FORGELM_AUDIT_SECRET` değerini hem `train` hem `deploy` işine erişilebilir tek bir maskeli GitLab CI/CD değişkeni olarak tanımlayın. Eğitim bu değerle denetim günlüğünü imzalar. Dağıtım, `verify-audit --require-hmac` ve onay için aynı değeri kullanır.
 
+Pipeline'ın başarılı sayılması için manuel `deploy` işi tamamlanıp başarılı olmalıdır. Sonraki bir adım başarısız olsa bile bu iş güncellenen çalışma dizinini yükler. Böylece model dosyaları ve onay kaydı saklanır.
+
 ```yaml
 # .gitlab-ci.yml
 stages:
@@ -115,6 +117,7 @@ deploy:
   tags: [gpu]
   needs: [train]
   when: manual
+  allow_failure: false
   before_script:
     - apt-get update
     - apt-get install -y --no-install-recommends jq
@@ -139,6 +142,10 @@ deploy:
       fi
       forgelm verify-integrity "$model_path"
       ./scripts/promote-to-prod.sh "$model_path"
+  artifacts:
+    when: always
+    paths:
+      - checkpoints/run/
 ```
 
 ## Jenkins

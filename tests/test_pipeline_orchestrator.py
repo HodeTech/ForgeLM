@@ -1628,14 +1628,18 @@ def test_failed_filtered_reruns_keep_signed_pipeline_lineage(tmp_path, monkeypat
         assert verify_pipeline_manifest_at_path(output_dir) == []
 
 
-@pytest.mark.parametrize("suffix", [".staging", ".staging.fg-legacy"])
-def test_filtered_rerun_does_not_keep_legacy_candidate_as_published(tmp_path, suffix):
-    orchestrator = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml bytes")
+@pytest.mark.parametrize("suffix", ["", ".staging", ".staging.fg-legacy"])
+def test_filtered_rerun_distinguishes_configured_destination_from_legacy_staging(tmp_path, monkeypatch, suffix):
+    monkeypatch.chdir(tmp_path)
+    config = _three_stage_config(tmp_path)
+    config.pipeline.stages[0].training.final_model_dir = "published.staging.v2"
+    orchestrator = PipelineOrchestrator(config, b"yaml bytes")
     prior = orchestrator._init_state()
     prior.stages[0].status = "failed"
-    prior.stages[0].output_model = str(tmp_path / "stage1" / f"final_model{suffix}")
+    path = f"stage1/published.staging.v2{suffix}"
+    prior.stages[0].output_model = path
     fresh = orchestrator._init_state_preserving(prior, stage_filter="sft_stage")
-    assert fresh.stages[0].output_model is None
+    assert fresh.stages[0].output_model == (None if suffix else path)
 
 
 class TestPerStageTrainingErrorRouting:

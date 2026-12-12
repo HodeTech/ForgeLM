@@ -469,15 +469,14 @@ class PipelineOrchestrator:
         current_names = [s.name for s in fresh.stages]
         if prior_names != current_names:
             return fresh
-        prior_by_name = {s.name: s for s in existing.stages}
-        for stage_state in fresh.stages:
-            prior = prior_by_name[stage_state.name]
+        for stage, stage_state, prior in zip(self.pipeline.stages, fresh.stages, existing.stages):
             if stage_state.name == stage_filter:
                 path = prior.output_model
                 if path and path != prior.staging_path and prior.status != "gated_pending_approval":
-                    # Earlier failures stored the unpublished candidate in output_model.
-                    name = os.path.basename(os.path.normpath(path))
-                    if _STAGING_SUFFIX.removeprefix(".") not in name.split(".")[1:]:
+                    training = stage.training or self.root_cfg.training
+                    destination = os.path.join(training.output_dir, training.final_model_dir)
+                    legacy_staging = _STAGING_SUFFIX[1:] in os.path.basename(os.path.normpath(path)).split(".")[1:]
+                    if os.path.abspath(path) == os.path.abspath(destination) or not legacy_staging:
                         stage_state.output_model = path
                 continue
             stage_state.staging_path = prior.staging_path

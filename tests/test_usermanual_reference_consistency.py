@@ -227,6 +227,9 @@ def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, c
 def test_gitlab_deploy_checks_the_pending_candidate_before_approval(lang, case, tmp_path):
     page = (_REPO_ROOT / "docs" / "usermanuals" / lang / "operations" / "cicd.md").read_text(encoding="utf-8")
     gitlab = yaml.safe_load(page.split("## GitLab CI\n", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0])
+    deploy = gitlab["deploy"]
+    assert deploy["allow_failure"] is False
+    assert deploy["artifacts"] == {"when": "always", "paths": ["checkpoints/run/"]}
     (tmp_path / "training-result.json").write_text(
         json.dumps(
             {
@@ -261,7 +264,7 @@ def test_gitlab_deploy_checks_the_pending_candidate_before_approval(lang, case, 
         "staging_path": "staged",
     }
     result = subprocess.run(
-        [_BASH, "-c", producer + gitlab["deploy"]["script"][0]],
+        [_BASH, "-c", producer + deploy["script"][0]],
         cwd=tmp_path,
         env={**os.environ, "CASE": case, "PENDING_JSON": json.dumps({"success": True, "pending": [pending]})},
         capture_output=True,
