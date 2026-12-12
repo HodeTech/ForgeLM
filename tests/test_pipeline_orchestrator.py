@@ -1838,7 +1838,11 @@ def test_retention_blocks_before_stage_model_load(tmp_path, monkeypatch):
     assert orchestrator.run() == EXIT_EVAL_FAILURE
     for key in ("state_file", "manifest_file"):
         with open(orchestrator.paths[key], encoding="utf-8") as fh:
-            stage = json.load(fh)["stages"][0]
+            stages = json.load(fh)["stages"]
+        stage = stages[0]
+        if key == "state_file":
+            assert "retention policy" in stages[1]["skipped_reason"]
+            assert "failed an evaluation gate" not in stages[1]["skipped_reason"]
         assert stage["gate_decision"] == "retention_blocked"
         assert stage.get("evaluation_passed") is None
         assert stage["training_manifest"] is None and stage["output_model"] is None

@@ -934,6 +934,8 @@ class PipelineOrchestrator:
             cause = "failed with a training error"
         elif prior is not None and prior.exit_code == EXIT_CONFIG_ERROR:
             cause = "failed with a config error"
+        elif prior is not None and prior.gate_decision == "retention_blocked":
+            cause = "was blocked by the retention policy before evaluation"
         elif prior is not None and prior.exit_code == EXIT_EVAL_FAILURE:
             cause = "failed an evaluation gate"
         else:
@@ -1091,30 +1093,14 @@ class PipelineOrchestrator:
             )
         return None
 
-    def run(
+    def _prepare_execution(
         self,
-        *,
-        stage_filter: Optional[str] = None,
-        resume_from: Optional[str] = None,
-        force_resume: bool = False,
-        input_model_override: Optional[str] = None,
-    ) -> int:
-        """Execute the pipeline.  Returns a process exit code.
-
-        ``stage_filter`` and ``resume_from`` are mutually exclusive; the
-        caller (CLI parser) validates this before reaching here.
-
-        Exit-code aggregation uses ``worst_exit = max(worst_exit, code)``
-        across stages, giving the numeric precedence:
-        ``EXIT_AWAITING_APPROVAL (4)`` > ``EXIT_EVAL_FAILURE (3)`` >
-        ``EXIT_TRAINING_ERROR (2)`` > ``EXIT_CONFIG_ERROR (1)`` >
-        ``EXIT_SUCCESS (0)``.  An approval gate triggers an immediate
-        ``break`` (later stages stay ``pending``) and any other non-zero
-        outcome sets ``chain_broken = True`` (later stages skip with
-        ``skipped_due_to_prior_revert``), so multi-stage compounding is
-        rare — in practice the return value reflects the single failing
-        stage's exit code.
-        """
+        stage_filter: Optional[str],
+        resume_from: Optional[str],
+        force_resume: bool,
+        input_model_override: Optional[str],
+    ) -> Optional[Tuple[PipelineState, List[str], Optional[str]]]:
+        """Decide once on rank zero, including any promotions during resume."""
         # 0. Pre-flight: output_dir collisions across stages.  Same
         # guard that ``dry_run`` runs; mirrored here so an operator
         # who skipped ``--dry-run`` doesn't silently overwrite
@@ -1122,24 +1108,20 @@ class PipelineOrchestrator:
         collision_msg = self._check_output_dir_collisions()
         if collision_msg is not None:
             logger.error(collision_msg)
-            return EXIT_CONFIG_ERROR
+            return None
 
-        # Load or create one pipeline ID even if the first stage stops before trainer construction.
-        self._workers = _PublicationWorkers.from_launcher(self.root_cfg)
-        state, state_err = self._workers.on_primary(
-            lambda: self._prepare_resume_or_init_state(
-                resume_from=resume_from, force_resume=force_resume, stage_filter=stage_filter
-            )
+        state, _ = self._prepare_resume_or_init_state(
+            resume_from=resume_from, force_resume=force_resume, stage_filter=stage_filter
         )
         if state is None:
-            return state_err  # type: ignore[return-value]
+            return None
 
         # 2. Determine which stages to execute.
         stages_to_skip_completed: List[str] = []
         if resume_from is not None:
-            skiplist, skiplist_err = self._resolve_resume_skiplist(state=state, resume_from=resume_from)
+            skiplist, _ = self._resolve_resume_skiplist(state=state, resume_from=resume_from)
             if skiplist is None:
-                return skiplist_err  # type: ignore[return-value]
+                return None
             stages_to_skip_completed = skiplist
 
         # 2a. ``--stage`` validation + auto-chain seeding.
@@ -1151,9 +1133,9 @@ class PipelineOrchestrator:
                 )
             except ConfigError as exc:
                 logger.error("%s", exc)
-                if self.output_format == "json" and self._workers.is_primary:
+                if self.output_format == "json":
                     print(dumps_strict({"success": False, "error": str(exc)}))
-                return EXIT_CONFIG_ERROR
+                return None
             prev_output_for_filter = seed
             # Use the same spelling in both manifest entries so chain verification
             # accepts equivalent paths from an earlier run's state.
@@ -1171,9 +1153,32 @@ class PipelineOrchestrator:
             )
         except ConfigError as exc:
             logger.error("Pipeline evaluation inputs are invalid: %s", exc)
-            if self.output_format == "json" and self._workers.is_primary:
+            if self.output_format == "json":
                 print(dumps_strict({"success": False, "error": str(exc)}))
+            return None
+
+        return state, stages_to_skip_completed, prev_output_for_filter
+
+    def run(
+        self,
+        *,
+        stage_filter: Optional[str] = None,
+        resume_from: Optional[str] = None,
+        force_resume: bool = False,
+        input_model_override: Optional[str] = None,
+    ) -> int:
+        """Broadcast the primary's resolved plan, run the stages, and return the worst exit code.
+
+        Filter and resume are mutually exclusive. An approval gate stops
+        execution immediately and other failures skip the remaining stages.
+        """
+        self._workers = _PublicationWorkers.from_launcher(self.root_cfg)
+        setup = self._workers.on_primary(
+            lambda: self._prepare_execution(stage_filter, resume_from, force_resume, input_model_override)
+        )
+        if setup is None:
             return EXIT_CONFIG_ERROR
+        state, stages_to_skip_completed, prev_output_for_filter = setup
 
         # 3. Emit pipeline.started + webhook (fresh runs only).
         if resume_from is None:

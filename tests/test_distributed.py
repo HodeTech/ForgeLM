@@ -152,6 +152,8 @@ def _check_collective_retention(root, rank):
     else:
         assert stdout.getvalue() == ""
 
+    _check_collective_resume(root, orchestrator, rank)
+
     audit = MagicMock(run_id=f"rank-{rank}")
     with patch("forgelm._retention._scan_retention_violations") as scan:
         scan.return_value = [{"artefact_kind": "staging_dir"}] if rank == 0 else []
@@ -166,6 +168,39 @@ def _check_collective_retention(root, rank):
             _retention_preflight(cfg, audit)
         assert scan.call_count == (4 if rank == 0 else 0)
         assert audit.log_event.call_count == (3 if rank == 0 else 0)
+
+
+def _check_collective_resume(root, orchestrator, rank):
+    """Only the primary observes the rename. All ranks consume the same promoted state."""
+    from unittest.mock import patch
+
+    from forgelm.cli._exit_codes import EXIT_CONFIG_ERROR, EXIT_SUCCESS
+    from forgelm.config import PipelineStage
+
+    promoted = root / "policy" / "final_model"
+    staging = root / "policy" / "final_model.staging.fg-waiting"
+    orchestrator.pipeline.stages.append(
+        PipelineStage(name="next", training={"trainer_type": "sft", "output_dir": str(root / "next")})
+    )
+    state = orchestrator._init_state()
+    first = state.stages[0]
+    first.status = "gated_pending_approval"
+    first.output_model = first.staging_path = str(staging)
+    if rank == 0:
+        staging.mkdir()
+    orchestrator._save_state(state)
+    resolve = orchestrator._resolve_resume_skiplist
+    with patch.object(orchestrator, "_resolve_resume_skiplist", wraps=resolve) as decision:
+        assert orchestrator.run(resume_from="next") == EXIT_CONFIG_ERROR
+        if rank == 0:
+            staging.rename(promoted)
+        with patch.object(orchestrator, "_run_stage_loop", return_value=EXIT_SUCCESS) as loop:
+            assert orchestrator.run(resume_from="next") == EXIT_SUCCESS
+        assert decision.call_count == (2 if rank == 0 else 0)
+        previous = loop.call_args.kwargs["state"].stages[0]
+        assert previous.status == "completed" and previous.published
+        assert previous.output_model == str(promoted) and previous.staging_path is None
+        assert loop.call_args.kwargs["stages_to_skip_completed"] == ["first"]
 
 
 def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_path):
