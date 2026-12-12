@@ -43,7 +43,7 @@ model:
   bnb_4bit_quant_type: "nf4"                  # nf4 | fp4
   bnb_4bit_compute_dtype: "bfloat16"          # auto | bfloat16 | float16 | float32 (bf16/fp16/fp32 takma adları kabul edilir)
   bnb_4bit_use_double_quant: true             # bitsandbytes double-quantisation (küçük ekstra VRAM kazancı)
-  offline: false                              # air-gapped mod: HF Hub ağ çağrılarını reddet
+  offline: false  # HF cache only, no webhooks, API judges, API teachers, wandb or mlflow
   revision: "0e9e39f249a16976918f6564b8830bc894c89659"  # temel modeli + tokenizer'ı bir Hub commit'ine sabitle
 ```
 
@@ -232,9 +232,9 @@ distributed:
   strategy: null                              # null (tek GPU, dağıtık sarmalama yok) | deepspeed | fsdp
   deepspeed_config: null                      # bir DeepSpeed JSON'a yol (preset adları zero2 | zero3 | zero3_offload kaynak checkout'u ister)
   fsdp_strategy: "full_shard"                 # full_shard | shard_grad_op
-  fsdp_auto_wrap: true                        # transformers 5.10+'ta yok sayılır (FSDP2 transformer katmanlarını hep sarar)
+  fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false                         # forward/backward arasında FSDP parametrelerini CPU'ya offload et
-  fsdp_backward_prefetch: "backward_pre"      # backward_pre | backward_post; transformers 5.10+'ta yok sayılır
+  # fsdp_backward_prefetch is a legacy FSDP1 option
   fsdp_state_dict_type: "FULL_STATE_DICT"     # FULL_STATE_DICT | SHARDED_STATE_DICT
 ```
 
@@ -371,8 +371,15 @@ retention:
   staging_ttl_days: 7                        # staging dizininin purge --check-policy tarafından süresi geçmiş sayıldığı yaş
   ephemeral_artefact_retention_days: 90      # uyumluluk paketleri, denetim raporları
   raw_documents_retention_days: 90           # ingest edilen PDF/DOCX/EPUB/TXT/Markdown
-  enforce: "log_only"                        # ayrılmış: henüz hiçbir komut onu dikkate almaz (log_only | warn_on_excess | block_on_excess)
+  enforce: "log_only"  # log_only | warn_on_excess | block_on_excess
 ```
+
+`retention:` tanımlandığında her koşumun `training.output_dir` dizini taranır. CLI, engelleme modunda modeli ve
+veri setini yüklemeden önce kontrol yapar. `ForgeTrainer.train()` eğitim başlamadan önce yeniden kontrol eder.
+`data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
+`warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
+Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.
+`forgelm purge --check-policy` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
 
 ## `pipeline:`
 

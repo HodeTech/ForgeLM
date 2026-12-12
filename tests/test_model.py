@@ -293,6 +293,39 @@ class TestWithSlidingWindow:
             max_window_layers=2,
         )
 
+    @pytest.mark.parametrize(
+        "scaling",
+        [
+            {"type": "linear", "factor": 4.0},
+            {"rope_type": "dynamic", "factor": 2.0},
+            {"type": "yarn", "factor": 2.0, "original_max_position_embeddings": 128},
+            {"type": "longrope", "short_factor": [1.0] * 8, "long_factor": [2.0] * 8, "factor": 2.0},
+        ],
+    )
+    def test_qwen2_loads_local_weights_with_documented_scaling(self, tmp_path, scaling):
+        import torch
+        from transformers import AutoModelForCausalLM
+
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(123)
+            original = self._qwen2()
+            AutoModelForCausalLM.from_config(original).save_pretrained(tmp_path)
+            cfg = _cfg(
+                model={"name_or_path": str(tmp_path), "load_in_4bit": False, "offline": True},
+                training={"rope_scaling": scaling, "sliding_window_attention": 16},
+            )
+            kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
+            assert kwargs["local_files_only"] is True
+            model = AutoModelForCausalLM.from_pretrained(tmp_path, **kwargs)
+            params = model.config.rope_parameters
+            assert params["rope_type"] == scaling.get("type", scaling.get("rope_type"))
+            assert params["rope_theta"] == original.rope_parameters["rope_theta"]
+            assert model.config.sliding_window == 16
+            with torch.no_grad():
+                logits = model(input_ids=torch.tensor([[1, 2, 3, 4]])).logits
+            assert tuple(logits.shape) == (1, 4, 64)
+            assert torch.isfinite(logits).all()
+
     def test_qwen2_layer_types_are_rederived_so_the_window_takes_effect(self):
         config = self._qwen2()
         assert set(config.layer_types) == {"full_attention"}
@@ -408,6 +441,20 @@ class TestWithSlidingWindow:
 
 class TestLoadTokenizer:
     """``_load_tokenizer`` ensures a pad_token and routes VLMs to AutoProcessor."""
+
+    def test_offline_forces_cache_only_for_tokenizer_and_config(self):
+        cfg = _cfg(
+            model={"name_or_path": "org/model", "offline": True, "load_in_4bit": False},
+            training={"rope_scaling": {"type": "linear", "rope_type": "linear", "factor": 2.0}},
+        )
+        hf = MagicMock()
+        hf.AutoConfig.from_pretrained.return_value = SimpleNamespace(rope_parameters={"rope_theta": 10000.0})
+        with patch.dict("sys.modules", {"transformers": hf}):
+            model_mod._load_tokenizer(cfg, trust_remote_code=False)
+            kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
+        assert hf.AutoTokenizer.from_pretrained.call_args.kwargs["local_files_only"] is True
+        assert hf.AutoConfig.from_pretrained.call_args.kwargs["local_files_only"] is True
+        assert kwargs["config"].rope_parameters == {"rope_theta": 10000.0, "rope_type": "linear", "factor": 2.0}
 
     def test_pad_token_falls_back_to_eos(self):
         # SimpleNamespace (not MagicMock) so the ``getattr(tok, "tokenizer",

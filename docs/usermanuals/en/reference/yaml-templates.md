@@ -23,7 +23,7 @@ The five templates and the user journey each one optimises for:
 | `customer-support` | SFT | Multi-turn helpful + safe assistant — the most common production pattern. |
 | `code-assistant` | SFT | Code-completion / pair-programming model. |
 | `domain-expert` | SFT | BYOD (Bring Your Own Dataset) on a domain-specific corpus. |
-| `medical-qa-tr` | SFT | Turkish-language medical QA (regulated domain — the sample answers carry a safety disclaimer, but the template enables no safety evaluation and has no `risk_assessment` metadata. It is not for clinical decision support, and adding these does not change that; before any use beyond a demo, set `evaluation.safety.enabled: true` and fill in the top-level `risk_assessment:` block accurately). |
+| `medical-qa-tr` | SFT | Turkish medical QA demo only. The generated YAML has no `evaluation.safety`, `risk_assessment` or `compliance` block. Configure safety evaluation and assess risk before considering any use beyond a demo. A disclaimer in sample answers does not screen the model. Never use it for clinical decisions. |
 | `grpo-math` | GRPO | Reward-model fine-tuning on math benchmarks (built-in format/length reward shaping). |
 
 The canonical template content is **the source of truth** — it is what

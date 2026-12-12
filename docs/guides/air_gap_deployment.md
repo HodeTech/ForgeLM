@@ -136,7 +136,10 @@ If the doctor reports a `fail`, fix it before kicking off training — the air-g
 $ forgelm --config configs/run.yaml --offline
 ```
 
-The `--offline` flag enforces `local_files_only=True` end-to-end. Any model reference that was not pre-cached fails fast with a clear error pointing at the missing snapshot — not a confusing `HTTPError` 90 minutes in.
+Use local HF resources. Offline training skips webhooks and rejects API judges, API teachers, W&B and MLflow.
+Set `training.report_to` to `tensorboard` or `none`. The flag sets HF offline variables. Enforce isolation at the network boundary as well.
+
+For library callers, `model.offline: true` also restricts the safety classifier, local judge, local teacher and GRPO reward model to cached resources. Set offline mode at the root to suppress pipeline notifications. A stage setting alone suppresses only that stage's training notifications.
 
 ## CI workflow integration
 

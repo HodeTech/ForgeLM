@@ -44,7 +44,7 @@ Bunlardan herhangi biri için `forgelm <subcommand> --help`.
 | `--dry-run` | Config'i ve model/dataset erişimini doğrula; eğitim yok. |
 | `--fit-check` | Eğitim VRAM tahmini; model yüklenmez. `--config` gerektirir. |
 | `--resume [PATH]` | Eğitime kaldığı yerden devam. Çıplak `--resume` son checkpoint'i otomatik bulur; `--resume PATH` belirli bir yerden. |
-| `--offline` | Offline mod: Hugging Face offline değişkenlerini ayarlar; Hub, transformers ve datasets ağ çağrısı yapmaz. Modeller ve dataset'ler yerel olarak mevcut olmalı. Webhook'ları, judge veya sentetik-veri API istemcilerini ve deney izleyicilerini durdurmaz. |
+| `--offline` | Yerel HF kaynaklarını kullanır. Çevrimdışı eğitim webhook göndermez. API tabanlı judge ve teacher, W&B ve MLflow reddedilir. |
 | `--benchmark-only MODEL_PATH` | Mevcut bir model üzerinde benchmark koştur, eğitim yok. `evaluation.benchmark` config'i gerektirir. |
 | `--merge` | Config'in `merge:` bloğundan model birleştirmeyi koştur. Eğitim yok. |
 | `--stage NAME` | Yalnızca çok aşamalı pipeline'lar: adı verilen tek bir stage'i izole koştur. Otomatik zincirleme için önceki aşama tamamlanmış olarak kayıtlı olmalı ve yayınlanan model diskte bulunmalı. Aşamaya özel model veya `--input-model` açık bir girdi sağlar. |
@@ -298,7 +298,7 @@ Sentetik veri adımı çalıştığında adlandırılan env var set değilse, co
 | 0 | Başarı |
 | 1 | Config / semantik doğrulama hatası (hatalı YAML, eksik dosya, boş `--query`, vb.) |
 | 2 | Argparse kullanım hatası (bilinmeyen flag/subcommand, eksik zorunlu argüman, hatalı choice, aralık dışı tip doğrulayıcı), eğitim çökmesi, probe crash (`forgelm doctor`) veya kıstırılmış Ctrl+C |
-| 3 | Auto-revert / regression |
+| 3 | Bir denetim başarısız oldu. `retention.enforce: block_on_excess` ile süre aşımı da bu kapsamdadır. |
 | 4 | İnsan onayı bekleniyor (eğitim pipeline) |
 | 5 | Sihirbaz iptal (operatör kaydı reddetti / non-tty reddi) |
 | 6 | Dört `verify-*` alt komutundan birinde bütünlük hatası — artefakt okundu ve hash / zincir / manifest karşılaştırması başarısız oldu |

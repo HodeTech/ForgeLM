@@ -27,7 +27,8 @@ Hash zinciri, satır diske düştükten (`flush` + `fsync`) sonra ilerler; kirli
 
 | Event                      | Ne zaman emit edilir                                                            | Payload (zarfa ek olarak)                                                          | Madde |
 |----------------------------|---------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|-------|
-| `pipeline.initialized`     | `ForgeTrainer.__init__` config + audit logger bağlantısını bitirdi; herhangi bir model yüklemeden önce yayılır. | `model`, `trainer_type` | 12 |
+| `pipeline.initialized` | Eğitici ve denetim kaydı hazırlandı. | `model`, `trainer_type` | 12 |
+| `data.retention_checked` | Eğitim öncesi saklama süreleri kontrol edildi. Sayılar dosya yolları veya koşum adları içermez. | `enforce`, `count`, `by_kind`, `blocked` | 12 |
 | `training.started`         | Trainer fine-tuning koşusunu başlatır.                                          | _(payload yok — yalnız zarf)_                                                      | 12    |
 | `training.oom_recovery`    | OOM kurtarma yolu `per_device_train_batch_size`'i yarıya indirip yeniden denedi (eğitim-arası event). | `old_batch_size`, `new_batch_size`, `new_grad_accum` | 12 / 15 |
 | `benchmark.evaluation_completed` | `lm-eval-harness` yapılandırılmış benchmark suite'inin değerlendirmesini bitirdi. | `passed`, `evaluation_completed`, `average`, `scores`, `failure_reason` (geçişte `null`) | 15 |

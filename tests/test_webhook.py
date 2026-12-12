@@ -1069,3 +1069,36 @@ class TestExtraPayloadAllowlist:
             internal_api_key="sk-live-should-never-ship",
         )
         assert "sk-live-should-never-ship" not in mock_post.call_args.kwargs["data"]
+
+
+def test_offline_applies_to_pipeline_stages_and_approval_manifest(minimal_config, monkeypatch):
+    from forgelm.compliance import generate_training_manifest
+    from forgelm.config import merge_pipeline_stage_config
+
+    monkeypatch.setenv("TEST_HOOK", "https://example.com/hook")
+    cfg = ForgeConfig(
+        **minimal_config(
+            model={"name_or_path": "org/m", "offline": True},
+            webhook={"url_env": "TEST_HOOK", "allow_private_destinations": True},
+            pipeline={"stages": [{"name": "one", "model": {"name_or_path": "org/other", "offline": False}}]},
+        )
+    )
+    stage = merge_pipeline_stage_config(cfg, cfg.pipeline.stages[0])
+    assert stage.model.offline is True
+    with patch("forgelm.webhook.safe_post") as post:
+        WebhookNotifier(cfg).notify_pipeline_started("run", 1)
+        WebhookNotifier(stage).notify_start("run")
+        post.assert_not_called()
+    assert "webhook_config" not in generate_training_manifest(stage, {})
+
+
+def test_relay_receives_slack_attachment_and_explicit_url_wins(monkeypatch):
+    monkeypatch.setenv("TEST_HOOK", "https://example.com/env")
+    notifier = WebhookNotifier(_make_config({"url": "https://example.com/config", "url_env": "TEST_HOOK"}))
+    assert notifier._resolve_url() == "https://example.com/config"
+    with patch("forgelm._http.requests.Session.post") as post:
+        notifier.notify_pipeline_started("run", 3)
+    payload = json.loads(post.call_args.kwargs["data"])
+    assert payload["event"] == "pipeline.started" and payload["stage_count"] == 3
+    assert payload["attachments"][0]["title"] == "Pipeline Started: run"
+    assert {"text", "content", "embeds", "summary"}.isdisjoint(payload)

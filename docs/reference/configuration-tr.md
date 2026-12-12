@@ -15,7 +15,7 @@ Tam açıklamalı örnek için `config_template.yaml` dosyasına bakın.
 | `load_in_4bit` | bool | `true` | QLoRA 4-bit NF4 kuantizasyon |
 | `backend` | string | `"transformers"` | `"transformers"` veya `"unsloth"` (desteklenen mimarilerde daha hızlı, Linux) |
 | `trust_remote_code` | bool | `false` | Model depolarından özel kod çalıştırma. **Güvenlik riski** |
-| `offline` | bool | `false` | HF offline değişkenlerini ayarlar; Hub, transformers ve datasets ağ çağrısı yapmaz. Modeller/veri setleri yerel olmalı. Webhook'ları, judge veya sentetik-veri API istemcilerini ve W&B / MLflow'u durdurmaz |
+| `offline` | bool | `false` | Yerel HF kaynaklarını kullanır. Çevrimdışı eğitim webhook göndermez. API tabanlı judge ve teacher, W&B ve MLflow reddedilir. |
 | `revision` | string | `null` | Temel modeli + tokenizer'ı bir HF Hub commit SHA'sına (40-hex) veya branch/tag'e sabitle. **Bugün uygulanıyor.** Bkz. [Hub revision pinleme](#hub-revision-pinleme) |
 | `bnb_4bit_use_double_quant` | bool | `true` | Ekstra VRAM tasarrufu için çift kuantizasyon |
 | `bnb_4bit_quant_type` | string | `"nf4"` | Kuantizasyon tipi (`"nf4"` veya `"fp4"`) |
@@ -138,7 +138,7 @@ training:
 
 | Alan | Tip | Varsayılan | Açıklama |
 |------|-----|-----------|----------|
-| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE ölçekleme yöntemi sözlüğü (`{"type": "linear", "factor": 2.0}` vs.). Desteklenen tipler: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. `model.backend: unsloth` ile desteklenmez (reddedilir, exit 1). |
+| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE ölçekleme yöntemi sözlüğü (`{"type": "linear", "factor": 2.0}` vs.). Desteklenen tipler: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. `model.backend: unsloth` ile desteklenmez (reddedilir, exit 1). `longrope` aynı uzunlukta, pozitif ve sonlu çarpan listeleri gerektirir. |
 | `neftune_noise_alpha` | float | `null` | NEFTune gürültü enjeksiyonu alpha değeri (ör. `5.0`) |
 | `sliding_window_attention` | int | `null` | Kayan pencere dikkat boyutu (token). `model.backend: unsloth` ile desteklenmez (reddedilir, exit 1). |
 | `sample_packing` | bool | `false` | **Kullanımdan kaldırıldı** — `packing` için takma ad (TRL tek bir packing düğmesi sunar). `true` ayarlamak `DeprecationWarning` ile `packing: true`'ya yönlendirir; v1.0.0'da kaldırılacak. Bunun yerine `packing` kullanın. |
@@ -275,26 +275,28 @@ sizin belirlediğiniz sınırlardır. Değerleri kendi gereklilik (necessity)
 değerlendirmenize göre seçin: varsayılanlar ForgeLM tercihleridir, yasal süre
 değildir.
 
-Ufuklar **raporlanır, zorlanmaz**: `forgelm purge --check-policy` ufku aşanları
-listeler ve kaç tane bulursa bulsun 0 ile çıkar (yüklenemeyen `--config` 1 ile
-çıkar); hiçbir şey otomatik silinmez, engellenmez ya da zamanlanmaz. `retention:`
-bloğu yoksa hiçbir şey kontrol edilmez; `retention: {}` varsayılanları devreye alır.
-Staging dizinleri `training.final_model_dir`'i izler (yalnızca `retention:` içeren dosya
-bir tane adlandırmaz; rapor varsayılan `final_model`'i arar). **Hiçbir ufuk
-`checkpoint-*` dizinlerini kapsamaz**: bir koşum bunları `training.output_dir`
-altına kaydeder (`save_total_limit`'in tuttuğu kadarını) ve rapor bunları hiç
-listelemez; bu yüzden depolama katmanınız üzerinden kendiniz silin.
-`enforce` anahtarı ayrılmıştır: henüz hiçbir komut onu dikkate almaz.
+`retention:` tanımlandığında her koşumun `training.output_dir` dizini taranır. CLI, engelleme modunda modeli ve
+veri setini yüklemeden önce kontrol yapar. `ForgeTrainer.train()` eğitim başlamadan önce yeniden kontrol eder.
+`data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
+`warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
+Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.
+`forgelm purge --check-policy` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
+
+Kontrolü atlamak için bloğu kaldırın. `retention: {}` varsayılanları etkinleştirir. Sıfır, ilgili süreyi devre dışı bırakır.
+Tarama, `training.final_model_dir` ve varsayılan `final_model` yanındaki staging dizinlerini kapsar.
+`checkpoint-*` dizinleri kapsam dışındadır. Bunları depolama katmanınızda ayrıca yönetin.
 
 | Alan | Tip | Varsayılan | Açıklama |
 |------|-----|-----------|----------|
 | `audit_log_retention_days` | int | `1825` (~5 yıl) | `forgelm purge --check-policy`'nin `audit_log.jsonl` dosyasını "süresi geçmiş" olarak raporladığı gün sayısı (Madde 5(1)(e)). 5 yıllık varsayılan bir ForgeLM tercihidir, yasal süre değildir. `0` bu raporu kapatır (hiçbir şey silinmez); log'u yalnızca girdiler gerekli kaldığı sürece ya da adlandırabileceğiniz belirli bir yasal saklama yükümlülüğü gerektirdiği sürece tutun. |
-| `staging_ttl_days` | int | `7` | `forgelm purge --check-policy`'nin bir `<final_model_dir>.staging.<run_id>/` dizinini (ve eski `<final_model_dir>.staging/`'i) "süresi geçmiş" olarak raporladığı yaş (koşumun ilk audit event'inden, yoksa audit log'un ilk event'inden, o da yoksa dizinin mtime'ından); hiçbir şey otomatik silinmez ve `forgelm reject` kararının zamanı kullanılmaz. `0` bu raporu kapatır. v0.8.0'da kaldırılan `evaluation.staging_ttl_days` yerine geçer. |
-| `ephemeral_artefact_retention_days` | int | `90` | `forgelm purge --check-policy`'nin `<output_dir>/compliance/` ve `<output_dir>/data_audit_report.json`'ı "süresi geçmiş" olarak raporladığı yaş (gün; audit log'un ilk event'inden, yoksa mtime'dan); hiçbir şey silinmez. `0` bu raporu kapatır. |
-| `raw_documents_retention_days` | int | `90` | `forgelm purge --check-policy`'nin `<output_dir>/raw_documents/` veya `<output_dir>/ingestion_output/`'u (ingest edilmiş PDF / DOCX / EPUB / TXT / Markdown) "süresi geçmiş" olarak raporladığı yaş (gün; audit log'un ilk event'inden, yoksa mtime'dan); hiçbir şey silinmez. ForgeLM bu dizinleri oluşturmaz; ufuk yalnızca orada tuttuğunuz kaynak dokümanlara uygulanır. `0` bu raporu kapatır. |
-| `enforce` | string | `"log_only"` | Ayrılmış politika modu. Hiçbir komut onu kullanmaz: `"log_only"`, `"warn_on_excess"` ve `"block_on_excess"` kabul edilir ve aynı davranır; bir config son ikisinden birini ayarlarsa eğitim ve `--dry-run` uyarır. |
+| `staging_ttl_days` | int | `7` | `<final_model_dir>.staging.<run_id>/` ve eski `<final_model_dir>.staging/` için süre sınırı. Ret kararı süreyi sıfırlamaz. |
+| `ephemeral_artefact_retention_days` | int | `90` | `compliance/`, `data_audit_report.json` |
+| `raw_documents_retention_days` | int | `90` | Yalnızca `raw_documents/` veya `ingestion_output/` içinde tuttuğunuz kaynaklara uygulanır. |
+| `enforce` | string | `"log_only"` | Sayıları kaydet, uyar (`warn_on_excess`) veya eğitimi engelle (`block_on_excess`). |
 
-**Paylaşılan çıktı dizinleri.** `compliance/`, `data_audit_report.json` ve ham-belge dizinlerinin yaşı, dosyanın en son yazıldığı andan değil, audit log'un *ilk* event'inden sayılır. Birçok koşum için yeniden kullanılan bir dizinde bugün yazılmış bir paket de ufku aşmış olarak raporlanabilir: raporun listelediği bir şeyi silmeden önce dosyanın kendi tarihine bakın.
+Koşuma özel staging dizini için koşumun ilk denetim kaydı esas alınır. Diğer durumlarda ilk kayıt ile
+artefaktın `mtime` değerinden daha eski olanı, kayıt yoksa yalnızca `mtime` kullanılır. Paylaşılan dizinlerde
+yeni dosyalar da süreyi aşmış görünebilir.
 
 > **Kaldırıldı:** `evaluation.staging_ttl_days` (v0.5.5 itibarıyla kullanımdan
 > kaldırılmıştı) v0.8.0'da kaldırılmıştır. Artık geçerli tek form
@@ -412,9 +414,9 @@ kaynağı kaydedilmemiştir.
 | `strategy` | string | `null` | `"deepspeed"` veya `"fsdp"` (null = tek GPU) |
 | `deepspeed_config` | string | `null` | JSON yolu ya da yalnızca kaynak checkout'unda çözülen (pip veya Docker kurulumunda çözülmeyen) bir ön ayar adı (`"zero2"`, `"zero3"`, `"zero3_offload"`) |
 | `fsdp_strategy` | string | `"full_shard"` | `"full_shard"` veya `"shard_grad_op"` (`"hybrid_shard"` ve `"no_shard"` reddedilir: FSDP2 bunları desteklemez) |
-| `fsdp_auto_wrap` | bool | `true` | Transformer katmanlarını otomatik sar (transformers 5.10+'ta yok sayılır, katmanlar hep sarılır) |
+| `fsdp_auto_wrap` | bool | `true` | `true` → `TRANSFORMER_BASED_WRAP`, `false` → `NO_WRAP` |
 | `fsdp_offload` | bool | `false` | Parametreleri CPU'ya taşı |
-| `fsdp_backward_prefetch` | string | `"backward_pre"` | `"backward_pre"` veya `"backward_post"` (transformers 5.10+'ta yok sayılır; FSDP2 prefetch politikası almaz) |
+| `fsdp_backward_prefetch` | string | `"backward_pre"` | Eski ayar. `backward_pre` ve `backward_post` açıkça yazıldığında uyarı verilir. Ön getirmeyi FSDP2 yönetir. |
 | `fsdp_state_dict_type` | string | `"FULL_STATE_DICT"` | `"FULL_STATE_DICT"` veya `"SHARDED_STATE_DICT"` |
 
 ## `synthetic` (İsteğe bağlı — Sentetik Veri Üretimi)

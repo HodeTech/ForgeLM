@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError,
 
 from ._artifact_paths import _validate_config_directory, _validate_config_layout
 from ._eval_inputs import BUNDLED_SAFETY_PROBES
+from ._offline import _validate_offline
 from ._strict_json import dumps_strict
 
 logger = logging.getLogger("forgelm.config")
@@ -268,7 +269,7 @@ class ModelConfig(BaseModel):
     )
     offline: bool = Field(
         default=False,
-        description="Offline mode: set the HF offline variables (Hub, transformers, datasets).  Models/datasets/extras must be available locally.  Webhooks, judge/synthetic API clients and trackers are not stopped.",
+        description="Use local Hugging Face resources. Suppress webhooks and reject API judges, API teachers, W&B and MLflow.",
     )
     revision: Optional[str] = Field(
         default=None,
@@ -580,7 +581,7 @@ class TrainingConfig(BaseModel):
         description=(
             "RoPE scaling for long-context fine-tuning.  `linear` / `dynamic` / `yarn` take a "
             'scalar `factor` (e.g. `{"type": "linear", "factor": 4.0}`); `longrope` (e.g. Phi-3) '
-            "takes per-dimension `short_factor` / `long_factor` lists instead, with `factor` "
+            "takes equal-length positive finite `short_factor` / `long_factor` lists, with `factor` "
             'optional (e.g. `{"type": "longrope", "short_factor": [...], "long_factor": [...]}`).  '
             "The transformers-5 canonical `rope_type` key is accepted as an alias for `type`."
         ),
@@ -646,14 +647,7 @@ class TrainingConfig(BaseModel):
     def _validate_rope_scaling(cls, v):
         """Reject a malformed ``rope_scaling`` payload at config time.
 
-        ``rope_scaling`` flows verbatim into ``AutoModelForCausalLM.from_pretrained``
-        via ``model.py``; a typo'd type, a missing scaling parameter, or a
-        non-numeric factor would otherwise pass ``--dry-run`` cleanly and only
-        crash once training loads the model (EXIT_TRAINING_ERROR) instead of at
-        config load (EXIT_CONFIG_ERROR) — the same gap the sibling validators
-        (``_validate_merge_inputs``, ``_validate_synthetic_payload``) close for
-        their blocks.
-
+        The model loader merges validated overrides into the checkpoint's RoPE parameters.
         The required parameters are per-type, mirroring transformers'
         ``RotaryEmbeddingConfigMixin.validate_rope``: ``linear`` / ``dynamic`` /
         ``yarn`` take a scalar ``factor``; ``longrope`` (e.g. Phi-3 long-context)
@@ -686,8 +680,8 @@ class TrainingConfig(BaseModel):
                     raise ValueError(
                         f"training.rope_scaling.{key} must contain only numbers, got {type(item).__name__}."
                     )
-                if not math.isfinite(item):
-                    raise ValueError(f"training.rope_scaling.{key} must contain only finite numbers, got {item}.")
+                if not math.isfinite(item) or item <= 0:
+                    raise ValueError(f"training.rope_scaling.{key} must contain only finite numbers greater than zero.")
 
         allowed_types = ("linear", "dynamic", "yarn", "longrope")
         # transformers 5.x reads ``rope_parameters.get("rope_type", ...get("type"))``,
@@ -708,6 +702,8 @@ class TrainingConfig(BaseModel):
             # long_factor lists; a top-level scalar factor is optional.
             _check_factor_list("short_factor")
             _check_factor_list("long_factor")
+            if len(v["short_factor"]) != len(v["long_factor"]):
+                raise ValueError("training.rope_scaling.short_factor and long_factor must have the same length.")
             if v.get("factor") is not None:
                 _check_factor(v["factor"])
         else:
@@ -771,15 +767,15 @@ class DistributedConfig(BaseModel):
     )
     fsdp_strategy: Literal["full_shard", "shard_grad_op"] = Field(
         default="full_shard",
-        description="FSDP sharding strategy.  `full_shard` is the production default; `shard_grad_op` shards gradients and optimizer states only.  `no_shard` and `hybrid_shard` are not accepted: transformers 5.10+ runs FSDP2, which supports neither.",
+        description="FSDP2 reshards after forward with `full_shard` and keeps parameters gathered until backward with `shard_grad_op`.",
     )
-    fsdp_auto_wrap: bool = Field(default=True, description="FSDP auto-wrap; ignored by FSDP2 (transformers 5.10+).")
+    fsdp_auto_wrap: bool = Field(default=True, description="Wrap transformer layers with FSDP2. False selects NO_WRAP.")
     fsdp_offload: bool = Field(
         default=False, description="FSDP: offload parameters to CPU between forward and backward (slower, less VRAM)."
     )
     fsdp_backward_prefetch: Literal["backward_pre", "backward_post"] = Field(
         default="backward_pre",
-        description="FSDP backward-prefetch policy.  Not honoured by transformers 5.10+ (FSDP2 prefetches on its own); `backward_post` logs a warning.",
+        description="Legacy FSDP1 setting. FSDP2 manages prefetch. Explicit values trigger a warning.",
     )
     fsdp_state_dict_type: Literal["FULL_STATE_DICT", "SHARDED_STATE_DICT"] = Field(
         default="FULL_STATE_DICT",
@@ -1529,12 +1525,14 @@ class WebhookConfig(BaseModel):
     url_env: Optional[str] = Field(
         default=None, description="Env var name carrying the webhook URL; read only when `url` is empty."
     )
-    notify_on_start: bool = Field(default=True, description="POST a `notify_start` event when training begins.")
+    notify_on_start: bool = Field(default=True, description="Send training.start and pipeline.started notifications.")
     notify_on_success: bool = Field(
-        default=True, description="POST a `notify_success` event when training completes successfully."
+        default=True,
+        description="Send training.success, approval.required and successful pipeline.completed notifications.",
     )
     notify_on_failure: bool = Field(
-        default=True, description="POST a failure event when training raises or a post-training gate reverts the model."
+        default=True,
+        description="Send training.failure, training.reverted, pipeline.stage_reverted and unsuccessful pipeline.completed notifications.",
     )
     timeout: int = Field(
         default=10,
@@ -1598,13 +1596,9 @@ class RetentionConfig(BaseModel):
     taken from any standard).
     Choose values from your own necessity assessment.
 
-    Setting any horizon to ``0`` disables the policy for that artefact
-    kind (it is never reported).  The horizons are *reported*, not enforced:
-    ``forgelm purge --check-policy`` lists artefacts past them and always
-    exits 0; nothing is deleted, blocked or scheduled automatically.
-    ``enforce`` is reserved: no command acts on it yet, so
-    ``warn_on_excess`` and ``block_on_excess`` behave like ``log_only``
-    (training and ``--dry-run`` log a warning when a config sets either).
+    Zero disables a horizon. Training checks enabled horizons and records
+    its decision. The purge policy report stays read-only in every mode.
+    No mode schedules deletion.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1621,7 +1615,7 @@ class RetentionConfig(BaseModel):
         default=7,
         ge=0,
         description=(
-            "Days after which `forgelm purge --check-policy` reports a `<final_model_dir>.staging.<run_id>/` (or legacy `<final_model_dir>.staging/`) directory as overdue (aged from the run's first audit event, else the log's first event, else mtime); nothing is deleted. "
+            "Days after which `forgelm purge --check-policy` reports a `<final_model_dir>.staging.<run_id>/` (or legacy `<final_model_dir>.staging/`) directory as overdue (aged from the run's first audit event, else the older of log genesis and mtime); nothing is deleted. "
             "Set to 0 to stop reporting it. This is the canonical staging-retention field; "
             "the legacy `evaluation.staging_ttl_days` alias was removed in v0.8.0."
         ),
@@ -1631,7 +1625,7 @@ class RetentionConfig(BaseModel):
         ge=0,
         description=(
             "Age in days after which `forgelm purge --check-policy` reports `<output_dir>/compliance/` and "
-            "`<output_dir>/data_audit_report.json` as overdue (aged from the audit log's first event, else mtime); nothing is deleted. Set to 0 to stop reporting it."
+            "`<output_dir>/data_audit_report.json` as overdue (aged from the older of log genesis and mtime); nothing is deleted. Set to 0 to stop reporting it."
         ),
     )
     raw_documents_retention_days: int = Field(
@@ -1639,16 +1633,15 @@ class RetentionConfig(BaseModel):
         ge=0,
         description=(
             "Age in days after which `forgelm purge --check-policy` reports `<output_dir>/raw_documents/` or "
-            "`<output_dir>/ingestion_output/` (ingested PDF / DOCX / EPUB / TXT / Markdown) as overdue (aged from the audit log's first event, else mtime); nothing is deleted.  Set to 0 to stop reporting it. "
+            "`<output_dir>/ingestion_output/` (ingested PDF / DOCX / EPUB / TXT / Markdown) as overdue (aged from the older of log genesis and mtime); nothing is deleted.  Set to 0 to stop reporting it. "
             "ForgeLM does not create these directories; the horizon applies only to source documents you keep there."
         ),
     )
     enforce: Literal["log_only", "warn_on_excess", "block_on_excess"] = Field(
         default="log_only",
         description=(
-            "Reserved: no command acts on it.  Retention horizons are only reported, read-only, by `forgelm purge "
-            "--check-policy` (exit 0 whatever it finds); nothing is deleted, warned about or blocked automatically.  "
-            "`warn_on_excess` and `block_on_excess` are accepted but behave like `log_only`; training and `--dry-run` warn when set."
+            "Training preflight records overdue counts (log_only). warn_on_excess also warns and "
+            "block_on_excess stops training on violations (exit 3). No mode deletes files."
         ),
     )
 
@@ -1700,7 +1693,7 @@ class ForgeConfig(BaseModel):
     )
     retention: Optional[RetentionConfig] = Field(
         default=None,
-        description="Retention horizons (GDPR Article 5(1)(e) storage limitation), reported by `forgelm purge --check-policy` and never enforced.",
+        description="Retention horizons (GDPR Article 5(1)(e) storage limitation), checked before training and reported by `forgelm purge --check-policy`.",
     )
     pipeline: Optional["PipelineConfig"] = Field(
         default=None,
@@ -1999,6 +1992,11 @@ class ForgeConfig(BaseModel):
     def _validate_distributed(self) -> None:
         if not (self.distributed and self.distributed.strategy):
             return
+        if self.distributed.strategy == "fsdp" and "fsdp_backward_prefetch" in self.distributed.model_fields_set:
+            logger.warning(
+                "distributed.fsdp_backward_prefetch=%s has no effect with FSDP2. Remove this setting.",
+                self.distributed.fsdp_backward_prefetch,
+            )
         if self.model.backend == "unsloth":
             raise ValueError(
                 "Unsloth backend does not support multi-GPU distributed training. "
@@ -2026,6 +2024,7 @@ class ForgeConfig(BaseModel):
         # bespoke `_validate_trainer_type` runtime check became redundant.
         self._validate_galore()
         self._validate_distributed()
+        _validate_offline(self)
         if (
             self.training.trainer_type == "grpo"
             and self.evaluation
@@ -2282,6 +2281,8 @@ def merge_pipeline_stage_config(
     # field's default as though the operator had written it (F-P1-FAB-03).
     if stage.model is not None:
         base["model"] = stage.model.model_dump(exclude_none=True, exclude_unset=True)
+    if root_cfg.model.offline:
+        base["model"]["offline"] = True
     if stage.lora is not None:
         base["lora"] = stage.lora.model_dump(exclude_none=True, exclude_unset=True)
     if stage.training is not None:

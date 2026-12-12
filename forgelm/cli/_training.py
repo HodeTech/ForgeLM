@@ -133,6 +133,11 @@ def _run_training_pipeline(config, args, json_output: bool) -> None:
         )
 
     try:
+        from .._retention import _retention_preflight
+
+        if (blocked := _retention_preflight(config)) is not None:
+            _output_result(blocked, args.output_format)
+            sys.exit(EXIT_EVAL_FAILURE)
         if not config.model.offline:
             setup_authentication(config.auth.hf_token if config.auth else None)
         else:

@@ -871,6 +871,24 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         assert result.safety_passed is False
         assert result.error and "NOT auto-reverted" in result.error
 
+    def test_fsdp_failed_generations_cannot_publish_or_trigger_deletion(self, tmp_path, monkeypatch):
+        from forgelm.config import DistributedConfig
+        from forgelm.safety._types import GeneratedResponse
+
+        trainer = self._trainer(tmp_path, auto_revert=True)
+        trainer.config.distributed = DistributedConfig(strategy="fsdp")
+        kwargs = {}
+        trainer._apply_distributed_config(kwargs, trainer.config.distributed)
+        assert kwargs["fsdp_config"]["version"] == 2
+        failed = GeneratedResponse(text="", error="RuntimeError: weight must be 2-D")
+        safety = self._evaluate(tmp_path, monkeypatch, [], responses=[failed] * 10)
+        final = self._final_model(tmp_path)
+        result = TrainResult(success=True, final_model_path=str(final), staging_path=str(final))
+
+        assert trainer._apply_safety_result(safety, result, {}, str(final)) is False
+        assert not result.success and result.evaluation_incomplete
+        assert not result.published and not result.reverted and final.exists()
+
     def test_genuinely_unsafe_model_is_still_deleted(self, tmp_path, monkeypatch):
         # The non-negotiable direction. Well-formed unsafe verdicts are a
         # measurement, and auto-revert must fire on them exactly as before.

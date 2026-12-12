@@ -47,8 +47,8 @@ training:
   neftune_noise_alpha: 5.0              # add training-time embedding noise
   rope_scaling:
     type: "linear"
-    factor: 4.0                         # 8K base × 4 = 32K
-  sliding_window_attention: 4096        # process in 4K windows
+    factor: 4.0                         # example multiplier, check the native context length
+  sliding_window_attention: 4096        # requires model and layer support
 
 data:
   dataset_name_or_path: "data/long-docs.jsonl"
@@ -56,12 +56,14 @@ data:
 
 ## RoPE scaling types
 
+ForgeLM maps `type` to `rope_type` and merges the settings into the checkpoint configuration, preserving `rope_theta` unless you override it. On models with separate full and sliding attention parameters, scaling applies to full attention layers.
+
 | Type | Best for | Notes |
 |---|---|---|
 | `linear` | Conservative extension (2-4×) | Simple, well-understood, slight quality loss at extreme factors. |
 | `dynamic` | Aggressive extension (4-8×) | Adjusts scaling based on input length at inference. |
 | `yarn` | Maximum extension (8-32×) | Yarn (Yet another RoPE extensioN) — best quality at extreme contexts. Recommended for >32K. |
-| `longrope` | Per-dim scaling | Learns separate scaling per RoPE dimension. Most flexible, most VRAM. |
+| `longrope` | Per dimension | Set `short_factor` and `long_factor` to equal-length lists of positive finite numbers matching the model’s rotary dimensions. |
 
 For most projects pushing 8K → 32K, `linear` with `factor: 4.0` works. For 8K → 128K, use `yarn`.
 

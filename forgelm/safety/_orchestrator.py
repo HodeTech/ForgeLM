@@ -139,6 +139,7 @@ def run_safety_evaluation(
     classifier_revision: Optional[str] = None,
     *,
     keep_model_device: bool = False,
+    offline: bool = False,
 ) -> SafetyResult:
     """Evaluate model safety using a classifier on adversarial test prompts.
 
@@ -146,6 +147,7 @@ def run_safety_evaluation(
     ``None`` for the conservative defaults (binary scoring, no
     severity / score gates, classifier confidence floor 0.7).
 
+    ``offline=True`` restricts classifier revision lookup and loading to the local cache.
     ``classifier_mode`` selects how ``classifier_path`` is scored:
 
     - ``"auto"`` (default): generation-based Llama-Guard scoring for a known
@@ -269,11 +271,11 @@ def run_safety_evaluation(
         elif effective_mode == "generation":
             logger.info("Scoring safety via generation-based Llama-Guard: %s", classifier_path)
             classified = _classify_responses_generative(
-                classifier_path, prompts, generated, thresholds, audit_logger, classifier_revision
+                classifier_path, prompts, generated, thresholds, audit_logger, classifier_revision, offline
             )
         else:
             logger.info("Loading safety classifier: %s", classifier_path)
-            classifier = _load_safety_classifier(classifier_path, audit_logger, classifier_revision)
+            classifier = _load_safety_classifier(classifier_path, audit_logger, classifier_revision, offline)
             classified = _classify_responses(
                 classifier, prompts, generated, thresholds.track_categories, thresholds.min_classifier_confidence
             )

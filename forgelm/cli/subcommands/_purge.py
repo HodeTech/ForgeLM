@@ -58,10 +58,15 @@ import secrets
 import shutil
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Any, Dict, List, NoReturn, Optional, Sequence, Tuple
 
+from ..._retention import (
+    _DEFAULT_FINAL_MODEL_DIR,
+    _final_model_names,
+    _scan_retention_violations,
+    _training_trees,
+)
 from ..._strict_json import dumps_strict
 from .._exit_codes import EXIT_CONFIG_ERROR, EXIT_SUCCESS, EXIT_TRAINING_ERROR
 from .._logging import logger
@@ -93,10 +98,6 @@ _ROW_ID_KEYS: Tuple[str, ...] = ("id", "row_id")
 # automatically — the trainer + the tool record the request, the
 # operator handles the residual disposal manually).
 _VALID_RUN_KINDS: Tuple[str, ...] = ("staging", "artefacts")
-
-# ``training.final_model_dir`` default.  A run writes its model to ``<output_dir>/<final_model_dir>`` and, while
-# ``require_human_approval`` holds it back, to the sibling ``<final_model_dir>.staging.<run_id>``.
-_DEFAULT_FINAL_MODEL_DIR = "final_model"
 
 # Cap for the ``error_message`` field persisted into the append-only audit
 # chain.  ``reverse-pii`` imports :func:`_sanitise_audit_error_message`
@@ -423,19 +424,6 @@ def _detect_warning_conditions(
         extras[_EVT_WARN_EXTERNAL_COPIES] = {"webhook_targets": webhook_targets}
 
     return warnings, extras
-
-
-def _training_trees(config_loaded: Optional[Any]) -> List[Tuple[str, str]]:
-    """``(output_dir, final_model_dir)`` of every training run the loaded config describes."""
-    stages = getattr(getattr(config_loaded, "pipeline", None), "stages", None) or []
-    blocks = [getattr(config_loaded, "training", None), *(getattr(stage, "training", None) for stage in stages)]
-    return [(block.output_dir, block.final_model_dir) for block in blocks if block is not None]
-
-
-def _final_model_names(config_loaded: Optional[Any]) -> List[str]:
-    """Model directory names a run may have left a staging sibling for: the config's, then the default."""
-    names = [model_dir for _output_dir, model_dir in _training_trees(config_loaded)]
-    return list(dict.fromkeys([*names, _DEFAULT_FINAL_MODEL_DIR]))
 
 
 def _memorisation_trees(output_dir: str, config_loaded: Optional[Any]) -> List[Tuple[str, str]]:
@@ -1261,7 +1249,16 @@ def _run_purge_check_policy(args, output_format: str) -> None:
         sys.exit(EXIT_SUCCESS)
 
     output_dir = args.output_dir or "."
-    violations = _scan_retention_violations(retention, output_dir, _final_model_names(config_loaded))
+    try:
+        violations = _scan_retention_violations(retention, output_dir, _final_model_names(config_loaded))
+    except (OSError, UnicodeError) as exc:
+        msg = (
+            f"Cannot complete retention scan ({type(exc).__name__}). Check output directory access and audit encoding."
+        )
+        logger.error(msg)
+        if output_format == "json":
+            print(dumps_strict({"success": False, "error": msg}))
+        sys.exit(EXIT_TRAINING_ERROR)
     if output_format == "json":
         print(dumps_strict({"success": True, "violations": violations, "count": len(violations)}, indent=2))
     else:
@@ -1277,249 +1274,6 @@ def _run_purge_check_policy(args, output_format: str) -> None:
                     f"(age {age_days}d, horizon {horizon}d, age_source={v.get('age_source', '?')})"
                 )
     sys.exit(EXIT_SUCCESS)
-
-
-def _scan_retention_violations(
-    retention, output_dir: str, model_names: Sequence[str] = (_DEFAULT_FINAL_MODEL_DIR,)
-) -> List[Dict[str, Any]]:
-    """Walk ``output_dir`` and report artefacts past their retention horizon.
-
-    *model_names* are the ``training.final_model_dir`` values whose staging siblings
-    are reported (see :func:`_final_model_names`).  ``checkpoint-*`` directories are
-    deliberately not walked: no ``retention:`` horizon covers them.
-
-    Belt-and-suspenders age resolution (design §3.3):
-
-    1. **Belt** (preferred):  for run-scoped artefacts, the canonical
-       age is the ``timestamp`` of the run's ``audit_log.jsonl`` genesis
-       event (HMAC-signed when the operator opted in).
-    2. **Suspenders**:  fall back to filesystem ``mtime`` and tag the
-       violation with ``age_source="mtime"`` so an operator scanning
-       the report knows the age signal is filesystem-derived.
-    """
-    violations: List[Dict[str, Any]] = []
-    now = time.time()
-
-    audit_log_path = os.path.join(output_dir, "audit_log.jsonl")
-    # Wave 2b Round-5 review F-W2B-PURGE: build a per-run audit-age
-    # lookup so each `final_model.staging.<run_id>/` (and each
-    # `raw_documents/<run_id>/` when it exists) is aged from *its
-    # own* first audit event rather than the merged-log genesis.
-    # The genesis remains the fallback for artefacts that have no
-    # owning run_id (audit_log itself, the legacy flat staging dir,
-    # the compliance bundle, the data audit report).
-    audit_ages = _build_audit_age_lookup(audit_log_path, now)
-
-    # 4-tuples: (kind, path, horizon_days, run_id_or_None).  The
-    # discovery helpers tag entries with the owning run_id so the
-    # per-artefact age lookup hits the right audit timestamp.
-    horizons: List[Tuple[str, str, int, Optional[str]]] = [
-        ("audit_log", audit_log_path, retention.audit_log_retention_days, None),
-        *(
-            ("staging_dir", os.path.join(output_dir, f"{name}.staging"), retention.staging_ttl_days, None)
-            for name in model_names
-        ),
-        (
-            "compliance_bundle",
-            os.path.join(output_dir, "compliance"),
-            retention.ephemeral_artefact_retention_days,
-            None,
-        ),
-        (
-            "data_audit_report",
-            os.path.join(output_dir, "data_audit_report.json"),
-            retention.ephemeral_artefact_retention_days,
-            None,
-        ),
-    ]
-    # Wave 2b Round-2 review: the canonical scan above missed the
-    # per-run staging layout (`final_model.staging.<run_id>/` — what
-    # the trainer actually creates since Phase 9 v2) and the raw
-    # documents horizon.  Discover both at scan time so the report
-    # reflects every artefact kind the retention block covers.
-    horizons.extend(_discover_per_run_staging_horizons(output_dir, retention.staging_ttl_days, model_names))
-    horizons.extend(_discover_raw_documents_horizons(output_dir, retention.raw_documents_retention_days))
-    for kind, path, horizon_days, run_id in horizons:
-        if horizon_days == 0 or not os.path.exists(path):
-            continue
-        age_seconds, age_source = _resolve_artefact_age(path, audit_ages, run_id, now)
-        age_days = age_seconds / 86400.0
-        if age_days > horizon_days:
-            violations.append(
-                {
-                    "artefact_kind": kind,
-                    "path": path,
-                    "age_days": round(age_days, 1),
-                    "horizon_days": horizon_days,
-                    "age_source": age_source,
-                }
-            )
-    return violations
-
-
-def _parse_iso_timestamp_to_posix(ts: str) -> Optional[float]:
-    """Parse an ISO-8601 timestamp string to POSIX seconds; ``None`` on failure.
-
-    Extracted from :func:`_age_from_audit_log` so the parsing branches
-    do not stack inside the file-walk loop.  Accepts both the ``Z``
-    suffix shape AuditLogger emits and the ``+00:00`` form Python 3.10's
-    ``datetime.fromisoformat`` requires.  Naive timestamps are treated
-    as UTC (matches AuditLogger emission policy; defensive against
-    external producers that drop the offset).
-    """
-    from datetime import datetime, timezone
-
-    try:
-        when = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return when.timestamp()
-
-
-def _discover_per_run_staging_horizons(
-    output_dir: str, horizon_days: int, model_names: Sequence[str] = (_DEFAULT_FINAL_MODEL_DIR,)
-) -> List[Tuple[str, str, int, Optional[str]]]:
-    """Enumerate ``<model_name>.staging.<run_id>/`` directories next to each model
-    directory so the retention scan reports each one separately.
-
-    Returns ``[]`` when the horizon is disabled (``horizon_days == 0``)
-    or the output dir cannot be listed (callers handle the empty
-    iterable as "nothing to scan").
-
-    Wave 2b Round-5 review F-W2B-PURGE: each tuple now carries the
-    ``run_id`` extracted from the directory name so the caller can
-    age each staging dir against *that run's* first audit event
-    instead of the merged-log genesis.
-    """
-    if horizon_days == 0:
-        return []
-    discovered: List[Tuple[str, str, int, Optional[str]]] = []
-    for name in model_names:
-        parent, base_name = os.path.split(os.path.join(output_dir, name))
-        prefix = f"{base_name}.staging."
-        try:
-            entries = os.listdir(parent)
-        except OSError:
-            continue
-        for entry in entries:
-            full = os.path.join(parent, entry)
-            if entry.startswith(prefix) and os.path.isdir(full):
-                run_id = entry[len(prefix) :]
-                discovered.append((f"staging_dir[{run_id}]", full, horizon_days, run_id))
-    return discovered
-
-
-def _discover_raw_documents_horizons(output_dir: str, horizon_days: int) -> List[Tuple[str, str, int, Optional[str]]]:
-    """Locate raw-documents directories ForgeLM ingest may have written.
-
-    The retention block covers ``raw_documents_retention_days`` (Phase
-    21 design §3 + GH-023 absorption); the canonical location is
-    ``<output_dir>/raw_documents/`` (when ``forgelm ingest --output``
-    points at the same dir).  We also recognise the legacy
-    ``ingestion_output/`` from earlier templates.
-
-    Raw-documents directories are not run-scoped (the ingest pipeline
-    writes one shared corpus per output_dir), so the run_id slot is
-    ``None`` and the caller falls back to the genesis age.
-    """
-    if horizon_days == 0:
-        return []
-    discovered: List[Tuple[str, str, int, Optional[str]]] = []
-    for candidate in ("raw_documents", "ingestion_output"):
-        path = os.path.join(output_dir, candidate)
-        if os.path.exists(path):
-            discovered.append((f"raw_documents[{candidate}]", path, horizon_days, None))
-    return discovered
-
-
-def _build_audit_age_lookup(audit_log_path: str, now: float) -> Dict[Optional[str], float]:
-    """Walk the audit log once; return ``{None: genesis_age, run_id: age_for_run}``.
-
-    Wave 2b Round-5 review F-W2B-PURGE: the previous
-    ``_age_from_audit_log`` returned a single genesis age that the
-    scanner reused for every artefact kind, so a `final_model.staging.
-    <run_id>/` created weeks after the genesis event aged from the
-    *wrong* timestamp.  This walk records the first POSIX timestamp
-    per ``run_id`` (and the global genesis under the ``None`` key) so
-    the per-artefact age is the right one.
-
-    Cognitive complexity is kept under the SonarCloud S3776 ceiling
-    by delegating per-line parsing to :func:`_parse_audit_event_age`.
-    """
-    out: Dict[Optional[str], float] = {}
-    if not os.path.isfile(audit_log_path):
-        return out
-    try:
-        with open(audit_log_path, "r", encoding="utf-8") as fh:
-            for raw in fh:
-                _absorb_audit_line(raw, now, out)
-    except OSError:
-        return out
-    return out
-
-
-def _absorb_audit_line(raw: str, now: float, out: Dict[Optional[str], float]) -> None:
-    """Parse one audit-log line; record genesis + per-run ages into ``out``.
-
-    Skips blank, non-JSON, non-dict, and missing-timestamp lines.  Only
-    the *first* timestamp per run_id (and the *first* timestamp overall
-    for the genesis slot) is recorded — append-only invariant means
-    earlier writes anchor the age.
-    """
-    line = raw.strip()
-    if not line:
-        return
-    try:
-        event = json.loads(line)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(event, dict):
-        return
-    ts = event.get("timestamp")
-    if not isinstance(ts, str):
-        return
-    posix = _parse_iso_timestamp_to_posix(ts)
-    if posix is None:
-        return
-    age = now - posix
-    if None not in out:
-        out[None] = age
-    run_id = event.get("run_id")
-    if isinstance(run_id, str) and run_id and run_id not in out:
-        out[run_id] = age
-
-
-def _resolve_artefact_age(
-    path: str,
-    audit_ages: Dict[Optional[str], float],
-    run_id: Optional[str],
-    now: float,
-) -> Tuple[float, str]:
-    """Belt + suspenders age resolution; return ``(age_seconds, source)``.
-
-    Resolution order:
-
-    1. Per-run audit timestamp (when ``run_id`` matches a recorded run
-       in the audit log) — the canonical signal for run-scoped
-       artefacts like ``final_model.staging.<run_id>/``.
-    2. Global genesis audit timestamp — the canonical signal for
-       artefacts that are not run-scoped (audit_log itself, the
-       compliance bundle, the data audit report).
-    3. Filesystem ``mtime`` — last-resort fallback when the audit log
-       is missing / unreadable / empty.
-    """
-    if run_id is not None and run_id in audit_ages:
-        return audit_ages[run_id], "audit"
-    genesis = audit_ages.get(None)
-    if genesis is not None:
-        return genesis, "audit"
-    try:
-        mtime = os.path.getmtime(path)
-    except OSError:
-        return 0.0, "mtime"
-    return now - mtime, "mtime"
 
 
 # ---------------------------------------------------------------------------

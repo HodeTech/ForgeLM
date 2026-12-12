@@ -271,11 +271,7 @@
       retentionStaging: 7,
       retentionEphemeral: 90,
       retentionRawDocuments: 90,
-      // Policy mode: 'log_only' (default), 'warn_on_excess' or
-      // 'block_on_excess'. Schema Literal — must use one of these three
-      // values. Reserved: no ForgeLM command reads it yet, so all three
-      // behave the same (retention is only reported by
-      // `forgelm purge --check-policy`).
+      // Training preflight records counts and may warn or block. The policy never deletes files.
       retentionEnforce: 'log_only',
       // Track which steps the operator tried to advance past while
       // failing required-field validation. The renderer reads this to

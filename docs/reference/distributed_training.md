@@ -137,13 +137,15 @@ PyTorch Fully Sharded Data Parallel (FSDP) is an alternative to DeepSpeed that's
 distributed:
   strategy: "fsdp"
   fsdp_strategy: "full_shard"
-  fsdp_auto_wrap: true          # Ignored on transformers 5.10+ (FSDP2 always wraps transformer layers)
+  fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false           # Offload parameters AND gradients (between forward/backward) to CPU
-  fsdp_backward_prefetch: "backward_pre"  # Ignored on transformers 5.10+ (FSDP2 takes no prefetch policy)
+  # fsdp_backward_prefetch is a legacy FSDP1 option
   fsdp_state_dict_type: "FULL_STATE_DICT" # State dict handling
 ```
 
-`fsdp_auto_wrap: false` and `fsdp_backward_prefetch: backward_post` are still accepted, but under FSDP2 they change nothing, so ForgeLM logs a warning when either is set away from its default.
+ForgeLM requests FSDP2 with Accelerate 1.10.1 or later. `full_shard` reshards after the forward pass.
+`shard_grad_op` keeps parameters gathered until backward. Set `fsdp_auto_wrap: false` for `NO_WRAP`.
+FSDP2 handles prefetch internally. Explicit `fsdp_backward_prefetch` settings trigger a warning.
 
 ### When to Choose FSDP over DeepSpeed
 

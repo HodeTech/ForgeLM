@@ -157,7 +157,7 @@ class TestRunJudgeEvaluationPassesRevision:
         eval_file.write_text('{"prompt": "hi"}\n', encoding="utf-8")
         seen: dict = {}
 
-        def _fake_load(judge_model, judge_model_revision=None):
+        def _fake_load(judge_model, judge_model_revision=None, offline=False):
             seen["model"] = judge_model
             seen["revision"] = judge_model_revision
             raise OSError("stop here — the load itself is not under test")

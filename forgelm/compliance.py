@@ -1621,7 +1621,7 @@ def generate_training_manifest(
     # ``WebhookConfig`` schema, ``url`` excluded — see its definition for the
     # secret-leak and schema-drift rationale).
     webhook_cfg = getattr(config, "webhook", None)
-    if webhook_cfg is not None:
+    if webhook_cfg is not None and not _offline:
         try:
             dumped = webhook_cfg.model_dump(mode="json")
             manifest["webhook_config"] = {k: dumped.get(k) for k in _WEBHOOK_PERSIST_FIELDS}

@@ -964,3 +964,54 @@ def test_offline_classifier_preserves_cache_only_model_and_tokenizer_loads(monke
         kwargs = transformers.pipeline.call_args.kwargs
         assert kwargs["local_files_only"] is True and kwargs["revision"] == SHA
         assert kwargs["model_kwargs"]["adapter_kwargs"]["local_files_only"] is True
+
+
+@pytest.mark.parametrize("role", ["classification", "generation", "judge", "teacher", "reward"])
+def test_library_offline_reaches_auxiliary_checkpoints_without_cli(tmp_path, monkeypatch, stub_resolver, role):
+    from forgelm.model import _HF_OFFLINE_ENV_VARS
+    from forgelm.trainer import ForgeTrainer
+
+    for name in _HF_OFFLINE_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    seen = stub_resolver(revision_resolved=SHA, resolution_source="pinned_resolved")
+    hf = MagicMock()
+    monkeypatch.setitem(sys.modules, "transformers", hf)
+    hf.pipeline.return_value.return_value = [{"label": "safe", "score": 1.0}]
+    if role in ("classification", "generation"):
+        trainer = TestSafetyClassifierRevisionReachesTheLoad()._make_trainer(tmp_path, None)
+        trainer.config.model.offline = True
+        trainer.config.evaluation.safety.classifier = "org/guard"
+        trainer.config.evaluation.safety.classifier_mode = role
+        with (
+            patch("forgelm.safety._orchestrator._generate_safety_responses", return_value=["answer"]),
+            patch("forgelm.safety._orchestrator._release_model_from_gpu"),
+            patch("forgelm.safety._score_generation._generate_guard_verdict", return_value="safe"),
+        ):
+            trainer._run_safety_if_configured()
+    elif role == "judge":
+        trainer = TestJudgeRevisionReachesTheLoad()._make_trainer(tmp_path, None)
+        trainer.config.model.offline = True
+        trainer._run_judge_if_configured()
+    elif role == "teacher":
+        generator = TestTeacherRevisionReachesTheLoad()._make_generator(tmp_path, None)
+        generator.config.model.offline = True
+        generator._load_local_teacher()
+    else:
+        ForgeTrainer._build_classifier_reward("org/reward", offline=True)
+
+    assert seen["offline"] is True
+    if role == "classification":
+        calls = [hf.AutoConfig.from_pretrained, hf.pipeline]
+    else:
+        loader = hf.AutoModelForSequenceClassification if role == "reward" else hf.AutoModelForCausalLM
+        calls = [hf.AutoTokenizer.from_pretrained, loader.from_pretrained]
+    for call in calls:
+        assert call.call_args.kwargs["local_files_only"] is True
+        assert call.call_args.kwargs["revision"] == SHA
+
+
+def test_offline_judge_rejects_api_choice_before_reading_inputs():
+    from forgelm.judge import run_judge_evaluation
+
+    with pytest.raises(ValueError, match="requires a local judge"):
+        run_judge_evaluation(None, None, "absent.jsonl", judge_api_key="example", offline=True)

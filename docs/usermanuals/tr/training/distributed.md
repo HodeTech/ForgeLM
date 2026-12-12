@@ -112,12 +112,14 @@ FSDP, ZeRO-3 gibi sharder ama PyTorch'un yerli FullyShardedDataParallel'ini kull
 distributed:
   strategy: "fsdp"
   fsdp_strategy: "full_shard"             # full_shard | shard_grad_op
-  fsdp_auto_wrap: true                    # transformers 5.10+'ta yok sayılır (FSDP2 transformer katmanlarını hep sarar)
+  fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false                     # forward/backward arasında parametreleri CPU'ya boşalt
   fsdp_state_dict_type: "FULL_STATE_DICT" # FULL_STATE_DICT | SHARDED_STATE_DICT
 ```
 
-`no_shard` ve `hybrid_shard` config yüklenirken reddedilir: ForgeLM'in gerektirdiği transformers 5.10+ FSDP2 çalıştırır ve FSDP2 bu ikisini desteklemez. `fsdp_auto_wrap: false` ve `fsdp_backward_prefetch: backward_post` hâlâ kabul edilir ancak FSDP2'de hiçbir şeyi değiştirmez; bu yüzden ikisinden biri ayarlandığında ForgeLM bir uyarı loglar.
+`no_shard` ve `hybrid_shard` doğrulamadan geçmez. ForgeLM, Accelerate 1.10.1 veya üzeriyle FSDP2 kullanır. `full_shard` ileri geçişten sonra parametreleri
+yeniden böler. `shard_grad_op` geri geçişe kadar parametreleri bir arada tutar. `fsdp_auto_wrap: false`
+ile `NO_WRAP` seçilir. FSDP2 ön getirmeyi kendi yönetir. `fsdp_backward_prefetch` belirtirseniz uyarı alırsınız.
 
 `DistributedConfig`'te `fsdp_auto_wrap_policy` veya `fsdp_offload_params` alanı yoktur — auto-wrap düz bir `fsdp_auto_wrap` boolean'ıdır, CPU offload ise `fsdp_offload`'dur (`_params` eki yoktur).
 

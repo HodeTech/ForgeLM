@@ -194,8 +194,8 @@ record and the webhook stream is best-effort.
 
 Routed through `trainer_args.report_to`. Rules:
 
-1. Optional — must degrade gracefully if the tracker isn't installed or configured.
-2. Opt-in via config (`tracking.wandb.enabled: true`), never by default.
+1. Install the selected tracker before training. Missing dependencies can prevent trainer construction.
+2. Select one `training.report_to` backend. TensorBoard is the default. Offline runs accept `tensorboard` or `none`.
 3. Credentials from environment variables only, never from YAML.
 4. Same metric names across trackers. Don't emit `eval/loss` to W&B and `eval_loss` to TensorBoard.
 

@@ -209,7 +209,9 @@ def _emit_classifier_load_failed_audit(audit_logger: Any, classifier_path: str, 
         logger.warning("Failed to emit classifier_load_failed audit event: %s", audit_exc)
 
 
-def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None) -> Any:
+def _load_safety_classifier(
+    classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None, offline: bool = False
+) -> Any:
     """Load the HF text-classification pipeline; emit Article 15 audit on failure.
 
     Returns the classifier or raises a ``RuntimeError`` whose message is
@@ -231,9 +233,9 @@ def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_
         # pre-flight) still fails fast — and the audit event below still fires.
         _reject_generation_only_classifier(classifier_path)
         pin, revision_record = prepare_revision_pin(
-            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision
+            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision, offline=offline
         )
-        offline_kwargs = _offline_load_kwargs()
+        offline_kwargs = _offline_load_kwargs(offline)
         extra_kwargs = {}
         if offline_kwargs:
             from transformers import AutoConfig
@@ -282,7 +284,7 @@ def _resolve_classifier_mode(classifier_mode: str, classifier_path: str) -> str:
 
 
 def _load_generative_guard(
-    classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None
+    classifier_path: str, audit_logger: Any, classifier_revision: Optional[str] = None, offline: bool = False
 ) -> Tuple[Any, Any]:
     """Load a generative Llama-Guard checkpoint (``AutoModelForCausalLM`` + tokenizer).
 
@@ -303,9 +305,9 @@ def _load_generative_guard(
 
     try:
         pin, revision_record = prepare_revision_pin(
-            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision
+            classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision, offline=offline
         )
-        offline_kwargs = _offline_load_kwargs()
+        offline_kwargs = _offline_load_kwargs(offline)
         model_kwargs = {"adapter_kwargs": offline_kwargs} if offline_kwargs else {}
         tokenizer = AutoTokenizer.from_pretrained(
             classifier_path, trust_remote_code=False, revision=pin, **offline_kwargs

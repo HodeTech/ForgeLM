@@ -3,6 +3,8 @@
 > **Hedef kitle:** Webhook alıcısı yazanlar — Slack / Teams / Discord adaptörleri, Make.com / Zapier akışları, özel HTTP uç noktaları ve `event` alanını bir enum'a karşı doğrulayan her tüketici.
 > **Ayna:** [webhook_schema.md](webhook_schema.md)
 
+`--offline` veya kök düzeyde `model.offline: true` tüm aşamaların ve pipeline sürecinin webhook gönderimlerini kapatır. Yalnızca bir aşamada çevrimdışı mod seçerseniz o aşamanın eğitim bildirimleri kapatılır. Çevrimiçi kök yapılandırma `pipeline.started`, `pipeline.stage_reverted` ve `pipeline.completed` bildirimlerini gönderebilir. Atlanan iletiler kuyruğa alınmaz.
+
 Bu doküman, `WebhookNotifier`'ın kablo üzerine ne koyduğunun kanonik ve eksiksiz tarifidir. Bir alıcı yazarının [`forgelm/webhook.py`](../../forgelm/webhook.py)'yi okumadan implementasyon yapabilmesi için yazıldı. Aşağıdaki her ifade bir tasarım notuna değil, sevk edilen notifier'a karşı doğrulandı.
 
 Komşu iki doküman kasıtlı olarak örtüşür ve bilinçli olarak daha dardır: [`audit_event_catalog-tr.md`](audit_event_catalog-tr.md) her webhook olayını korelasyon için denetim günlüğü karşılığına eşler, [`logging-observability.md`](../standards/logging-observability.md) ise olay eklemenin katkıcıya dönük kurallarını verir (İngilizce). Üçü çeliştiğinde kod kazanır ve önce düzeltilecek dosya budur.

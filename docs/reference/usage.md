@@ -78,7 +78,7 @@ forgelm --config my_config.yaml --resume
 # Resume from specific checkpoint
 forgelm --config my_config.yaml --resume ./checkpoints/checkpoint-500
 
-# Air-gapped / offline mode (no HF Hub calls)
+# Offline training skips webhooks and rejects API teachers, API judges, wandb and mlflow.
 forgelm --config my_config.yaml --offline
 ```
 
@@ -286,7 +286,7 @@ A measured gate breach stops publication with exit 3. An unavailable safety or j
 | `0` | Success | Deploy model |
 | `1` | Config error | Fix YAML |
 | `2` | Training error | Check GPU/memory/deps |
-| `3` | Evaluation failure | Model below threshold — adjust data or thresholds |
+| `3` | Gate failure | Review evaluation results or overdue artefacts under `retention.enforce: block_on_excess`. |
 | `4` | Awaiting approval | Human review required (`require_human_approval: true`) |
 | `5` | Wizard cancelled | `forgelm --wizard` exited without producing a YAML (Ctrl-C, non-tty refusal, decline-to-save) — distinct from `0` so CI can tell "wizard finished" from "wizard never wrote anything" |
 | `6` | Integrity failure | `verify-audit` / `verify-annex-iv` / `verify-gguf` / `verify-integrity` only: the target artefact was read successfully and its hash/chain/manifest check failed — a security event, not an operator typo. A caller/input error on the same subcommands (bad path, malformed input) still exits `1` |

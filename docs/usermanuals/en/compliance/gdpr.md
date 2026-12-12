@@ -45,7 +45,11 @@ The report does not attribute rows to source documents, carries no hash manifest
 
 ### Storage limitation (Art. 5(1)(e))
 
-ForgeLM doesn't retain raw user data — it produces JSONL artifacts you control. Retention horizons can be declared and are **reported, not enforced**:
+With `retention:` set, training scans each run's `training.output_dir`. The CLI checks blocking policies
+before loading the model or dataset. `ForgeTrainer.train()` checks again before training. The audit log records
+`data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
+`block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
+`--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.
 
 ```yaml
 retention:
@@ -53,7 +57,11 @@ retention:
   ephemeral_artefact_retention_days: 365
 ```
 
-`forgelm purge --check-policy --config config.yaml --output-dir <training.output_dir>` lists the artefacts in that directory that are past their horizon and exits 0 however many it finds (without `--output-dir` it scans the current directory, not `training.output_dir`). `config.yaml` can be your training config or a file that holds only the `retention:` block above. Nothing is deleted automatically and nothing is written to the audit log for it; deleting what is overdue is your storage layer's job. (`retention.enforce` is reserved: no command acts on it yet.) ForgeLM does not create `raw_documents/` or `ingestion_output/`, so `raw_documents_retention_days` has an effect only if you keep source documents under `<training.output_dir>/raw_documents/` or `ingestion_output/`.
+`forgelm purge --check-policy --config config.yaml --output-dir <training.output_dir>`
+
+Omit the block to skip retention checks or set `retention: {}` for defaults. Zero disables a horizon.
+The scan covers staging beside `training.final_model_dir` and the default `final_model`.
+`checkpoint-*` directories are outside every horizon. Manage those separately in your storage layer.
 
 ## Data subject requests
 
