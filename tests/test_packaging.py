@@ -344,7 +344,8 @@ def test_nightly_floor_job_pins_the_runtime_dependency_minimums() -> None:
             f"the nightly floor job pins {name}=={version} but pyproject.toml declares {name}>={floors[name]}; "
             "the job would test a minimum nobody documents"
         )
-    assert {"transformers", "huggingface-hub"} <= set(pins), "the floor job must pin transformers and huggingface_hub"
+    assert {"torch", "transformers", "huggingface-hub", "peft", "trl"} <= set(pins)
+    assert Version(pins["torch"]) >= Version("2.7.0"), "Transformers and PEFT require torch.float8_e8m0fnu"
 
 
 def _lint_job_pins() -> dict[str, Requirement]:

@@ -38,7 +38,7 @@ Documentation, Turkish translations, examples, and tests are welcome alongside c
 | You need to… | ForgeLM provides |
 |---|---|
 | Keep training reproducible | Validated YAML, model revision pins, and a typed [Python API](https://github.com/HodeTech/ForgeLM/blob/main/docs/guides/library_api.md). |
-| Move beyond a single SFT run | **SFT · DPO · SimPO · KTO · ORPO · GRPO**, plus sequential [pipelines](https://github.com/HodeTech/ForgeLM/blob/main/docs/guides/pipeline.md) such as SFT → DPO → GRPO. |
+| Move beyond a single SFT run | **SFT · DPO · SimPO · KTO · ORPO · GRPO** (SimPO and ORPO use experimental TRL APIs), plus sequential [pipelines](https://github.com/HodeTech/ForgeLM/blob/main/docs/guides/pipeline.md) such as SFT → DPO → GRPO. |
 | Check data before training | Dataset audits for PII, secrets, duplicates, leakage, and quality; document-to-JSONL ingestion with masking. |
 | Make promotion conditional | Opt-in loss, benchmark, safety, and judge gates; human-approval staging and stable CLI exit codes. |
 | Keep reviewable evidence | Hash-chained audit logs, model-integrity manifests, model cards, and optional compliance exports. |

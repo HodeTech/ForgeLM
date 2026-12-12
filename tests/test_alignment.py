@@ -146,35 +146,12 @@ class TestConfigTemplateAlignment:
             assert cfg.training.trainer_type == "sft"
 
 
-@pytest.mark.parametrize(
-    ("trainer_type", "config_name", "trainer_name", "beta"),
-    [("orpo", "ORPOConfig", "ORPOTrainer", 0.17), ("simpo", "CPOConfig", "CPOTrainer", 2.7)],
-)
-@pytest.mark.parametrize(("warmup_ratio", "expected_warmup_steps"), [(0.0, 0), (0.03, 4), (0.4, 41), (1.0, 101)])
-def test_real_preference_trainer_construction(
-    tmp_path,
-    minimal_config,
-    monkeypatch,
-    trainer_type,
-    config_name,
-    trainer_name,
-    beta,
-    warmup_ratio,
-    expected_warmup_steps,
-):
-    """Build real TRL configs/trainers with a local CPU model and tokenizer.
-
-    No Hub fixtures, fake TRL classes, or importability skips: upstream API
-    drift must fail this test on every Python version in the CI matrix.
-    """
+def _tiny_cpu_model(monkeypatch):
     import torch
-    from datasets import Dataset
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
     from tokenizers.pre_tokenizers import Whitespace
     from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
-
-    from forgelm.trainer import ForgeTrainer
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     torch.manual_seed(42)
@@ -196,6 +173,101 @@ def test_real_preference_trainer_construction(
             pad_token_id=1,
         )
     )
+    return model, tokenizer
+
+
+@pytest.mark.parametrize("trainer_type", ["sft", "dpo", "kto", "orpo", "simpo", "grpo"])
+def test_real_training_step(tmp_path, minimal_config, monkeypatch, trainer_type):
+    """Exercise each installed trainer and optimizer offline, including LoRA save and reload."""
+    import math
+
+    from datasets import Dataset
+    from peft import LoraConfig, PeftModel, get_peft_model
+    from transformers import GPT2LMHeadModel
+
+    from forgelm.trainer import ForgeTrainer
+
+    model, tokenizer = _tiny_cpu_model(monkeypatch)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["c_attn"], task_type="CAUSAL_LM"))
+    cfg = ForgeConfig.model_validate(
+        minimal_config(
+            model={"name_or_path": "local-test-model", "offline": True, "max_length": 32, "load_in_4bit": False},
+            training={
+                "trainer_type": trainer_type,
+                "output_dir": str(tmp_path),
+                "report_to": "none",
+                "per_device_train_batch_size": 2,
+                "gradient_accumulation_steps": 1,
+                "max_steps": 1,
+                "grpo_num_generations": 2,
+                "grpo_max_completion_length": 4,
+                "neftune_noise_alpha": 1.0,
+            },
+        )
+    )
+    rows = {
+        "sft": [{"text": "Hello good"}],
+        "kto": [
+            {"prompt": "Hello", "completion": "good", "label": True},
+            {"prompt": "Hello", "completion": "bad", "label": False},
+        ],
+        "grpo": [{"prompt": "Hello"}, {"prompt": "Hello " * 33}],
+    }.get(trainer_type, [{"prompt": "Hello", "chosen": "good", "rejected": "bad"}])
+    train = Dataset.from_list(rows * 2)
+    wrapper = ForgeTrainer(model, tokenizer, cfg, {"train": train})
+    wrapper._build_trainer(callbacks=[])
+    trainer = wrapper.trainer
+    assert trainer.args.use_cpu
+    assert trainer.args.neftune_noise_alpha == 1.0
+    if trainer_type == "grpo":
+        assert len(trainer.train_dataset) == 2
+        assert trainer.args.max_completion_length == 4
+    else:
+        assert trainer.args.max_length == 32
+    result = trainer.train()
+    assert result.global_step == 1
+    assert math.isfinite(result.training_loss)
+    if trainer_type == "grpo":
+        from forgelm.results import TrainResult
+
+        wrapper._export_compliance_if_needed({}, TrainResult(success=True))
+        manifest = yaml.safe_load((tmp_path / "compliance" / "training_manifest.yaml").read_text(encoding="utf-8"))
+        assert manifest["grpo_prompts_excluded"] == 2
+        provenance = yaml.safe_load((tmp_path / "compliance" / "data_provenance.json").read_text(encoding="utf-8"))
+        assert provenance["grpo_prompts_excluded"] == 2
+    if trainer_type == "sft":
+        adapter_path = tmp_path / "adapter"
+        trainer.model.save_pretrained(adapter_path)
+        restored = PeftModel.from_pretrained(GPT2LMHeadModel(model.config), adapter_path, local_files_only=True)
+        assert restored.peft_config["default"].r == 2
+
+
+@pytest.mark.parametrize(
+    ("trainer_type", "config_name", "trainer_name", "beta"),
+    [("orpo", "ORPOConfig", "ORPOTrainer", 0.17), ("simpo", "CPOConfig", "CPOTrainer", 2.7)],
+)
+@pytest.mark.parametrize(("warmup_ratio", "expected_warmup_steps"), [(0.0, 0), (0.03, 4), (0.4, 41), (1.0, 101)])
+def test_real_preference_trainer_construction(
+    tmp_path,
+    minimal_config,
+    monkeypatch,
+    trainer_type,
+    config_name,
+    trainer_name,
+    beta,
+    warmup_ratio,
+    expected_warmup_steps,
+):
+    """Build real TRL configs/trainers with a local CPU model and tokenizer.
+
+    No Hub fixtures, fake TRL classes, or importability skips: upstream API
+    drift must fail this test on every Python version in the CI matrix.
+    """
+    from datasets import Dataset
+
+    from forgelm.trainer import ForgeTrainer
+
+    model, tokenizer = _tiny_cpu_model(monkeypatch)
     config = ForgeConfig.model_validate(
         minimal_config(
             model={"name_or_path": "local-test-model", "max_length": 64},

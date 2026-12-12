@@ -22,6 +22,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- GRPO now filters prompts against `model.max_length` before rollout and records excluded rows in the training manifest. TRL 1.x no longer receives the removed `max_prompt_length` argument (#106).
+
 - Wheel and Docker installs include the three DeepSpeed presets. Training and `--dry-run` check the selected JSON before model loading (#110, #115, CR-A02-004, CR-MISC-002).
 
 - The default DeepSpeed ZeRO-2 preset now uses a numeric all-gather bucket size so Accelerate can finish startup (#410, CR-A16-007).

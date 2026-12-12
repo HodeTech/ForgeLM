@@ -2186,9 +2186,7 @@ def export_compliance_artifacts(
 ) -> List[str]:
     """Export all compliance artifacts to a directory.
 
-    The *manifest* (produced by :func:`generate_training_manifest`) already
-    contains all the config-derived data needed for the artifacts, so the
-    config object itself is not required here.
+    The manifest from :func:`generate_training_manifest` contains all required config data.
 
     The five Annex IV artefacts are written all-or-nothing (F-P4-OPUS-10 /
     XP-12): each file is first written into a sibling ``.export-tmp`` staging
@@ -2235,6 +2233,8 @@ def export_compliance_artifacts(
                 if not k.startswith("benchmark/")
             },
         }
+        if "grpo_prompts_excluded" in manifest["data_provenance"]:
+            yaml_manifest["grpo_prompts_excluded"] = manifest["data_provenance"]["grpo_prompts_excluded"]
         with open(os.path.join(staging_dir, "training_manifest.yaml"), "w", encoding="utf-8") as f:
             yaml.dump(yaml_manifest, f, default_flow_style=False, sort_keys=False)
         pending.append(("training_manifest.yaml", "training_manifest.yaml"))

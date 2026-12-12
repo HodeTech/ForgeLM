@@ -621,8 +621,8 @@ class ForgeTrainer:
 
     _resolve_deepspeed_config = staticmethod(resolve_deepspeed_config)
 
-    def _apply_max_length(self, kwargs: Dict[str, Any], param_name: str = "max_length") -> None:
-        """Set ``model.max_length`` on a TRL config under *param_name*.
+    def _apply_max_length(self, kwargs: Dict[str, Any]) -> None:
+        """Set ``model.max_length`` on a TRL preference config.
 
         Without this the preference trainers (DPO / ORPO / SimPO / KTO) silently
         fall back to TRL's own 512/1024 ``max_length`` defaults while the config
@@ -632,7 +632,7 @@ class ForgeTrainer:
         ``max_length`` parameter is stable across the pinned TRL range; a future
         rename surfaces loudly as a ``TypeError`` at construction, never silent.
         """
-        kwargs[param_name] = self.config.model.max_length
+        kwargs["max_length"] = self.config.model.max_length
 
     def _get_training_args_for_type(self):
         """Build the appropriate TRL config based on trainer_type."""
@@ -707,10 +707,7 @@ class ForgeTrainer:
             # TRL >=0.12 expects `max_completion_length`; the older `max_new_tokens`
             # raises TypeError at GRPOConfig construction.
             kwargs["max_completion_length"] = self.config.training.grpo_max_completion_length
-            # Honour model.max_length as the GRPO prompt cap so prompts aren't
-            # silently truncated at TRL's 512 `max_prompt_length` default while
-            # the manifest claims model.max_length applies.
-            self._apply_max_length(kwargs, "max_prompt_length")
+            # TRL 1.x expects prefiltered prompts. Apply model.max_length before rollout.
             # GRPO trains on generation-based rewards, not validation loss, so
             # `_build_grpo_trainer` drops the eval_dataset. The eval-coupled
             # TrainingArguments must be turned off in lockstep: when a validation
@@ -1000,6 +997,12 @@ class ForgeTrainer:
         logger.info("Initializing TRL GRPOTrainer (reasoning RL)...")
         from trl import GRPOTrainer
 
+        from .data import _filter_grpo_prompts
+
+        train = _filter_grpo_prompts(trainer_kwargs["train_dataset"], self.tokenizer, self.config.model.max_length)
+        self._grpo_prompts_excluded = len(trainer_kwargs["train_dataset"]) - len(train)
+        trainer_kwargs["train_dataset"] = train
+
         # GRPO doesn't use eval_dataset the same way — remove callbacks that depend on eval
         trainer_kwargs.pop("eval_dataset", None)
         if callbacks:
@@ -1009,10 +1012,10 @@ class ForgeTrainer:
                 len(callbacks),
             )
         trainer_kwargs["callbacks"] = []
-        trainer_kwargs["reward_funcs"] = self._resolve_grpo_reward_funcs()
+        trainer_kwargs["reward_funcs"] = self._resolve_grpo_reward_funcs(train)
         return GRPOTrainer(**trainer_kwargs)
 
-    def _resolve_grpo_reward_funcs(self) -> list:
+    def _resolve_grpo_reward_funcs(self, train: Optional[Any] = None) -> list:
         """Pick the GRPO reward callables. trl.GRPOTrainer requires reward_funcs to be set.
 
         TRL sums multiple reward funcs additively, so we can stack signals
@@ -1039,7 +1042,7 @@ class ForgeTrainer:
         from .grpo_rewards import combined_format_length_reward
 
         reward_funcs: list = [combined_format_length_reward]
-        if _dataset_has_gold_answers(self.dataset):
+        if _dataset_has_gold_answers(self.dataset if train is None else {"train": train}):
             reward_funcs.append(_math_reward_fn)
             logger.info(
                 "GRPO reward source: built-in format+length shaping reward "
@@ -2077,6 +2080,8 @@ class ForgeTrainer:
             finally:
                 self.config.training.per_device_train_batch_size = _effective_bs
                 self.config.training.gradient_accumulation_steps = _effective_ga
+            if hasattr(self, "_grpo_prompts_excluded"):
+                manifest["data_provenance"]["grpo_prompts_excluded"] = self._grpo_prompts_excluded
             if _oom_applied:
                 manifest["training_parameters"]["oom_recovery"] = {
                     "applied": True,

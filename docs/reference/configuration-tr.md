@@ -11,7 +11,7 @@ Tam açıklamalı örnek için `config_template.yaml` dosyasına bakın.
 | Alan | Tip | Varsayılan | Açıklama |
 |------|-----|-----------|----------|
 | `name_or_path` | string | *zorunlu* | HuggingFace model ID veya yerel yol |
-| `max_length` | int | `2048` | Maksimum bağlam uzunluğu |
+| `max_length` | int | `2048` | Dizi sınırı. GRPO, token sayısı bu sınırı aşan eğitim istemlerini üretimden önce eler. |
 | `load_in_4bit` | bool | `true` | QLoRA 4-bit NF4 kuantizasyon |
 | `backend` | string | `"transformers"` | `"transformers"` veya `"unsloth"` (desteklenen mimarilerde daha hızlı, Linux) |
 | `trust_remote_code` | bool | `false` | Model depolarından özel kod çalıştırma. **Güvenlik riski** |

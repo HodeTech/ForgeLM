@@ -5,7 +5,7 @@ description: SFT, DPO, SimPO, KTO, ORPO ve GRPO nasıl bir araya gelir — ve ne
 
 # Alignment Yığını
 
-Modern LLM fine-tuning'i artık tek bir algoritma değil — her biri farklı bir problemi ele alan post-training paradigmaları *yığını*. ForgeLM her altısını tek bir deklaratif arayüzün arkasında sunar; doğru aracı pipeline'ı yeniden yazmadan seçersiniz.
+`training.trainer_type` ile altı yöntemden birini seçin. ORPO ve SimPO, TRL'nin deneysel API'lerini kullanır. Kuru çalışma yapılandırmayı denetler. Bir eğitim adımı kurulu eğiticiyi ve optimizer'ı da çalıştırır.
 
 ```mermaid
 flowchart TD

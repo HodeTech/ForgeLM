@@ -7,6 +7,8 @@ description: Reinforcement learning for reasoning — train against a reward fun
 
 GRPO is the reinforcement-learning trainer in ForgeLM. The model generates several responses to each prompt, your reward function scores them, and GRPO updates the policy to favour higher-reward outputs. It's the right choice for tasks with verifiable correctness (math, code) or programmatic quality signals.
 
+ForgeLM counts prompt tokens before generation, including the generation prefix for conversations. It excludes whole rows above `model.max_length`, warns with the count and records `grpo_prompts_excluded` in the training manifest when exported. If no rows remain, shorten the prompts or increase the limit. Completion length is separate.
+
 ## When to use GRPO
 
 | Use GRPO when... | Use DPO/SimPO when... |

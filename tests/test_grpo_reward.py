@@ -65,7 +65,7 @@ class TestGrpoRewardCallable:
 
         model = MagicMock()
         tokenizer = MagicMock()
-        dataset = {"train": list(range(10))}
+        dataset = {"train": [{"prompt": "Hello"}] * 10}
 
         # Build trainer skeleton without heavy init
         trainer = ForgeTrainer.__new__(ForgeTrainer)
@@ -140,7 +140,7 @@ class TestGrpoRewardCallable:
         trainer.model = MagicMock()
         trainer.tokenizer = MagicMock()
         trainer.config = config
-        trainer.dataset = {"train": list(range(10))}
+        trainer.dataset = {"train": [{"prompt": "Hello"}] * 10}
         trainer.checkpoint_dir = str(tmp_path)
         trainer.run_name = "grpo_test"
         trainer.notifier = MagicMock()
@@ -211,7 +211,7 @@ class TestGrpoRewardCallable:
         trainer.tokenizer = MagicMock()
         trainer.config = config
         # Plain ints — no `gold_answer` field anywhere.
-        trainer.dataset = {"train": list(range(10))}
+        trainer.dataset = {"train": [{"prompt": "Hello"}] * 10}
         trainer.checkpoint_dir = str(tmp_path)
         trainer.run_name = "grpo_no_reward"
         trainer.notifier = MagicMock()

@@ -299,7 +299,7 @@ include = ["forgelm*"]
 # markers had zero usages and documented a selection that never existed).
 addopts = "--cov=forgelm --cov-report=term-missing --cov-fail-under=40 --strict-markers"
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning"]
+filterwarnings = ["default::DeprecationWarning"]
 markers = [
     "fixture_drift: tests sensitive to upstream pricing/dataset drift; excluded from the release matrix via `pytest -m 'not fixture_drift'` in publish.yml",
     # A sibling of fixture_drift rather than a reuse of it: fixture_drift means

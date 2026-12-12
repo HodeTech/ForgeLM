@@ -11,7 +11,7 @@ See `config_template.yaml` for a complete annotated example.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name_or_path` | string | *required* | HuggingFace model ID or local path |
-| `max_length` | int | `2048` | Maximum context length |
+| `max_length` | int | `2048` | Sequence limit. GRPO excludes training prompts over this token count before generation. |
 | `load_in_4bit` | bool | `true` | Enable QLoRA 4-bit NF4 quantization |
 | `backend` | string | `"transformers"` | `"transformers"` or `"unsloth"` (faster on supported architectures, Linux only) |
 | `trust_remote_code` | bool | `false` | Allow custom code from model repos. **Security risk** — only enable for models that require it |

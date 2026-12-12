@@ -7,6 +7,8 @@ description: Akıl yürütme için reinforcement learning — yerleşik shaping 
 
 GRPO, ForgeLM'in reinforcement-learning trainer'ıdır. Model her prompt için birkaç yanıt üretir, reward fonksiyonunuz onları skorlar, GRPO yüksek-reward çıktıları desteklemek için policy'i günceller. Doğrulanabilir doğruluğu olan görevler (matematik, kod) veya programatik kalite sinyalleri için doğru seçim.
 
+ForgeLM, konuşmalarda yanıt başlangıcını da hesaba katarak üretimden önce istemlerin token sayısını ölçer. `model.max_length` sınırını aşan satırları eler, sayısını uyarıda bildirir ve eğitim manifesti oluşturulduğunda `grpo_prompts_excluded` alanına yazar. Satır kalmazsa istemleri kısaltın veya sınırı yükseltin. Yanıt uzunluğu ayrı belirlenir.
+
 ## Ne zaman GRPO
 
 | GRPO kullan: | DPO/SimPO kullan: |

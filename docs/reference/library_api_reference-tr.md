@@ -51,8 +51,8 @@ Best-effort. Şekil, major artış olmadan minor sürümde değişebilir. Çağr
 
 | Sembol | Katman | İmza | Açıklama |
 |---|---|---|---|
-| `forgelm.ForgeTrainer` | Stable | `ForgeTrainer(config: ForgeConfig)` | Birincil eğitim giriş noktası. TRL `SFTTrainer` / `DPOTrainer` / `KTOTrainer` / `ORPOTrainer` / `GRPOTrainer` seçimini sarmalar. |
-| `forgelm.ForgeTrainer.train` | Stable | `train() -> TrainResult` | Yapılandırılmış fine-tune'u çalıştırır. `TrainResult.success` / `metrics` / `final_model_path` döndürür. Ağır bağımlılıklar (`torch`, `transformers`, `trl`) yalnızca bu metot çağrılırken yüklenir. |
+| `forgelm.ForgeTrainer` | Stable | `ForgeTrainer(model, tokenizer, config, dataset)` | Yüklenmiş modeli, tokenizer'ı, doğrulanmış ForgeConfig nesnesini ve hazırlanan veri bölümlerini verin. |
+| `forgelm.ForgeTrainer.train` | Stable | `train(resume_from_checkpoint: Optional[str] = None) -> TrainResult` | Dağıtımdan önce `published` alanını denetleyin. Başarılı bir çalışmada `awaiting_approval=True` ise model onay bekler. |
 | `forgelm.TrainResult` | Stable | `dataclass` | `ForgeTrainer.train()` sonucu. Kanonik alanlar (`forgelm/results.py`): `success: bool`, `metrics: Dict[str, float]`, `final_model_path: Optional[str]`, `reverted: bool`, `error: Optional[str]`, `benchmark_scores`, `benchmark_average`, `benchmark_passed`, `safety_passed`, `safety_score`, `safety_categories`, `safety_severity`, `safety_low_confidence`, `judge_score`, `judge_details`, `judge_passed`, `estimated_cost_usd`, `staging_path`, `resource_usage`, `awaiting_approval`, `run_id`, `config_hash`, `evaluation_incomplete: bool`, `safety_evaluation_completed: Optional[bool]`, `safety_empty_response_count: int`, `safety_report_written: Optional[bool]`, `audit_error: Optional[str]`, `cleanup_path: Optional[str]`, `published: bool`, `retention_blocked: bool`. |
 
 ### Veri hazırlama
@@ -158,7 +158,7 @@ print(f"verified {result.entries_count} entries")
 ### 3. Uçtan uca eğitim (saf Python, YAML yok)
 
 ```python
-from forgelm import ForgeConfig, ForgeTrainer
+from forgelm import ForgeConfig, ForgeTrainer, get_model_and_tokenizer, prepare_dataset
 
 config = ForgeConfig(
     model={"name_or_path": "TinyLlama/TinyLlama-1.1B-Chat-v1.0"},
@@ -172,7 +172,9 @@ config = ForgeConfig(
     },
 )
 
-trainer = ForgeTrainer(config)
+model, tokenizer = get_model_and_tokenizer(config)
+dataset = prepare_dataset(config, tokenizer)
+trainer = ForgeTrainer(model, tokenizer, config, dataset)
 result = trainer.train()
 
 print(f"success={result.success}  output={result.final_model_path}")
@@ -180,7 +182,7 @@ if not result.success and result.reverted:
     print(f"reverted; reason: {result.error}")
 ```
 
-Yukarıdaki anahtarlar tek **gerekli** olanlardır; geri kalan her şey `forgelm/config.py` varsayılanlarına düşer. `model.name_or_path`, `lora:` bloğu, `data.dataset_name_or_path` ve `training.{trainer_type, output_dir}` Pydantic şeması tarafından zorunlu kılınır; `num_epochs` / `batch_size` kanonik adlar değildir ve `ValidationError` atar.
+`model`, `lora`, `data` ve `training` bloklarını verin. Boş bir `training` bloğu SFT varsayılanlarını seçer.
 
 ### 4. Kendi pipeline'ınızdan Article 12 audit olayları yaymak
 
@@ -239,8 +241,6 @@ assert "torch" not in sys.modules           # kontrat — CI'da pinned
 _ = forgelm.ForgeTrainer                    # forgelm.trainer'ı import eder ama
 assert "torch" not in sys.modules           # forgelm.trainer da torch'u erteler
 
-trainer = forgelm.ForgeTrainer(config)      # constructor hâlâ ucuz
-result = trainer.train()                    # ŞİMDİ torch yüklenir
 ```
 
 Bu invariant, hafif CI runner'larının, `forgelm doctor`'un ve `python -m forgelm.cli --help`'in anında yanıt vermesi gerektiği için var. `tests/test_library_api.py::test_lazy_import_no_torch` regression olarak sabitler.

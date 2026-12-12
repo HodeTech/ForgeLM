@@ -81,7 +81,7 @@ ForgeLM'in temel mimari kimliği: bir YAML dosyası bir eğitim çalışmasını
 
 **Profil:** Derin altyapı bilgisi olmadan model ince ayarı yapmak ister; SFT/DPO/GRPO ile deney yapıyor; sağlam varsayılanlara ihtiyaç duyar.
 
-**ForgeLM'i neden seçerler:** Sihirbaz modu (`forgelm wizard`) yapılandırmayı etkileşimli olarak yönlendirir. Quickstart şablonları (Faz 10.5) en yaygın ince ayar senaryoları için hazır config'ler sunar. Config-tabanlı yaklaşım, çalışmaları tekrarlanabilir ve paylaşılabilir yapar. Tek araçta 6 trainer yöntemi (SFT/DPO/SimPO/KTO/ORPO/GRPO).
+**ForgeLM'i neden seçerler:** `forgelm --wizard` yapılandırmayı adım adım yönlendirir ve hızlı başlangıç şablonları örnek sunar. Tek yapılandırmayla SFT, DPO, SimPO, KTO, ORPO veya GRPO seçilebilir. SimPO ve ORPO, TRL'nin deneysel API'lerine dayanır.
 
 ---
 
