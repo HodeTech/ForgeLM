@@ -16,6 +16,9 @@ All notable changes to ForgeLM are documented here.
 
 ### Changed
 
+- GGUF export and `doctor` check `FORGELM_GGUF_CONVERTER` in a full llama.cpp checkout. The optional
+  `[export]` bindings do not provide the converter (#113). The GRPO notebook uses the pinned training fix (#106).
+
 - Approval CI examples preserve failure exit codes, and overdue-approval examples read numeric `age_seconds`.
   The English and Turkish evidence guides document operator attribution and the separate audit, compliance and
   model-integrity outputs (#73, #90, #94, #96, #99, #417, #448, #456).

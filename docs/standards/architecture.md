@@ -267,7 +267,7 @@ From [`pyproject.toml`](../../pyproject.toml):
 | `ingestion` | pypdf, python-docx, ebooklib, beautifulsoup4, langdetect, xxhash | Any |
 | `ingestion-scale` | datasketch (MinHash LSH dedup; Phase 12, opt-in) | Any |
 | `ingestion-pii-ml` | presidio-analyzer (ML-NER for person/organization/location PII; Phase 12.5, opt-in) | Any |
-| `export` | llama-cpp-python (GGUF conversion) | Linux/macOS |
+| `export` | llama-cpp-python bindings (conversion needs a separate llama.cpp checkout) | Linux/macOS |
 | `chat` | rich (terminal rendering) | Any |
 | `security` | pip-audit + bandit (supply-chain CI guards; Phase 12.6 / Wave 4) | Any |
 | `dev` | pytest, ruff | Any (contributors) |

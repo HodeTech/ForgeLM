@@ -64,7 +64,7 @@ ForgeLM/
 │   ├── trainer.py          # Training orchestration (6 trainer types)
 │   ├── inference.py        # Shared inference primitives (load/generate/stream)
 │   ├── chat.py             # Interactive terminal REPL with slash commands
-│   ├── export.py           # GGUF export via llama-cpp-python
+│   ├── export.py           # GGUF export via llama.cpp
 │   ├── fit_check.py        # Pre-flight VRAM estimator
 │   ├── deploy.py           # Deployment config generator (Ollama/vLLM/TGI/HF Endpoints)
 │   ├── results.py          # TrainResult dataclass (no heavy deps)

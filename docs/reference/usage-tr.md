@@ -22,7 +22,7 @@ pip install -e ".[eval]"         # lm-evaluation-harness
 pip install -e ".[tracking]"     # W&B deney takibi
 pip install -e ".[distributed]"  # DeepSpeed çoklu GPU
 pip install -e ".[merging]"      # native model birleştirme (TIES/DARE/SLERP — ekstra bağımlılık yok)
-pip install -e ".[export]"       # GGUF export (llama-cpp-python, Windows-dışı)
+pip install -e ".[export]"       # Optional llama-cpp-python bindings (Linux/macOS)
 pip install -e ".[chat]"         # forgelm chat'te Rich render'lama
 ```
 
@@ -129,8 +129,9 @@ forgelm chat ./checkpoints/final_model --adapter ./adapter
 forgelm chat ./checkpoints/final_model --system "Yardımcı bir asistansın." --temperature 0.8
 
 # GGUF'a export (Ollama, LM Studio, llama.cpp için)
-# Gerekli: pip install forgelm[export] VE FORGELM_GGUF_CONVERTER'ın bir llama.cpp checkout'undaki
-# convert_hf_to_gguf.py'ye işaret etmesi (hiçbir llama-cpp-python wheel'i onu ForgeLM'in baktığı yere koymaz)
+# Use a trusted, compatible llama.cpp checkout with its Python dependencies.
+export FORGELM_GGUF_CONVERTER="$PWD/llama.cpp/convert_hf_to_gguf.py"
+python "$FORGELM_GGUF_CONVERTER" --help
 forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m
 forgelm export ./checkpoints/final_model --output model.gguf --quant q8_0 --adapter ./adapter
 

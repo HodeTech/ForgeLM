@@ -73,7 +73,7 @@ def _add_export_subcommand(subparsers) -> None:
         help="Export a fine-tuned model to GGUF format.",
         description=(
             "Convert a HuggingFace model to GGUF for use with Ollama, llama.cpp, "
-            "and compatible runtimes.  Requires: pip install 'forgelm[export]'"
+            "and compatible runtimes. Set FORGELM_GGUF_CONVERTER to the script in a llama.cpp checkout."
         ),
     )
     p.add_argument("model_path", help="Model directory or Hub base-model ID with --adapter.")

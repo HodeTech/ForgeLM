@@ -71,20 +71,16 @@ Adds MinHash LSH (via `datasketch`) for near-duplicate detection on corpora bigg
 
 ### GGUF export (`[export]`)
 
-```shell
-$ pip install 'forgelm[export]'
-```
-
-Adds quantized GGUF export for local inference (Ollama, llama.cpp). Pulls in `llama-cpp-python`. Optional because not every workflow ends in GGUF — many users hand off to vLLM or TGI directly.
-
-**The conversion script is not included.** `forgelm export` runs llama.cpp's `convert_hf_to_gguf.py` with ForgeLM's own Python. No `llama-cpp-python` wheel puts that script where ForgeLM looks, so with only the extra installed `forgelm export` stops with `convert_hf_to_gguf.py not found inside the llama-cpp-python installation` (exit 2). Clone llama.cpp and point `FORGELM_GGUF_CONVERTER` at the script in that checkout:
+The optional `[export]` extra installs `llama-cpp-python` bindings on Linux and macOS. Conversion runs a separate script with ForgeLM's Python and works without those bindings. Choose a trusted llama.cpp revision compatible with your model and environment. Keep `conversion/` and `gguf-py/` beside the script.
 
 ```shell
 $ git clone https://github.com/ggml-org/llama.cpp
 $ export FORGELM_GGUF_CONVERTER="$PWD/llama.cpp/convert_hf_to_gguf.py"
+$ forgelm doctor
+$ python "$FORGELM_GGUF_CONVERTER" --help
 ```
 
-Use the copy inside the checkout: current versions import sibling modules (`conversion`, `gguf`) that sit beside it, and the script needs the Python packages listed in the checkout's `requirements/` folder importable in the environment ForgeLM runs in. K-quant levels additionally need llama.cpp's `llama-quantize` binary (see [GGUF export](#/deployment/gguf-export)).
+`forgelm doctor` checks the files without executing the converter. Use `--help` to test imports. Install missing dependencies such as `sentencepiece` in the same environment, checking the checkout's requirements for conflicts with ForgeLM's Transformers range. A missing script or incomplete checkout stops export with exit 2. K-quants also require `llama-quantize` (see [GGUF export](#/deployment/gguf-export)).
 
 ### Distributed training (`[distributed]`)
 

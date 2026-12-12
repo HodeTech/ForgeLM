@@ -71,20 +71,16 @@ $ pip install 'forgelm[ingestion-scale]'
 
 ### GGUF export (`[export]`)
 
-```shell
-$ pip install 'forgelm[export]'
-```
-
-Yerel inference için (Ollama, llama.cpp) kuantize GGUF export'u ekler. `llama-cpp-python`'ı kurar. Opsiyonel çünkü her iş akışı GGUF ile bitmez — birçok kullanıcı doğrudan vLLM veya TGI'a teslim eder.
-
-**Dönüştürme script'i pakete dahil değildir.** `forgelm export`, llama.cpp'nin `convert_hf_to_gguf.py` script'ini ForgeLM'in kendi Python'uyla çalıştırır. Hiçbir `llama-cpp-python` wheel'i o script'i ForgeLM'in aradığı yere koymaz; bu yüzden yalnızca extra kuruluyken `forgelm export` `convert_hf_to_gguf.py not found inside the llama-cpp-python installation` hatasıyla (exit 2) durur. llama.cpp'yi klonlayın ve `FORGELM_GGUF_CONVERTER`'ı o checkout'taki script'e yöneltin:
+İsteğe bağlı `[export]` paketi Linux ve macOS'ta `llama-cpp-python` bağlayıcılarını kurar. Dönüştürme işlemi ForgeLM'in Python ortamında ayrı bir betikle çalışır ve bu bağlayıcıları gerektirmez. Modelinizle ve ortamınızla uyumlu, güvendiğiniz bir llama.cpp sürümü seçin. `conversion/` ve `gguf-py/` dizinlerini betiğin yanında tutun.
 
 ```shell
 $ git clone https://github.com/ggml-org/llama.cpp
 $ export FORGELM_GGUF_CONVERTER="$PWD/llama.cpp/convert_hf_to_gguf.py"
+$ forgelm doctor
+$ python "$FORGELM_GGUF_CONVERTER" --help
 ```
 
-Checkout'un içindeki kopyayı kullanın: güncel sürümler yanında duran kardeş modülleri (`conversion`, `gguf`) import eder ve script, checkout'un `requirements/` klasöründe listelenen Python paketlerinin ForgeLM'in çalıştığı ortamda import edilebilir olmasını ister. K-quant seviyeleri ayrıca llama.cpp'nin `llama-quantize` binary'sini ister ([GGUF export](#/deployment/gguf-export) sayfasına bakın).
+`forgelm doctor` dosyaları betiği çalıştırmadan denetler. İçe aktarmaları `--help` ile sınayın. `sentencepiece` gibi eksik bağımlılıkları aynı ortama kurarken llama.cpp gereksinimlerinin ForgeLM'in desteklediği Transformers sürümleriyle uyumunu kontrol edin. Betik veya dizinler eksikse dışa aktarma 2 koduyla durur. K-kuantizasyon için ayrıca `llama-quantize` gerekir ([GGUF export](#/deployment/gguf-export)).
 
 ### Dağıtık eğitim (`[distributed]`)
 
