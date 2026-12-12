@@ -198,11 +198,11 @@ Two readings an auditor must not make:
 
 Three limits to state plainly:
 
-- The **safety classifier** pin applies to the training-time gate only.
-  Standalone `forgelm safety-eval` takes no `--config` and has no
-  `--classifier-revision` flag, so its classifier load is unpinned and logs an
-  UNPINNED warning naming the repo. A verdict from that subcommand is not
-  pinned evidence.
+- The operator selects the **safety classifier** revision in the training-time
+  configuration. Standalone `forgelm safety-eval` uses the SHA of the
+  classifier's default ref when it resolves. If resolution fails, the classifier
+  loads without a pin and logs an `UNPINNED` warning. Standalone verdicts lack
+  training-manifest evidence of the classifier revision.
 - The **`fit_check` role is reserved but never emitted.** `model.revision` *is*
   forwarded to the VRAM-estimate `AutoConfig` probe, so that load is pinned, but
   the probe registers no provenance, so no `fit_check` entry ever appears.

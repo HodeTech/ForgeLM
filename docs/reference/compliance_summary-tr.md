@@ -201,11 +201,12 @@ Bir denetçinin yapmaması gereken iki okuma:
 
 Açıkça belirtilecek üç sınır:
 
-- **Güvenlik sınıflandırıcısı** pin'i yalnızca eğitim zamanı kapısı için
-  geçerlidir. Bağımsız `forgelm safety-eval` hiçbir `--config` almaz ve
-  `--classifier-revision` bayrağı yoktur, dolayısıyla sınıflandırıcı yüklemesi
-  sabitlenmemiştir ve depoyu adlandıran bir UNPINNED uyarısı yazar. O alt
-  komuttan gelen bir karar sabitlenmiş kanıt değildir.
+- Operatör **güvenlik sınıflandırıcısının** revizyonunu eğitim yapılandırmasında
+  seçer. Bağımsız `forgelm safety-eval`, sınıflandırıcının varsayılan ref'i
+  çözümlendiğinde elde edilen SHA'yı kullanır. Çözümleme başarısız olursa
+  sınıflandırıcı sabitlenmeden yüklenir ve `UNPINNED` uyarısı yazılır. Bağımsız
+  değerlendirme kararları, sınıflandırıcı revizyonu için eğitim manifesti kanıtı
+  içermez.
 - **`fit_check` rolü ayrılmıştır ama hiçbir zaman yayılmaz.**
   `model.revision`, VRAM-tahmini `AutoConfig` problamasına *iletilir*,
   dolayısıyla o yükleme sabitlenmiştir, ama problama hiçbir provenance

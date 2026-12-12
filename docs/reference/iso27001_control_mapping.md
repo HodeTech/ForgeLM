@@ -40,7 +40,7 @@
 | A.5.16 Identity management | FL-helps | `FORGELM_OPERATOR` env contract |
 | A.5.17 Authentication information | FL-helps | `safe_post` masks auth headers; `_mask` hides tokens |
 | A.5.18 Access rights | FL-helps | `human_approval` gate |
-| A.5.19 Information security in supplier relationships | FL-helps | Dataset Hub commit SHA (`_fingerprint_hf_revision`, graded `loaded` / `unverified` / `local_path` / `unresolved`); base-model pin `model.revision` → `model_lineage.base_model_revision`; SBOM lists every dep.  The safety classifier, LLM judge, GRPO reward model and synthetic teacher are pinned by their `*_revision` fields and each resolved commit is recorded under `model_lineage.component_revisions`.  Merge-source loads remain unpinned, and `forgelm safety-eval` pins nothing (no `--config`) |
+| A.5.19 Information security in supplier relationships | FL-helps | Dataset Hub commit SHA (`_fingerprint_hf_revision`, graded `loaded` / `unverified` / `local_path` / `unresolved`); base-model pin `model.revision` → `model_lineage.base_model_revision`; SBOM lists every dep.  The safety classifier, LLM judge, GRPO reward model and synthetic teacher are pinned by their `*_revision` fields and each resolved commit is recorded under `model_lineage.component_revisions`.  `--merge` honours the configured base-model revision. `forgelm safety-eval --revision` pins the evaluated Hub model, and the classifier uses the SHA of its own default ref when resolution succeeds |
 | A.5.20 Addressing information security within supplier agreements | OOS | — |
 | A.5.21 Managing information security in the ICT supply chain | FL-helps | SBOM (CycloneDX 1.5); `pip-audit` nightly |
 | A.5.22 Monitoring, review and change management of supplier services | OOS | — |

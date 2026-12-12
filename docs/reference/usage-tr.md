@@ -143,17 +143,23 @@ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile --
 
 Hub'daki temel model ağırlıklarını sabitlemek için `BASE_COMMIT` değişkenine
 eğitimde kullanılan 40 karakterli onaltılık Hub commit SHA'sını atayın ve
-`--revision` ile iletin. Export sırasında bu seçenek yalnızca `--adapter`
-ile kullanılabilir. Güvenlik değerlendirmesinde test edilen modeli sabitler.
-Yerel tam checkpoint diskten yüklenir. Yalnızca adaptör içeren checkpoint'lerde
-Hub temel model kimliğini ve ayrı adaptör yolunu verin. Hub modeli ve
-adaptörleri önbellekten yüklemek için `--offline` seçeneğini alt komuttan önce
-yazın.
+`--revision` ile iletin. Chat veya export sırasında yalnızca adaptör içeren
+checkpoint'ler için Hub temel model kimliğini ve ayrı bir `--adapter` yolu
+verin. Export, `--revision` seçeneğini yalnızca `--adapter` ile kabul eder.
+Yerel tam checkpoint diskten yüklenir. Hub modellerini ve adaptörleri
+önbellekten yüklemek için `--offline` seçeneğini alt komuttan önce yazın.
+
+`safety-eval`, değerlendirilecek tek bir modeli `--model` ile alır. Hub temel
+model kimliği verilirse yalnızca temel ağırlıklar değerlendirilir. İnce ayarlı
+adaptör ağırlıklarını belirli bir temel model revizyonuyla değerlendirmek için
+önce [adaptörü birleştirin](#değerlendirme-birleştirme-ve-uyumluluk) ve oluşan
+Hugging Face checkpoint dizinini `--model` ile verin.
 
 ```bash
 forgelm chat org/base-model --adapter ./adapter --revision "$BASE_COMMIT"
 forgelm export org/base-model --adapter ./adapter --revision "$BASE_COMMIT" --output model.gguf
 forgelm safety-eval --model org/base-model --revision "$BASE_COMMIT" --default-probes
+forgelm safety-eval --model ./merged_model --default-probes
 ```
 
 **Chat slash komutları:** `/reset`, `/save [file]`, `/temperature N`, `/system [prompt]`, `/help`, `/exit`

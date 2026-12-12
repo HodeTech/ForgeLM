@@ -335,6 +335,23 @@ def _verify_unsloth_pin(model: Any, repo_id: str, pin: Optional[str]) -> None:
         )
 
 
+def _benchmark_base_revision(base_path: str, configured_base: str, revision: Optional[str]) -> Optional[str]:
+    """Apply the configured revision only to the same benchmark base."""
+    if revision is None or base_path == configured_base:
+        return revision
+    if os.path.isdir(base_path):
+        return None
+    if not os.path.isdir(configured_base) and base_path.casefold() == configured_base.casefold():
+        return revision
+    logger.warning(
+        "model.revision applies to %r, not benchmark base %r. "
+        "Use a config with model.name_or_path and revision for the benchmark base to pin this load.",
+        configured_base,
+        base_path,
+    )
+    return None
+
+
 def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optional[str]:
     """Resolve an opt-in post-training Hub revision without querying for unset or local inputs."""
     if revision is None:

@@ -62,6 +62,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     """Run benchmark evaluation on an existing model without training."""
     from ..benchmark import run_benchmark
     from ..inference import load_model
+    from ..model import _benchmark_base_revision
 
     eval_cfg = config.evaluation
     if not eval_cfg or not eval_cfg.benchmark or not eval_cfg.benchmark.tasks:
@@ -78,23 +79,6 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     else:
         logger.info("Loading model from %s for benchmark evaluation...", base_path)
 
-    revision = config.model.revision
-    configured_base = config.model.name_or_path
-    same_base = base_path == configured_base or (
-        not os.path.isdir(base_path)
-        and not os.path.isdir(configured_base)
-        and base_path.casefold() == configured_base.casefold()
-    )
-    if revision is not None and not same_base:
-        if not os.path.isdir(base_path):
-            logger.warning(
-                "model.revision applies to %r, not benchmark base %r. "
-                "Use a config with model.name_or_path and revision for the benchmark base to pin this load.",
-                config.model.name_or_path,
-                base_path,
-            )
-        revision = None
-
     try:
         model, tokenizer = load_model(
             base_path,
@@ -102,7 +86,7 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
             backend=config.model.backend,
             load_in_4bit=config.model.load_in_4bit,
             trust_remote_code=config.model.trust_remote_code,
-            revision=revision,
+            revision=_benchmark_base_revision(base_path, config.model.name_or_path, config.model.revision),
         )
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         logger.error("Cannot load benchmark base model: %s", exc)
