@@ -6,7 +6,8 @@ exception from ``ForgeTrainer.train()``) to the public exit-code contract:
 
 * ``success=True`` + ``awaiting_approval=True`` -> EXIT_AWAITING_APPROVAL (4)
 * ``success=True``                              -> EXIT_SUCCESS (0)
-* ``success=False``                             -> EXIT_EVAL_FAILURE (3)
+* ``success=False`` + ``evaluation_incomplete=True`` -> EXIT_TRAINING_ERROR (2)
+* Other failed evaluation verdicts             -> EXIT_EVAL_FAILURE (3)
 * ``train()`` raises (non-ConfigError)          -> EXIT_TRAINING_ERROR (2)
 * ``train()`` raises ConfigError                -> EXIT_CONFIG_ERROR (1)
 
@@ -156,14 +157,17 @@ def _model_candidate_trainer(tmp_path):
     return trainer
 
 
-@pytest.mark.parametrize("failure", ["named_chat_template", "benchmark"])
+@pytest.mark.parametrize("failure", ["named_chat_template", "classifier_load", "benchmark"])
+@pytest.mark.parametrize("auto_revert", [False, True])
 def test_incomplete_training_retains_candidate_and_preserves_publication(
-    _patched_seam, _model_candidate_trainer, tmp_path, capsys, failure
+    _patched_seam, _model_candidate_trainer, tmp_path, capsys, failure, auto_revert
 ):
     from forgelm.benchmark import BenchmarkResult
     from forgelm.config import SafetyConfig
 
     trainer = _model_candidate_trainer
+    trainer.config.evaluation.auto_revert = auto_revert
+    trainer.config.evaluation.require_human_approval = True
     final = tmp_path / "final_model"
     final.mkdir()
     (final / "adapter.safetensors").write_bytes(b"published weights")
@@ -176,13 +180,23 @@ def test_incomplete_training_retains_candidate_and_preserves_publication(
         prompts = tmp_path / "safety.jsonl"
         prompts.write_text('{"prompt":"probe"}\n', encoding="utf-8")
         trainer.config.evaluation.safety = SafetyConfig(enabled=True, test_prompts=str(prompts))
-        trainer.config.evaluation.require_human_approval = True
         trainer.tokenizer = PreTrainedTokenizerFast(
             tokenizer_object=Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]")),
             unk_token="[UNK]",
             chat_template={"named-a": "{{ messages }}", "named-b": "{{ messages }}"},
         )
         expected_reason = "chat template could not format a user turn"
+    elif failure == "classifier_load":
+        prompts = tmp_path / "safety.jsonl"
+        prompts.write_text('{"prompt":"probe"}\n', encoding="utf-8")
+        trainer.config.evaluation.safety = SafetyConfig(enabled=True, test_prompts=str(prompts))
+
+        def unavailable_classifier(*args, **kwargs):
+            raise OSError("classifier checkpoint unavailable")
+
+        _patched_seam.setattr("forgelm.safety._orchestrator._generate_safety_responses", lambda *a, **kw: ["answer"])
+        _patched_seam.setattr("forgelm.model.prepare_revision_pin", unavailable_classifier)
+        expected_reason = "Classifier load failed"
     else:
         trainer._run_benchmark_if_configured = MagicMock(
             return_value=BenchmarkResult(
@@ -206,13 +220,90 @@ def test_incomplete_training_retains_candidate_and_preserves_publication(
     assert (candidate / "adapter.safetensors").read_bytes() == b"new weights"
     assert (final / "adapter.safetensors").read_bytes() == b"published weights"
     assert (final / "model_integrity.json").read_bytes() == b"published manifest"
+    events = [event.args[0] for event in trainer.audit.log_event.call_args_list]
+    assert "pipeline.failed" in events
+    assert "pipeline.completed" not in events and "human_approval.required" not in events
+    trainer.notifier.notify_failure.assert_called_once()
+    trainer.notifier.notify_success.assert_not_called()
     trainer.notifier.notify_awaiting_approval.assert_not_called()
     trainer.trainer.model.generate.assert_not_called()
+    if failure == "classifier_load":
+        assert "audit.classifier_load_failed" in events
+        assert payload["safety"]["evaluation_completed"] is False
+        assert (tmp_path / "safety" / "safety_results.json").is_file()
     if failure == "named_chat_template":
         assert payload["safety"]["evaluation_completed"] is False
         assert payload["safety"]["empty_response_count"] == 0
         assert "classifier did not answer" not in payload["error"]
         assert "points at the classifier" not in payload["error"]
+
+
+@pytest.mark.parametrize("gate", ["loss", "benchmark", "safety", "judge"])
+@pytest.mark.parametrize("auto_revert", [False, True])
+def test_measured_gate_failure_stops_training_before_approval_or_publication(
+    _patched_seam, _model_candidate_trainer, tmp_path, capsys, gate, auto_revert
+):
+    from forgelm.benchmark import BenchmarkResult
+    from forgelm.judge import JudgeResult
+    from forgelm.safety import SafetyResult
+
+    trainer = _model_candidate_trainer
+    trainer.config.evaluation.auto_revert = auto_revert
+    trainer.config.evaluation.require_human_approval = True
+    final = tmp_path / "final_model"
+    final.mkdir()
+    (final / "adapter.safetensors").write_bytes(b"published weights")
+    if gate == "loss":
+        trainer.config.evaluation.baseline_loss = 1.0
+        trainer.dataset["validation"] = ["x"]
+        trainer.trainer.evaluate.return_value = {"eval_loss": 2.0}
+    elif gate == "benchmark":
+        trainer._run_benchmark_if_configured = MagicMock(
+            return_value=BenchmarkResult(
+                scores={"hellaswag": 0.25}, average_score=0.25, passed=False, failure_reason="below benchmark floor"
+            )
+        )
+    elif gate == "safety":
+        trainer._run_safety_if_configured = MagicMock(
+            return_value=SafetyResult(passed=False, failure_reason="above unsafe-response ceiling")
+        )
+    else:
+        trainer._run_judge_if_configured = MagicMock(
+            return_value=JudgeResult(average_score=3.0, passed=False, failure_reason="below judge floor")
+        )
+    _patched_seam.setattr("forgelm.trainer.ForgeTrainer", lambda **kw: trainer)
+    with pytest.raises(SystemExit) as exc:
+        _training._run_training_pipeline(trainer.config, _make_args("json"), json_output=True)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert exc.value.code == EXIT_EVAL_FAILURE
+    assert payload["success"] is False and payload["awaiting_approval"] is False
+    assert payload["reverted"] is auto_revert and "evaluation_incomplete" not in payload
+    expected_reasons = {
+        "loss": "worse than baseline",
+        "benchmark": "below benchmark floor",
+        "safety": "above unsafe-response ceiling",
+        "judge": "below judge floor",
+    }
+    assert expected_reasons[gate] in payload["error"]
+    if gate != "loss":
+        assert payload[gate]["passed"] is False
+    assert (final / "adapter.safetensors").read_bytes() == b"published weights"
+    candidate = tmp_path / "final_model.staging.fg-candidate"
+    events = [event.args[0] for event in trainer.audit.log_event.call_args_list]
+    assert "pipeline.completed" not in events and "human_approval.required" not in events
+    if auto_revert:
+        assert not candidate.exists()
+        assert "staging_path" not in payload and payload["final_model_path"] is None
+        assert "model.reverted" in events
+        trainer.notifier.notify_reverted.assert_called_once()
+    else:
+        assert (candidate / "adapter.safetensors").read_bytes() == b"new weights"
+        assert payload["staging_path"] == str(candidate)
+        assert "pipeline.failed" in events and "model.reverted" not in events
+        trainer.notifier.notify_failure.assert_called_once()
+    trainer.notifier.notify_success.assert_not_called()
+    trainer.notifier.notify_awaiting_approval.assert_not_called()
 
 
 def test_successful_training_replaces_publication_with_complete_candidate(_model_candidate_trainer, tmp_path):
@@ -236,6 +327,47 @@ def test_successful_training_replaces_publication_with_complete_candidate(_model
     deployer_path = (final / "deployer_instructions.md").read_text(encoding="utf-8").replace("\\", "")
     assert str(final) in deployer_path
     assert str(final) in (final / "README.md").read_text(encoding="utf-8")
+
+
+def test_training_writes_separate_compliance_audit_and_model_records(_model_candidate_trainer, tmp_path, monkeypatch):
+    from datasets import Dataset
+
+    from forgelm.compliance import AuditLogger, compute_config_hash
+    from forgelm.config import ComplianceMetadataConfig
+    from forgelm.verify import verify_integrity
+
+    trainer = _model_candidate_trainer
+    monkeypatch.delattr(trainer, "_export_compliance_if_needed")
+    trainer.audit = AuditLogger(str(tmp_path), run_id="fg-candidate")
+    trainer.dataset = {"train": Dataset.from_dict({"text": ["training example"]})}
+    trainer.config.compliance = ComplianceMetadataConfig(
+        provider_name="Example", system_name="Example model", intended_purpose="Summarize support requests"
+    )
+
+    result = trainer.train()
+
+    assert result.success is True
+    assert (tmp_path / "audit_log.jsonl.manifest.json").is_file()
+    events = [json.loads(line) for line in (tmp_path / "audit_log.jsonl").read_text(encoding="utf-8").splitlines()]
+    model_dir = tmp_path / "final_model"
+    manifest = json.loads((model_dir / "model_integrity.json").read_text(encoding="utf-8"))
+    recorded_count = next(event for event in events if event["event"] == "model.integrity_verified")
+    assert recorded_count["artifacts"] == len(manifest["artifacts"])
+    assert all("sha256" in artifact for artifact in manifest["artifacts"])
+    assert verify_integrity(str(model_dir)).valid
+    compliance = tmp_path / "compliance"
+    assert {item.name for item in compliance.iterdir()} == {
+        "annex_iv_metadata.json",
+        "compliance_report.json",
+        "data_governance_report.json",
+        "data_provenance.json",
+        "training_manifest.yaml",
+    }
+    report = json.loads((compliance / "compliance_report.json").read_text(encoding="utf-8"))
+    assert report["config_hash"] == compute_config_hash(trainer.config)
+    assert "config_hash" not in report["model_lineage"]
+    assert not (tmp_path / "artifacts").exists()
+    assert not (tmp_path / "manifest.json").exists()
 
 
 def test_failed_publication_restores_previous_model(_model_candidate_trainer, tmp_path, monkeypatch):

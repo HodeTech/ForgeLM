@@ -100,9 +100,9 @@ section §4.
 
 | Field | Value |
 |---|---|
-| Description | Llama Guard / configured safety classifier fails to load (HF Hub down, OOM, version mismatch); ForgeLM proceeds without the gate fired |
+| Description | The safety classifier cannot load, so training cannot obtain a usable safety verdict. |
 | L × I (inherent) | Med × High = HIGH |
-| Treatment | F-compliance-110 strict gate: `risk_classification` ∈ `{high-risk, unacceptable}` + `evaluation.safety.enabled: false` raises `ConfigError`; `audit.classifier_load_failed` event records the failure. The run is **not** halted: a safety evaluation with no verdict keeps the model and exits 0 (4 with the approval gate), so the deployer pipeline must branch on the JSON envelope's `safety.evaluation_completed` / `safety.passed` or on that audit event, not on the exit code alone |
+| Treatment | `audit.classifier_load_failed` records the load failure and `pipeline.failed` records the failed training run. Exit 2 blocks publication and retains the candidate. CI alerts on exit 2. |
 | Residual L × I | Low × Low = LOW |
 | Owner | ML Lead |
 | Review cadence | Per training run |

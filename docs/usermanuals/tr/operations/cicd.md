@@ -13,8 +13,8 @@ ForgeLM, CI/CD hattının bir adımı olarak temiz şekilde yerleşmek üzere ta
 |---|---|---|
 | `0` | Başarı | Artifact'ları terfi ettir |
 | `1` | Konfigürasyon hatası | Hızlıca başarısız ol; YAML'ı düzelt, sonra dene |
-| `2` | Eğitim hatası | Hızlıca başarısız ol; kilitlenmeyi / OOM / işlenmeyen istisnayı araştır |
-| `3` | Değerlendirme kapısı başarısız — `auto_revert: true` ile artefaktlar silindi | Başarısız olarak işaretle; gerilemeyi araştır |
+| `2` | Çalışma zamanı hatası veya kullanılabilir değerlendirme kanıtı yok | Günlüğü ve değerlendirme raporunu incele |
+| `3` | Ölçülmüş eşik ihlali yayımı durdurdu | İhlali incele. Silme sonucunu `reverted` alanından oku |
 | `4` | İnsan onayı bekliyor | Hattı askıya al; reviewer'ı tetikle |
 | `5` | Sihirbaz iptal edildi — config üretilmedi | Hata değil; terfi ettirilecek bir şey yok |
 | `6` | Bütünlük hatası — bir artefakt okundu ve hash karşılaştırması uyuşmadı | Yüksek sesle başarısız ol; artefakt sahibini çağır. Körlemesine terfi ettirme veya yeniden deneme |

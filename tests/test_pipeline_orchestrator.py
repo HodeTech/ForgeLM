@@ -1607,7 +1607,13 @@ class TestPerStageTrainingErrorRouting:
         dpo = payload["stages"][1]
         assert dpo["error"].startswith("Trainer crashed:")
 
-    def test_incomplete_evaluation_preserves_stage_model_path_and_stops_chain(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        ("incomplete", "exit_code", "reason"),
+        [(True, EXIT_TRAINING_ERROR, "Benchmark unavailable"), (False, EXIT_EVAL_FAILURE, "Benchmark below floor")],
+    )
+    def test_failed_evaluation_preserves_retained_candidate_and_stops_chain(
+        self, tmp_path, monkeypatch, incomplete, exit_code, reason
+    ):
         cfg = _three_stage_config(tmp_path)
         kept_path = str(tmp_path / "kept-model")
         _install_trainer_mocks(
@@ -1616,19 +1622,20 @@ class TestPerStageTrainingErrorRouting:
                 TrainResult(success=True),
                 TrainResult(
                     success=False,
-                    evaluation_incomplete=True,
+                    evaluation_incomplete=incomplete,
                     final_model_path=kept_path,
-                    error="Benchmark unavailable",
+                    staging_path=kept_path,
+                    error=reason,
                 ),
             ],
         )
         orchestrator = PipelineOrchestrator(cfg, b"yaml bytes")
 
-        assert orchestrator.run() == EXIT_TRAINING_ERROR
+        assert orchestrator.run() == exit_code
         with open(orchestrator.paths["state_file"], encoding="utf-8") as state:
             stages = json.load(state)["stages"]
         assert [stage["status"] for stage in stages] == ["completed", "failed", "skipped_due_to_prior_revert"]
-        assert stages[1]["error"] == "Benchmark unavailable"
+        assert stages[1]["error"] == reason
         assert stages[1]["output_model"] == kept_path
         assert stages[1]["auto_revert_triggered"] is False
 

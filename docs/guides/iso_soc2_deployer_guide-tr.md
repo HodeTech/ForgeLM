@@ -67,15 +67,14 @@ Denetçi sormadan **önce** indirmeniz gereken on iki madde.
 
 ### Pipeline yapılandırması
 
-- [ ] **`evaluation.require_human_approval: true`** her
-      `risk_classification` ∈ `{high-risk, unacceptable}` koşumu
-      için. ForgeLM bunu zorlamaz: F-compliance-110 yalnızca bu katmanlarda `evaluation.safety.enabled`
-      kapalıysa `ConfigError` raise eder; dolayısıyla onay kapısı olmayan, elle yazılmış bir strict-katman
-      YAML'ı kabul edilir. CLI sihirbazı (`forgelm --wizard`) bu katmanlarda kapıyı açar.
+- [ ] **`evaluation.require_human_approval: true`** ayarını yüksek riskli ve
+      kabul edilemez riskli koşumlar için CI veya config incelemesinde doğrulayın.
+      F-compliance-110 bu katmanlarda `evaluation.safety.enabled: true` ister.
+      İnsan onayı ayrı bir ayardır.
 - [ ] **Webhook lifecycle yapılandır** (`url_env`, `secret_env`,
       `notify_on_*`) böylece SIEM her durum geçişini içe alır.
-- [ ] **`auto_revert: true` etkinleştir** üretim eğitimi için —
-      kalite regresyonu otomatik olarak baseline modele döner.
+- [ ] Üretimde ölçülmüş eşik ihlalinden sonra adayın silinmesi gerekiyorsa
+      `evaluation.auto_revert: true` kullanın. Önceki yayım korunur.
 
 ### Audit + monitoring
 
@@ -262,11 +261,10 @@ Referans:
 
 - `docs/qms/sop_incident_response.md` §4 (Wave 4 / Faz 23
   genişletme) güvenlik-incident playbook için.
-- Zincirin kendisi: `audit.classifier_load_failed` event'i tetiklenir
-  ve `safety.evaluation_completed` `evaluation_completed: false` kaydeder.
-  Koşu **durdurulmaz**: model `final_model/` içinde kalır ve koşu 0 ile
-  çıkar (onay kapısıyla 4); bu yüzden exit koduna değil, bu event'lere ya da
-  JSON zarfının `safety` bloğuna göre alarm kurun.
+- Sınıflandırıcı yüklenemediğinde `audit.classifier_load_failed` yazılır.
+  `safety.evaluation_completed` kullanılabilir karar olmadığını kaydeder.
+  `pipeline.failed` olayıyla eğitim kod 2 ile durur. Aday yayımlanmadan
+  saklanır ve onay isteği açılmaz.
 - F-compliance-110 strict gate: `risk_classification ∈ {high-risk,
   unacceptable}` AND `evaluation.safety.enabled = false` ise config
   validator koşum başlamadan ÖNCE `ConfigError` raise eder. Denetçi
@@ -333,11 +331,8 @@ Operatörlerin ilk denetimlerinde yanlış yaptığı şeyler:
    Manifest olmadan bu saldırı sınıfı sessizce iner. Tam
    tamper-detection kapsaması için **ikisini de** aynı write-once
    substrate'e backup'layın.
-5. **Üretim eğitiminde `auto_revert` yok.** Her zaman yeşil
-   eğitime bahis koyuyorsanız, regulator-reportable incident'a
-   bir safety-classifier degradation'ı uzaktasınız. `auto_revert:
-   true` etkinleştirin ve `model.reverted` event'lerinin
-   çalışan safeguard kanıtı olarak birikmesine izin verin.
+5. **Saklanan adayı yayımlanmış saymak.** Kod 2 veya 3 ile duran koşumun
+   adayı yayım ve onay adımlarına geçmez. `staging_path` inceleme yoludur.
 6. **Üretimde `FORGELM_ALLOW_ANONYMOUS_OPERATOR=1` ile ForgeLM
    çalıştırmak.** O env var yalnız kısa-ömürlü test koşumları
    içindir. Operator identity olmadan üretim koşumları ISO A.6.4

@@ -42,7 +42,7 @@ ile aynalanan kanonik yüzeydir:
 |---|---|---|
 | `training.start` | `train()` başlar, model yüklenmeden önce. | `webhook.notify_on_start` |
 | `training.success` | Tüm gate'ler geçer; insan-onay gereksinimi yok. | `webhook.notify_on_success` |
-| `training.failure` | Eğitim raise ediyor (OOM, dataset hatası, yakalanmamış istisna). | `webhook.notify_on_failure` |
+| `training.failure` | Çalışma zamanı hatası, tamamlanamayan değerlendirme veya adayın korunduğu eşik ihlali. | `webhook.notify_on_failure` |
 | `training.reverted` | Eğitim-sonrası bir gate (eval / safety / judge / benchmark) koşumu reddetti ve `_revert_model` adapter'ları geri aldı. | `webhook.notify_on_failure` |
 | `approval.required` | Koşum başarılı, `evaluation.require_human_approval=true` set, model review için staged (EU AI Act Madde 14). | `webhook.notify_on_success` |
 | `pipeline.started` | Çok-aşamalı bir pipeline koşusu başlar, herhangi bir aşama çalışmadan önce. | `webhook.notify_on_start` |

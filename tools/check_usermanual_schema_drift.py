@@ -200,10 +200,6 @@ _NON_FORGELM_YAML: Dict[_PageKeys, str] = {
     ("operations/cicd.md", frozenset({"concurrency"})): "GitHub Actions: concurrency block",
     ("operations/docker.md", frozenset({"services", "version", "volumes"})): "docker-compose: compose file",
     ("operations/supply-chain.md", frozenset({"ignores"})): "tools/check_pip_audit.py: file read by --ignores",
-    (
-        "reference/exit-codes.md",
-        frozenset({"- continue-on-error", "- id", "- if", "- name", "- run"}),
-    ): "GitHub Actions: workflow steps",
     ("reference/exit-codes.md", frozenset({"- name", "- run"})): "GitHub Actions: workflow step",
     ("reference/exit-codes.md", frozenset({"train"})): "GitLab CI: job",
 }

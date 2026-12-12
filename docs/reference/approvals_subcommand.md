@@ -68,7 +68,7 @@ Sample JSON envelope (per-summary fields built by `_summarise_pending`):
 ```
 
 Field notes:
-- `age_seconds` is an integer (clock skew defends — never negative; the text renderer formats it as `3h` / `1d` for the table).
+- `age_seconds` is a number of seconds and can be fractional. It is `null` for an absent or unparseable timestamp and can be negative for a future timestamp. The text table formats the age for display.
 - `staging_exists` is the boolean equivalent of the text `STAGING present|missing` cell.
 - `config_hash` is read forward-compatibly off the `human_approval.required` event payload (with a `config_fingerprint` legacy-key fallback). **Current trainer emission does not yet populate either field**, so the renderer surfaces `null` in the `--json` output and an empty cell in the text table; the read path is wired so a future emitter can light it up without a doc change.
 
@@ -159,7 +159,7 @@ if [ "$pending" -gt 0 ]; then
 fi
 ```
 
-Operators wiring a richer policy (e.g. "block deploy if any pending decision is older than N hours") parse the `age_seconds` field — e.g. `jq '[.pending[] | select(.age_seconds > 86400)] | length'` for "anything older than a day". Treat the text output as advisory only — the JSON envelope is the stable contract.
+Operators wiring a richer policy (e.g. "block deploy if any pending decision is older than N hours") parse the `age_seconds` field — e.g. `jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length'` for "anything older than a day". Treat the text output as advisory only — the JSON envelope is the stable contract.
 
 ## See also
 

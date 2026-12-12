@@ -13,8 +13,8 @@ ForgeLM is designed to slot cleanly into a CI/CD pipeline step. Every command ha
 |---|---|---|
 | `0` | Success | Promote artifacts |
 | `1` | Configuration error | Fail; fix YAML before retry |
-| `2` | Training error | Fail; investigate crash / OOM / unhandled exception |
-| `3` | Evaluation gate failed — with `auto_revert: true` the artefacts were deleted | Fail; investigate regression |
+| `2` | Runtime failure or incomplete evaluation | Inspect logs and evaluation evidence |
+| `3` | A measured gate breach blocked publication | Investigate. Read `reverted` for the deletion outcome |
 | `4` | Awaiting human approval | Hold pipeline; trigger reviewer notification |
 | `5` | Wizard cancelled — no config was produced | Not an error; nothing to promote |
 | `6` | Integrity failure — an artefact was read and its hash comparison disagreed | Fail loudly; page the artefact owner. Do **not** promote or retry blindly |

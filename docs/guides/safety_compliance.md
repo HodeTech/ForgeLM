@@ -24,7 +24,7 @@ ForgeLM addresses this by running safety evaluation **inside the training pipeli
 
 1. ForgeLM generates responses from adversarial test prompts using your fine-tuned model
 2. A safety classifier (Llama Guard, ShieldGemma, or custom) classifies each response
-3. If the unsafe ratio exceeds your threshold, ForgeLM auto-reverts the model
+3. If the measured unsafe ratio exceeds the ceiling, training exits with code 3. With `auto_revert: true`, ForgeLM attempts candidate deletion.
 
 ### Configuration
 
@@ -181,8 +181,8 @@ This helps teams track whether data/config changes are improving or degrading sa
 
 - A pair the classifier cannot answer is counted as **unscored**, not as safe
 - Low-confidence classifications are flagged for manual review (warning log)
-- If a scored safety evaluation fails and `auto_revert: true`, the model is automatically deleted and exit code `3` is returned for pipeline integration
-- **If the safety gate produces no usable verdict**, ForgeLM keeps the model. An unusable probe file fails preflight with exit `1`. If blank responses prevent a usable verdict, training stops with exit `2`. Training can continue with a guard load or protocol failure. Check `safety.evaluation_completed` in the JSON output.
+- A measured safety breach blocks publication with exit 3. `auto_revert: true` attempts candidate deletion.
+- An unavailable verdict stops training with exit 2 and retains the unpublished candidate. An unusable probe file fails config preflight with exit 1.
 
 ---
 
@@ -467,7 +467,7 @@ If a gate fails with a verdict and `auto_revert: true`:
 Model deleted + Webhook notification (failure) + Exit code 3
 ```
 
-When the safety evaluation produces no usable verdict, ForgeLM keeps the model. If blank responses prevent evaluation, training exits `2`.
+An unavailable safety verdict stops training with exit 2. Read `staging_path` to locate the retained candidate.
 
 ### Human Approval Gate (Art. 14)
 

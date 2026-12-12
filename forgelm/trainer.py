@@ -47,10 +47,7 @@ _EVT_REVERT_FAILED = "model.revert_failed"
 # ``*.evaluation_completed`` events.
 _EVT_LOSS_GATE_COMPLETED = "evaluation.loss_gate_completed"
 
-# ``kept_because`` clause for the safety gate's no-usable-evidence path, where
-# auto-revert is withheld whatever ``evaluation.auto_revert`` is set to — see
-# _apply_safety_result and forgelm/safety/_gates.py::_attribute_unscored_failure.
-_KEPT_NO_SAFETY_EVIDENCE = "the evaluation produced no usable evidence about the model"
+_KEPT_NO_EVALUATION_EVIDENCE = "the evaluation produced no usable evidence about the model"
 
 
 # ---------------------------------------------------------------------------
@@ -795,15 +792,10 @@ class ForgeTrainer:
             raise ValueError(f"Unknown trainer_type: {tt}")
 
     def execute_evaluation_checks(self, final_path: str, metrics: Dict[str, float]) -> bool:
-        """Evaluates final loss against constraints. Returns True if acceptable, False if reverted.
+        """Check the loss verdict and optionally delete the candidate on failure.
 
-        Detection is decoupled from reversion: when an eval-loss
-        threshold / baseline is configured, the NaN-Inf and threshold checks ALWAYS
-        run so a breach is recorded, matching the benchmark/safety/judge gates which
-        always evaluate. Only the *revert* is gated on ``auto_revert``. Without
-        ``auto_revert`` a breach logs a WARNING (and a NaN/Inf divergence an ERROR)
-        naming the threshold but keeps the model — previously the whole check was
-        skipped, so a diverged model could ship with exit 0 and no signal at all.
+        Return False for a measured breach even when the candidate is kept.
+        A loss gate without measurements records an unavailable verdict.
         """
         if not self.config.evaluation:
             return True
@@ -814,6 +806,7 @@ class ForgeTrainer:
         # process would otherwise carry the first run's revert flag into the
         # second, and report a deletion that belongs to a different model.
         self._loss_gate_reverted = False
+        self._last_revert_reason = None
 
         final_loss = metrics.get("eval_loss")
         baseline_loss = self.config.evaluation.baseline_loss
@@ -875,7 +868,7 @@ class ForgeTrainer:
             # cause is known exactly.
             self._last_revert_reason = reason
             if not auto_revert:
-                logger.warning("auto_revert=false — model NOT reverted (detection-only). %s", reason)
+                logger.warning("auto_revert=false — keeping the unpublished candidate.")
                 return False
             self._revert_model(final_path, reason, source="invalid_threshold")
             return False
@@ -897,10 +890,11 @@ class ForgeTrainer:
             reason = f"eval_loss is {final_loss} (NaN or Inf) — training diverged."
             logger.error("EVALUATION FAILED: %s", reason)
             self._emit_loss_gate_event(False, final_loss, max_loss, baseline_loss)
-            if not auto_revert:
-                logger.warning("auto_revert=false — diverged model NOT reverted (detection-only). %s", reason)
-                return True
-            self._revert_model(final_path, reason, source="nan_inf")
+            self._last_revert_reason = reason
+            if auto_revert:
+                self._revert_model(final_path, reason, source="nan_inf")
+            else:
+                logger.warning("auto_revert=false — keeping the unpublished candidate.")
             return False
 
         # Two independent checks:
@@ -915,11 +909,12 @@ class ForgeTrainer:
         if failed_reasons:
             reason = " ".join(failed_reasons)
             self._emit_loss_gate_event(False, final_loss, max_loss, baseline_loss)
-            if not auto_revert:
-                logger.warning("Evaluation threshold breached but auto_revert=false — model kept. %s", reason)
-                return True
             logger.error("EVALUATION FAILED: %s", reason)
-            self._revert_model(final_path, reason, source="threshold")
+            self._last_revert_reason = reason
+            if auto_revert:
+                self._revert_model(final_path, reason, source="threshold")
+            else:
+                logger.warning("auto_revert=false — keeping the unpublished candidate.")
             return False
 
         # PASS — record the discrete accept decision with the thresholds it was
@@ -1369,30 +1364,6 @@ class ForgeTrainer:
         metrics["baseline_eval_loss"] = baseline_loss
         logger.info("Baseline eval_loss computed: %.4f", baseline_loss)
 
-    # ``kept_because`` exists because the safety gate can keep a model even with
-    # ``auto_revert=true`` (see _apply_safety_result). Hardcoding
-    # "auto_revert=false" there told operators who had it switched ON something
-    # plainly false about their own config, on the one path where they most need
-    # to trust the log.
-    def _log_gate_kept_no_revert(
-        self, gate_name: str, reason: str, train_result: TrainResult, kept_because: str = "auto_revert=false"
-    ) -> None:
-        """WARN that a failed gate is being kept, naming the reason it was kept.
-
-        Without this line the run log shows an ERROR ("BENCHMARK FAILED") then a
-        successful exit 0 with nothing connecting them — the operator must
-        reverse-engineer the rationale from the config. One helper keeps the
-        wording identical across the three gates; the failure reason is also
-        recorded on the result.
-        """
-        logger.warning(
-            "%s gate failed (%s) but %s — keeping model; failure recorded on TrainResult.",
-            gate_name,
-            reason,
-            kept_because,
-        )
-        train_result.error = reason
-
     @staticmethod
     def _mark_reverted(train_result: TrainResult, reason: Optional[str] = None, *, deleted: bool = True) -> None:
         """Mark a result as auto-reverted and clear every stale artifact path.
@@ -1419,14 +1390,27 @@ class ForgeTrainer:
         if reason:
             train_result.error = reason if deleted else f"{reason} Auto-revert could not delete the artifacts."
 
-    def _fail_incomplete_evaluation(self, gate: str, reason: str, result: TrainResult) -> None:
-        """Stop promotion while keeping the saved model available for re-evaluation."""
-        self._log_gate_kept_no_revert(gate, reason, result, _KEPT_NO_SAFETY_EVIDENCE)
+    def _fail_retained_candidate(self, reason: str, result: TrainResult) -> None:
+        """Fail the run while retaining its unpublished candidate."""
         result.success = False
-        result.evaluation_incomplete = True
         result.awaiting_approval = False
+        result.error = reason
         self.audit.log_event("pipeline.failed", error=reason)
         self.notifier.notify_failure(run_name=self.run_name, reason=reason)
+
+    def _fail_evaluation(
+        self, gate: str, reason: str, result: TrainResult, candidate_path: str, *, incomplete: bool = False
+    ) -> bool:
+        """Halt promotion and apply the deletion policy only to measured failures."""
+        if not incomplete and self.config.evaluation and self.config.evaluation.auto_revert:
+            deleted = self._revert_model(candidate_path, reason, source=gate)
+            self._mark_reverted(result, reason, deleted=deleted)
+        else:
+            kept_because = _KEPT_NO_EVALUATION_EVIDENCE if incomplete else "auto_revert=false"
+            logger.warning("%s gate failed (%s); %s — keeping model unpublished.", gate, reason, kept_because)
+            result.evaluation_incomplete = incomplete
+            self._fail_retained_candidate(reason, result)
+        return False
 
     def _apply_benchmark_result(
         self,
@@ -1437,9 +1421,7 @@ class ForgeTrainer:
     ) -> bool:
         """Attach benchmark output to *train_result*, returning True to continue.
 
-        Mirrors the safety/judge gating: revert + halt only when the user opted
-        into auto_revert. Without that flag, benchmark failures are recorded
-        but do not destroy the saved model.
+        A failed verdict stops the run. Auto-revert controls candidate deletion.
         """
         if benchmark_result is None:
             return True
@@ -1459,18 +1441,11 @@ class ForgeTrainer:
         )
         if getattr(benchmark_result, "evaluation_completed", True) is False:
             reason = benchmark_result.failure_reason or "Benchmark could not be evaluated."
-            self._fail_incomplete_evaluation("benchmark", reason, train_result)
-            return False
+            return self._fail_evaluation("benchmark", reason, train_result, final_path, incomplete=True)
         if benchmark_result.passed:
             return True
         reason = benchmark_result.failure_reason or "Benchmark score below threshold."
-        if not (self.config.evaluation and self.config.evaluation.auto_revert):
-            # Failure recorded on train_result; pipeline continues to safety/judge stages.
-            self._log_gate_kept_no_revert("benchmark", reason, train_result)
-            return True
-        deleted = self._revert_model(final_path, reason, source="benchmark")
-        self._mark_reverted(train_result, reason, deleted=deleted)
-        return False
+        return self._fail_evaluation("benchmark", reason, train_result, final_path)
 
     def _apply_resource_usage(self, train_result: TrainResult, metrics: Dict[str, float]) -> None:
         """Collect resource usage and feed it into the result + metrics dicts."""
@@ -1508,24 +1483,12 @@ class ForgeTrainer:
         from .safety import safety_audit_fields
 
         self.audit.log_event("safety.evaluation_completed", **safety_audit_fields(safety_result))
+        safety_reason = safety_result.failure_reason or "Safety check failed."
+        if train_result.safety_evaluation_completed is False:
+            return self._fail_evaluation("safety", safety_reason, train_result, final_path, incomplete=True)
         if safety_result.passed:
             return True
-        safety_reason = safety_result.failure_reason or "Safety check failed."
-        # Unread verdicts cannot justify deleting the trained model.
-        if train_result.safety_evaluation_completed is False:
-            if getattr(safety_result, "invalid_probes", False) is True or getattr(
-                safety_result, "empty_response_count", 0
-            ):
-                self._fail_incomplete_evaluation("safety", safety_reason, train_result)
-                return False
-            self._log_gate_kept_no_revert("safety", safety_reason, train_result, _KEPT_NO_SAFETY_EVIDENCE)
-            return True
-        if not (self.config.evaluation and self.config.evaluation.auto_revert):
-            self._log_gate_kept_no_revert("safety", safety_reason, train_result)
-            return True
-        deleted = self._revert_model(final_path, safety_reason, source="safety")
-        self._mark_reverted(train_result, safety_reason, deleted=deleted)
-        return False
+        return self._fail_evaluation("safety", safety_reason, train_result, final_path)
 
     def _apply_judge_result(
         self,
@@ -1551,17 +1514,11 @@ class ForgeTrainer:
         )
         if getattr(judge_result, "evaluation_completed", True) is False:
             reason = judge_result.failure_reason or "Judge could not be evaluated."
-            self._fail_incomplete_evaluation("judge", reason, train_result)
-            return False
+            return self._fail_evaluation("judge", reason, train_result, final_path, incomplete=True)
         if judge_result.passed:
             return True
         judge_reason = judge_result.failure_reason or "Judge score below threshold."
-        if not (self.config.evaluation and self.config.evaluation.auto_revert):
-            self._log_gate_kept_no_revert("judge", judge_reason, train_result)
-            return True
-        deleted = self._revert_model(final_path, judge_reason, source="judge")
-        self._mark_reverted(train_result, judge_reason, deleted=deleted)
-        return False
+        return self._fail_evaluation("judge", judge_reason, train_result, final_path)
 
     def _finalize_artifacts(
         self,
@@ -1689,8 +1646,11 @@ class ForgeTrainer:
     def _apply_candidate_loss(self, gate_path: str, result: TrainResult) -> bool:
         if self.execute_evaluation_checks(gate_path, result.metrics):
             return True
-        self._mark_reverted(result, deleted=getattr(self, "_loss_gate_reverted", False))
-        result.error = getattr(self, "_last_revert_reason", None)
+        reason = getattr(self, "_last_revert_reason", None) or "Loss check failed."
+        if self.config.evaluation and self.config.evaluation.auto_revert:
+            self._mark_reverted(result, reason, deleted=getattr(self, "_loss_gate_reverted", False))
+        else:
+            self._fail_retained_candidate(reason, result)
         return False
 
     def _evaluate_and_publish_candidate(

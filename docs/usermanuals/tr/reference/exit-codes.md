@@ -11,10 +11,10 @@ ForgeLM'in exit kodları kamuya açık bir kontrattır. CI/CD hatları, schedule
 
 | Exit | Sabit | Anlam | Tipik CI aksiyonu |
 |---|---|---|---|
-| **0** | `EXIT_SUCCESS` | Koşu tamamlandı ve checkpoint terfi etti. `evaluation.auto_revert: true` ile karara varan tüm kapılar da geçti (sınıflandırıcı karar üretemediğinde eğitim yine 0 ile çıkabilir); sevk edilen varsayılan `auto_revert: false` ile başarısız bir benchmark/güvenlik/judge kapısı **JSON çıktısına kaydedilir ama exit kodunu değiştirmez** — aşağıdaki ["exit 0 tam olarak ne garanti eder"](#exit-0-tam-olarak-ne-garanti-eder) bölümüne bakın. | Hattı sürdür (`auto_revert` kapalıysa kapı bloklarını parse et) |
+| **0** | `EXIT_SUCCESS` | Koşum tamamlandı ve model yayımlandı. Karara varan bütün değerlendirme kapıları geçti. | Hattı sürdürün |
 | **1** | `EXIT_CONFIG_ERROR` | YAML geçersiz, dosya yok, env var ayarsız veya argüman bozuk. | Hızlı başarısız |
-| **2** | `EXIT_TRAINING_ERROR` | Çalışma zamanı hatası veya kullanılabilir sonuç üretemeyen benchmark/judge değerlendirmesi. Boş yanıtlar güvenlik kararına engel olduğunda da eğitim bu kodla durur. | Logları ve değerlendirme raporunu incele |
-| **3** | `EXIT_EVAL_FAILURE` | Bir benchmark/güvenlik/judge kapısı geçemedi **ve** model otomatik geri alındı (`evaluation.auto_revert: true` gerektirir). `auto_revert: false` ile başarısız bir kapı exit 3 üretmez — koşu, JSON kapı bloklarına kaydedilen başarısızlıkla 0 çıkar. | İncele; terfi ETTİRME |
+| **2** | `EXIT_TRAINING_ERROR` | Çalışma zamanı hatası veya kullanılabilir kanıt üretemeyen benchmark, güvenlik ya da judge değerlendirmesi. | Günlüğü ve raporu inceleyin |
+| **3** | `EXIT_EVAL_FAILURE` | Ölçülmüş eşik ihlali yayımı durdurdu. `evaluation.auto_revert` adayın silinmesinin denenip denenmeyeceğini belirler. | İhlali inceleyin |
 | **4** | `EXIT_AWAITING_APPROVAL` | `evaluation.require_human_approval: true` engelliyor. | Hattı tut; reviewer'ı tetikle |
 | **5** | `EXIT_WIZARD_CANCELLED` | `forgelm --wizard` YAML üretmeden çıktı — Ctrl-C, non-tty stdin reddi veya operatör kaydetmeyi reddetti. `EXIT_SUCCESS`'tan ayrı ki CI "wizard tamamlandı" ile "wizard hiçbir şey yazmadı" arasını ayırt edebilsin. | No-op olarak kabul et; mesajı yüzeyle; eski config ile DEVAM ETME |
 | **6** | `EXIT_INTEGRITY_FAILURE` | `verify-audit` / `verify-annex-iv` / `verify-gguf` / `verify-integrity` hedef artefaktı başarıyla okudu ve **bütünlük kontrolü başarısız oldu** — kırık bir audit-log hash zinciri, bir Annex IV manifest hash uyuşmazlığı, bir GGUF metadata/SHA-256 sidecar uyuşmazlığı veya `model_integrity.json` ile artık eşleşmeyen model dosyaları. Yalnızca dört `verify-*` subcommand'ına özgü; başka hiçbir komut bunu üretmez. | Config düzeltmesi değil, güvenlik olayı olarak ele al — artefaktın sahibini uyar, tekrar deneme |
@@ -27,22 +27,7 @@ Bu yedi tam sayı tüm kamuya açık kontratı oluşturur — kanonik tanım iç
 
 ### GitHub Actions
 
-```yaml
-- name: Train
-  id: train
-  run: forgelm --config configs/run.yaml
-  continue-on-error: true
-
-- name: Block on regression
-  if: steps.train.outcome == 'failure'
-  run: |
-    if [ "${{ steps.train.outputs.exit-code }}" = "3" ]; then
-      echo "::error::Regresyon tespit edildi — audit log'u inceleyin"
-      exit 1
-    fi
-```
-
-Çoğu hat için basit pattern yeterli:
+Onay kapısı açıkken yalnızca kod 4'ü duraklama olarak kabul edin. [İnsan onayı kapısı](#/compliance/human-approval-gate) çıkış kodunu kaydeden ve diğer hataları CI'a ileten bir tarif içerir.
 
 ```yaml
 - name: Train
@@ -89,8 +74,8 @@ stage('Train') {
 | `forgelm verify-audit`, var olan ama **sıfır girdi** tutan bir log üzerinde | Bir genesis manifest ilk girdiyi sabitliyorsa 6 (boşa truncate edilmiş — bir karşılaştırma yapıldı ve başarısız oldu); manifest yoksa 1 (referans yok, hiçbir şey karşılaştırılamadı). Asla 0 değil — boş bir log hiçbir zaman geçerli bir taze-çalıştırma durumu değildir |
 | `forgelm verify-gguf` / `verify-annex-iv` / `verify-integrity` — artefakt okundu, hash/manifest uyuşmuyor | 6 |
 | `forgelm verify-*` — yol eksik, okunamıyor veya girdi bozuk | 1 |
-| DPO koşusu, Llama Guard S5 toleransı aştı | `evaluation.auto_revert: true` ile 3; shipped default `false` ile 0 (JSON gate bloklarında kaydedilir) |
-| Benchmark hellaswag floor altına düştü | `evaluation.auto_revert: true` ile 3; shipped default `false` ile 0 (JSON gate bloklarında kaydedilir) |
+| DPO koşusu, Llama Guard S5 toleransı aştı | 3 |
+| Benchmark hellaswag ortalaması eşik altında | 3 |
 | `evaluation.require_human_approval: true` ve onay imzalanmamış | 4 |
 | Kullanıcı Ctrl+C (sinyal kaynaklı 128+N) | 2 (sıkıştırılır) |
 
@@ -100,22 +85,9 @@ Exit kodu kontrat tek başına yeterli — POSIX kabuklarda `$?`, cmd'de `%ERROR
 
 ## "exit 0" tam olarak ne garanti eder
 
-0 ile çıkan koşu:
-- Config'i hatasız doğrulamış.
-- Modeli ve dataset'i yüklemiş.
-- Tüm konfigüre eğitim adımlarını tamamlamış.
-- Model card yazmış.
-- Annex IV paketi yazmış (konfigüre ise).
-- Manifest.json'u tüm artifact'lar üzerinde SHA-256 ile yazmış.
-- Opsiyonel: GGUF, deployment config yazmış.
-- Audit log'u `pipeline.completed` ile kapatmış (kanonik event adı).
+Kod 0, modelin yayımlandığı ve `pipeline.completed` olayının yazıldığı anlamına gelir. Tamamlanamayan benchmark, güvenlik ve judge değerlendirmeleri kod 2 ile durur. Ölçülmüş eşik ihlalleri kod 3 üretir. Validation loss ölçümü yoksa ilgili kapı `evaluation.loss_gate_completed` olayına `passed: null` ve gerekçeyi yazar.
 
-**Kapılar ve exit 0.** *Geçen* bir benchmark/güvenlik/judge kapısının exit-0 garantisinin parçası olup olmadığı `evaluation.auto_revert`'e bağlıdır:
-
-- `evaluation.auto_revert: true` ile ölçülen eşik ihlali `3` kodu üretir. Sınıflandırıcı yüklenemez veya okunabilir güvenlik kararı veremezse eğitim `0` koduyla tamamlanabilir veya onay için `4` koduyla duraklayabilir. JSON çıktısındaki `safety.passed` ve `safety.evaluation_completed` alanlarını okuyun.
-- Sevk edilen varsayılan `evaluation.auto_revert: false` ile, başarısız bir kapı **kaydedilir** (JSON çıktısındaki `benchmark` / `safety` / `judge` bloğu `*_passed: false` taşır) ama model yine terfi eder ve koşu **0** ile çıkar. Bu JSON bloklarını okuyun; kapı başarısını yalnızca exit 0'dan çıkarsamayın.
-
-Tasarım gereği "kısmi başarı" exit kodu yok — başarısız bir kapının exit kodunu değiştirmesini istiyorsanız `auto_revert`'i açın.
+Model ve uyumluluk çıktıları için [İlk koşum](#/getting-started/first-run) sayfasına bakın.
 
 ## Uyumluluk garantisi
 

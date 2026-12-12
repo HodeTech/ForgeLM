@@ -250,9 +250,8 @@ Full field semantics and the config surface:
 - Implementation: when `evaluation.require_human_approval: true`
   the trained model lands in
   `<output_dir>/final_model.staging.<run_id>/` awaiting
-  `forgelm approve <run_id> --output-dir <output_dir>` from a
-  non-trainer operator (positional `run_id`; `--run-id` is not a
-  flag).
+  `forgelm approve <run_id> --output-dir <output_dir>` with a positional
+  run ID. The deployer authenticates reviewers and separates training and approval roles.
 - Listing: `forgelm approvals --pending --output-dir <dir>` (Phase 37 — `--output-dir` is required).
 - Audit: `human_approval.required/granted/rejected` events.
 

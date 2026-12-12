@@ -206,9 +206,8 @@ iyileştirip bozmadığını izlemesine yardım eder.
 - Sınıflandırıcının yanıtlayamadığı bir çift **skorlanmamış** sayılır, güvenli değil
 - Düşük-güvenli sınıflandırmalar manuel inceleme için işaretlenir
   (uyarı log'u)
-- Skorlanmış bir güvenlik değerlendirmesi başarısız olursa ve `auto_revert: true` ise
-  model otomatik olarak silinir ve hat entegrasyonu için `3` exit kodu döner
-- **Güvenlik kapısı karar üretemezse** model korunur. Kullanılamaz probe dosyası ön kontrolde `1` çıkış kodu üretir. Boş yanıtlar kullanılabilir bir karara engel olduğunda eğitim `2` ile durur. Sınıflandırıcının yüklenemediği veya kararlarının okunamadığı durumlarda eğitim devam edebilir. JSON çıktısındaki `safety.evaluation_completed` alanını kontrol edin.
+- Ölçülmüş güvenlik ihlali kod 3 üretir ve yayımı durdurur. `auto_revert: true` adayın silinmesini dener.
+- Kullanılabilir karar yoksa aday korunur ve eğitim kod 2 ile durur. Kullanılamayan probe dosyası ön kontrolde kod 1 üretir.
 
 ---
 
@@ -520,7 +519,7 @@ Herhangi bir adım başarısız olursa ve `auto_revert: true` ise:
 Model silinir + Webhook bildirimi (başarısızlık) + Exit kodu 3
 ```
 
-Güvenlik değerlendirmesi kullanılabilir bir karar üretemezse ForgeLM modeli korur. Boş yanıtlar değerlendirmeyi engellerse eğitim `2` koduyla çıkar.
+Kullanılabilir güvenlik kararı yoksa eğitim kod 2 ile durur. Saklanan aday `staging_path` alanında gösterilir.
 
 ### İnsan onay kapısı (Madde 14)
 

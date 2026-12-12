@@ -148,8 +148,8 @@ errors (`2`), evaluation failures (`3`), pending approval (`4`), wizard cancella
 [CLI contract](https://github.com/HodeTech/ForgeLM/blob/main/docs/reference/usage.md).
 
 Safety evaluation, compliance export, human approval, and auto-revert are opt-in.
-With `evaluation.auto_revert: true`, a failed evaluation can delete the saved model
-directory; review the [gate behavior](https://github.com/HodeTech/ForgeLM/blob/main/docs/guides/safety_compliance.md)
+A measured gate breach exits `3`. Incomplete benchmark, safety or judge evaluation exits `2`. Both stop publication.
+`evaluation.auto_revert: true` attempts candidate deletion on a measured breach. Review the [gate behavior](https://github.com/HodeTech/ForgeLM/blob/main/docs/guides/safety_compliance.md)
 before enabling it. Evidence artifacts support a review process; they do not
 certify model safety or legal compliance. For adversarial tamper-evidence, configure
 `FORGELM_AUDIT_SECRET` and protect storage — an unkeyed hash alone is insufficient.

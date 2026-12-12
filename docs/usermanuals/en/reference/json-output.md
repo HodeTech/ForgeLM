@@ -220,9 +220,13 @@ Training writes the result envelope to **stdout**. Read `success`, `awaiting_app
 
 When training keeps the weights after an incomplete evaluation and exits `2`, the envelope includes `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` and an `error` with the reason. The `safety` block carries `evaluation_completed` and `empty_response_count` when the safety evaluation ran. Both `final_model_path` and `staging_path` point to that candidate directory.
 
+A measured gate breach exits `3`. When the candidate remains on disk, the envelope reports `reverted: false` and `staging_path`. A failed run has no human approval request.
+
 Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran. In the `safety` block, `report_written` reports whether `safety_results.json` was saved. It is `null` if no write was attempted.
 
 **Exit code mapping:** `0` = success (promoted); `2` = `EXIT_TRAINING_ERROR` (incomplete evaluation, candidate weights kept); `3` = `EXIT_EVAL_FAILURE` (a gate stopped training. Read `reverted` for the deletion outcome); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
+
+In a multi-stage run, a failed stage's `output_model` can point to a retained candidate. The stage status is `failed` and the candidate never becomes input for later stages.
 
 ## `forgelm approvals --pending`
 

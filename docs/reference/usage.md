@@ -279,6 +279,8 @@ forgelm --config my_config.yaml --compliance-export ./audit/
 
 ## Exit Codes
 
+A measured gate failure exits 3. Incomplete benchmark, safety or judge evidence exits 2. Both results block publication and approval. `evaluation.auto_revert` controls candidate deletion on measured failures.
+
 | Code | Meaning | CI/CD Action |
 |------|---------|-------------|
 | `0` | Success | Deploy model |

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Tuple
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -140,6 +141,39 @@ def test_cicd_json_section_matches_result_contracts(lang: str, paragraphs: Tuple
 
 _BASH = shutil.which("bash") if sys.platform != "win32" else None
 _JQ = shutil.which("jq")
+
+
+@pytest.mark.skipif(not _BASH, reason="needs POSIX Bash to execute the documented Actions step")
+@pytest.mark.parametrize("lang", ["en", "tr"])
+@pytest.mark.parametrize("code", [0, 1, 2, 3, 4, 5, 6, 42])
+def test_approval_actions_recipe_preserves_failure_exit_codes(lang, code, tmp_path):
+    suffix = "-tr" if lang == "tr" else ""
+    docs = _REPO_ROOT / "docs"
+    pages = (
+        docs / "guides" / f"human_approval_gate{suffix}.md",
+        docs / "usermanuals" / lang / "compliance" / "human-approval-gate.md",
+    )
+    workflows = []
+    for page in pages:
+        blocks = page.read_text(encoding="utf-8").split("```yaml\n")
+        workflows.append(yaml.safe_load(next(block.split("```", 1)[0] for block in blocks if "id: train" in block)))
+    assert workflows[0] == workflows[1]
+    train, notice = workflows[0]["steps"]
+    assert train["shell"] == "bash" and "continue-on-error" not in train
+    assert notice["if"] == "$" + "{{ steps.train.outputs.exit_code == '4' }}"
+
+    output = tmp_path / "github-output"
+    script = f"forgelm() {{ return {code}; }}\n" + train["run"]
+    result = subprocess.run(
+        [_BASH, "-e", "-o", "pipefail", "-c", script],
+        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == (0 if code == 4 else code)
+    assert output.read_text(encoding="utf-8") == f"exit_code={code}\n"
 
 
 @pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq to execute the documented CI examples")

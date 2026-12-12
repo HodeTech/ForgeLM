@@ -11,10 +11,10 @@ ForgeLM's exit codes are a public contract. CI/CD pipelines, schedulers, and das
 
 | Exit | Constant | Meaning | Typical CI action |
 |---|---|---|---|
-| **0** | `EXIT_SUCCESS` | Run completed and the checkpoint was promoted. With `evaluation.auto_revert: true` every gate that produced a verdict also passed (a classifier that could not produce a verdict can still leave exit 0); with the shipped default `auto_revert: false` a failed benchmark/safety/judge gate is **recorded in the JSON output but does not change the exit code** — see ["What exit 0 actually guarantees"](#what-exit-0-actually-guarantees) below. | Continue pipeline (parse gate blocks if `auto_revert` is off) |
+| **0** | `EXIT_SUCCESS` | The model was published. Every evaluation that reached a verdict passed. | Continue pipeline |
 | **1** | `EXIT_CONFIG_ERROR` | YAML invalid, file missing, env var unset, or argument malformed. | Fail fast |
-| **2** | `EXIT_TRAINING_ERROR` | Runtime error or a benchmark/judge evaluation without usable evidence. Training also stops with this code when blank model responses prevent a safety verdict. | Inspect the logs and evaluation report |
-| **3** | `EXIT_EVAL_FAILURE` | A benchmark/safety/judge gate failed **and** the model was auto-reverted (requires `evaluation.auto_revert: true`). With `auto_revert: false` a failed gate does not produce exit 3 — the run exits 0 with the failure recorded in the JSON gate blocks. | Investigate; do NOT promote |
+| **2** | `EXIT_TRAINING_ERROR` | Runtime failure or a benchmark, safety or judge evaluation without usable evidence. | Inspect the logs and report |
+| **3** | `EXIT_EVAL_FAILURE` | A measured gate failure blocked publication. `evaluation.auto_revert` controls whether ForgeLM attempts candidate deletion. | Investigate the breach |
 | **4** | `EXIT_AWAITING_APPROVAL` | `evaluation.require_human_approval: true` blocking. | Hold pipeline; trigger reviewer |
 | **5** | `EXIT_WIZARD_CANCELLED` | `forgelm --wizard` exited without producing a YAML — Ctrl-C, non-tty stdin refusal, or operator declined to save. Distinct from `EXIT_SUCCESS` so CI can tell "wizard finished" from "wizard never wrote anything". | Treat as no-op; surface message; do NOT continue with stale config |
 | **6** | `EXIT_INTEGRITY_FAILURE` | `verify-audit` / `verify-annex-iv` / `verify-gguf` / `verify-integrity` read the target artefact successfully and its **integrity check failed** — a broken audit-log hash chain, an Annex IV manifest hash mismatch, a GGUF metadata/SHA-256 sidecar mismatch, or model files that no longer match `model_integrity.json`. Scoped to the four `verify-*` subcommands only; no other command emits it. | Treat as a security event, not a config fix — page whoever owns the artefact, do not retry |
@@ -27,22 +27,7 @@ These seven integers are the entire public contract — see [`forgelm/cli/_exit_
 
 ### GitHub Actions
 
-```yaml
-- name: Train
-  id: train
-  run: forgelm --config configs/run.yaml
-  continue-on-error: true
-
-- name: Block on regression
-  if: steps.train.outcome == 'failure' && steps.train.conclusion == 'failure'
-  run: |
-    if [ "${{ steps.train.outputs.exit-code }}" = "3" ]; then
-      echo "::error::Regression detected — see audit log"
-      exit 1
-    fi
-```
-
-For most pipelines, the simpler pattern is fine:
+When human approval is enabled, accept code 4 as a pause. The [Human Approval Gate](#/compliance/human-approval-gate) recipe records the original exit code and preserves other failures.
 
 ```yaml
 - name: Train
@@ -89,8 +74,8 @@ stage('Train') {
 | `forgelm verify-audit` on a log that exists but holds **zero entries** | 6 if a genesis manifest pins a first entry (truncated to empty — a comparison ran and failed); 1 if no manifest exists (no baseline, so nothing could be compared). Never 0 — an empty log is never a valid fresh-run state |
 | `forgelm verify-gguf` / `verify-annex-iv` / `verify-integrity` — artefact read, hash/manifest disagrees | 6 |
 | `forgelm verify-*` — path missing, unreadable, or malformed input | 1 |
-| DPO run, Llama Guard S5 regressed beyond tolerance | 3 with `evaluation.auto_revert: true`; 0 (recorded in JSON gate blocks) with the shipped default `false` |
-| Benchmark hellaswag dropped below floor | 3 with `evaluation.auto_revert: true`; 0 (recorded in JSON gate blocks) with the shipped default `false` |
+| DPO run, Llama Guard S5 regressed beyond tolerance | 3 |
+| Benchmark including hellaswag, mean below the floor | 3 |
 | `evaluation.require_human_approval: true` and no approval signed | 4 |
 | User Ctrl+C (signal-derived 128+N) | 2 (clamped) |
 
@@ -100,22 +85,9 @@ The exit code itself is the contract — read it via `$?` (POSIX shells), `%ERRO
 
 ## What "exit 0" actually guarantees
 
-A run that exits 0 has:
-- Validated config without errors.
-- Loaded the model and dataset.
-- Completed all configured training steps.
-- Written the model card.
-- Written the Annex IV bundle (if configured).
-- Written manifest.json with SHA-256 over all artifacts.
-- Optionally: written GGUF, deployment config.
-- Closed the audit log with `pipeline.completed` (canonical event name).
+Exit 0 means ForgeLM published the model and wrote `pipeline.completed`. Incomplete benchmark, safety and judge evaluations stop with exit 2. Measured threshold breaches exit 3. A loss gate without a validation-loss measurement records `passed: null` and the reason in `evaluation.loss_gate_completed`.
 
-**Gates and exit 0.** Whether a *passed* benchmark/safety/judge gate is part of the exit-0 guarantee depends on `evaluation.auto_revert`:
-
-- With `evaluation.auto_revert: true`, a measured threshold failure exits `3`. If the classifier cannot load or cannot return readable safety verdicts, training can still exit `0` or pause for approval with exit `4`. Read `safety.passed` and `safety.evaluation_completed` in the JSON output.
-- With the shipped default `evaluation.auto_revert: false`, a failed gate is **recorded** (the `benchmark` / `safety` / `judge` block in the JSON output carries `*_passed: false`) but the model is still promoted and the run exits **0**. Read those JSON blocks; do not infer gate success from exit 0 alone.
-
-There is no "partial success" exit code by design — turn on `auto_revert` if you want a failing gate to change the exit code.
+See [First Run](#/getting-started/first-run) for the model and compliance output paths.
 
 ## Compatibility guarantee
 

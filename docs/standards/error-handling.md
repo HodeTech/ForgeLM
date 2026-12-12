@@ -19,10 +19,10 @@ EXIT_INTEGRITY_FAILURE = 6
 
 | Code | When | Who reads it |
 |---|---|---|
-| **0** | Training completed. With `auto_revert: true` (the compliance default for high-risk tiers) this also means every gate that ran to a verdict passed (a classifier load or protocol failure can still leave `safety.evaluation_completed: false` and exit 0); with the **shipped default** `auto_revert: false` a failed benchmark/safety/judge gate is *recorded* (`benchmark`/`safety`/`judge` block in the JSON, `*_passed: false`) but does **not** change the exit code — parse those blocks, don't trust exit 0 alone | CI/CD success |
+| **0** | Training completed and published the model. | CI/CD success |
 | **1** | Config validation failed (YAML schema, Pydantic error). Also used by the `verify-*` subcommands for an operator-actionable input error — the artefact could not be read at all, so nothing was ever compared (plus the one case where everything comparable *was* compared and came out clean; see the 1-vs-6 note below) | CI/CD "fail fast"; user fixes YAML or the verifier's target path |
-| **2** | Training crashed or could not complete an evaluation (benchmark/judge evidence unavailable or blank target responses prevented a safety verdict). Also the `verify-*` subcommands' code for a genuine runtime I/O failure on a reachable path (permission denied mid-read, disk error) | CI/CD retry logic |
-| **3** | Training completed but eval/safety/benchmark threshold failed, and auto-revert happened | CI/CD decision: do not deploy |
+| **2** | Runtime failure or benchmark, safety or judge evaluation without usable evidence. A saved candidate stays unpublished on incomplete evaluation. Also used by `verify-*` for genuine runtime I/O failures. | CI/CD retry logic |
+| **3** | A measured loss, benchmark, safety or judge threshold failure blocked publication. `auto_revert` controls candidate deletion. | CI/CD decision: do not deploy |
 | **4** | Training + evals passed, but `require_human_approval: true` — staged, awaiting human sign-off | CI/CD pauses pipeline |
 | **5** | Wizard cancelled before producing a config (operator decline, non-tty stdin refusal, Ctrl-C through prompts) | CI/CD distinguishes "wizard finished with a config" from "wizard never saved anything" |
 | **6** | `verify-audit` / `verify-annex-iv` / `verify-gguf` / `verify-integrity` read an artefact successfully and its **integrity check failed** — a broken audit-log hash chain, an Annex IV manifest hash mismatch, a GGUF SHA-256 sidecar mismatch (or an unparsable metadata block with no matching sidecar to clear it), or model files that no longer match `model_integrity.json`. Split out of `EXIT_CONFIG_ERROR` (1) in the verification-toolbelt closure because the two are different incidents with different owners: a mistyped path is an operator typo (1 — fix the command), whereas a hash that no longer matches is a security event (6 — page whoever owns the artefact). Both used to exit 1 | CI/CD: treat as "do not promote", route to whoever owns the artefact, not the pipeline author |
@@ -251,13 +251,9 @@ Example:
 
 ## Auto-revert
 
-When evaluation gates fail after training (`safety/`, `benchmark.py`), `trainer.py` deletes the trained artifacts and exits with `EXIT_EVAL_FAILURE` (3). This is a feature, not an error:
+A measured gate breach stops publication and exits with `EXIT_EVAL_FAILURE` (3). With `auto_revert` enabled, ForgeLM records the decision before attempting candidate deletion. The `reverted` field reports whether deletion succeeded.
 
-- The audit log entry explaining **why** the model was reverted must be written before cleanup.
-- The model card must **not** be generated for reverted runs.
-- The webhook notification must fire with `status: "failed"` and the reason.
-
-Reverting is a deliberate gate, not a panic. Treat it that way.
+An incomplete benchmark, safety or judge evaluation retains the unpublished candidate and exits with `EXIT_TRAINING_ERROR` (2). Retained failures emit `pipeline.failed` and send the configured failure notification.
 
 ## What errors look like in JSON output
 

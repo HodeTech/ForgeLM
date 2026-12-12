@@ -148,6 +148,17 @@ class TestForgeConfigCompliance:
         assert "auto_revert" in caplog.text
 
     @pytest.mark.parametrize("tier", ["high-risk", "unacceptable"])
+    def test_strict_tier_keeps_human_approval_opt_in(self, minimal_config, tier):
+        cfg = ForgeConfig.model_validate(
+            minimal_config(
+                compliance={"risk_classification": tier},
+                evaluation={"safety": {"enabled": True}},
+            )
+        )
+        assert cfg.evaluation.safety.enabled is True
+        assert cfg.evaluation.require_human_approval is False
+
+    @pytest.mark.parametrize("tier", ["high-risk", "unacceptable"])
     def test_strict_tier_safety_disabled_raises_config_error(self, minimal_config, tier):
         """F-compliance-110 + F-W3T-02 regression: BOTH tiers in
         ``_STRICT_RISK_TIERS`` (high-risk + unacceptable) must surface as

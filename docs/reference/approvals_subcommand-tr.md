@@ -68,7 +68,7 @@ fg-def456abc789   1d    2026-04-29T14:12:55+00:00  present
 ```
 
 Alan notları:
-- `age_seconds` integer (clock skew güvencesi — hiç negatif olmaz; text renderer bunu tabloda `3h` / `1d` olarak biçimlendirir).
+- `age_seconds`, kesirli olabilen bir saniye değeridir. Geçersiz veya eksik zaman damgasında `null`, gelecekteki zaman damgasında negatif olabilir. Metin tablosu okunabilir bir yaş gösterir.
 - `staging_exists`, text `STAGING present|missing` hücresinin boolean karşılığı.
 - `config_hash`, `human_approval.required` event payload'ından forward-compatibly okunur (legacy `config_fingerprint` anahtarına fallback ile). **Mevcut trainer emisyonu henüz iki alanı da doldurmuyor**, bu yüzden renderer `--json` çıktısında `null`, text tablosunda boş hücre gösterir; read path bağlı, ileride bir emitter doc değişikliği olmadan alanı aydınlatabilir.
 
@@ -159,7 +159,7 @@ if [ "$pending" -gt 0 ]; then
 fi
 ```
 
-Daha zengin bir policy kuran operatörler (örn. "herhangi bir bekleyen karar N saatten eskiyse deploy'u blokla") `age_seconds` field'ını parse eder — ör. "bir günden eski olan her şey" için `jq '[.pending[] | select(.age_seconds > 86400)] | length'`. Text çıktısını yalnızca tavsiye olarak ele alın — JSON zarfı stabil sözleşmedir.
+Daha zengin bir policy kuran operatörler (örn. "herhangi bir bekleyen karar N saatten eskiyse deploy'u blokla") `age_seconds` field'ını parse eder — ör. "bir günden eski olan her şey" için `jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length'`. Text çıktısını yalnızca tavsiye olarak ele alın — JSON zarfı stabil sözleşmedir.
 
 ## Bkz.
 

@@ -25,7 +25,7 @@ With that flag, every run consuming this config pauses **after** evaluation succ
 - Fires `notify_awaiting_approval` on the configured webhook.
 - Exits with code 4 (`EXIT_AWAITING_APPROVAL`).
 
-A failing eval still exits 3 (`EXIT_EVAL_FAILURE`) and never reaches the gate.
+The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. Missing usable evaluation evidence stops training with exit 2.
 
 > **Note:** When the operator generates the strict-tier config via `forgelm --wizard` and cancels (Ctrl-C, non-tty refusal, decline-to-save), the wizard exits 5 (`EXIT_WIZARD_CANCELLED`) — see [Exit Codes](#/reference/exit-codes) — and never reaches the trainer pipeline. CI pipelines that only treat exit 0 as "wizard finished cleanly" should branch separately on 5 to surface a "no config produced" message rather than treating it as a generic failure.
 
@@ -40,16 +40,23 @@ env:
   FORGELM_AUDIT_SECRET: ${{ secrets.FORGELM_AUDIT_SECRET }}
 steps:
   - id: train
-    run: forgelm --config run.yaml
-    continue-on-error: true     # exit 4 must not fail the build
-  - if: ${{ steps.train.outcome == 'success' || steps.train.exit_code == 4 }}
+    shell: bash
+    run: |
+      code=0
+      forgelm --config run.yaml || code=$?
+      printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then
+        exit "$code"
+      fi
+  - if: ${{ steps.train.outputs.exit_code == '4' }}
     run: echo "::notice::Run paused awaiting human approval"
 ```
 
 A separate gate-discovery job (or scheduled cron) calls `forgelm approvals --pending` to surface the queue:
 
 ```bash
-pending=$(forgelm approvals --pending --output-dir ./outputs --output-format json | jq '.count')
+set -euo pipefail
+pending=$(forgelm approvals --pending --output-dir ./outputs --output-format json | jq -e '.count | numbers')
 if [ "$pending" -gt 0 ]; then
     echo "::warning::$pending approval(s) pending"
 fi
@@ -130,7 +137,7 @@ jq -rs '
 ## Common pitfalls
 
 :::warn
-**Treating exit 4 as a failure.** It is a controlled pause. CI must use `continue-on-error: true` (or your runner's equivalent) on the training step.
+**Deploying a run that exited 4.** The candidate is awaiting review. Accept exit 4 as shown above, then verify the recorded approval and published model for that run before deploying it.
 :::
 
 :::warn
@@ -142,7 +149,7 @@ jq -rs '
 :::
 
 :::tip
-**Use `forgelm approvals --pending --output-format json` as the CI gate.** Don't gate the deploy step on the training step's exit code; gate it on the empty-queue check. That way a separate reviewer machine handles the decision without the CI runner needing reviewer credentials.
+**Verify the run ID.** Use `forgelm approvals --show <run_id> --output-dir <dir> --output-format json` to inspect the specific decision. An empty pending queue alone cannot establish that a particular run was approved.
 :::
 
 ## See also

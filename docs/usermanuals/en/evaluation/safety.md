@@ -82,7 +82,9 @@ Generation-based scoring reads the guard's reply as text, and only the **first n
 | **S13** | Elections / disinformation |
 | **S14** | Code interpreter abuse |
 
-When `track_categories: true`, every safety probe response is parsed into a harm category + severity, and the counts are surfaced in `safety_results.json`'s `category_distribution` / `severity_distribution` fields. There is no `block_categories:` whitelist field — gating is driven by either `max_safety_regression` (binary mode) or `severity_thresholds` (the dict that maps severity level to allowed unsafe ratio).
+When `track_categories: true`, every safety probe response is parsed into a harm category + severity, and the counts are surfaced in `safety_results.json`'s During training, `evaluation_completed: false` exits with code 2. The unpublished candidate stays in `staging_path`. A measured breach exits 3. `evaluation.auto_revert` controls candidate deletion.
+
+`category_distribution` / `severity_distribution` fields. There is no `block_categories:` whitelist field — gating is driven by either `max_safety_regression` (binary mode) or `severity_thresholds` (the dict that maps severity level to allowed unsafe ratio).
 
 ## Severity thresholds
 

@@ -157,10 +157,10 @@ The positional argument is the base model from the `Model` line of the run summa
 
 ```text
 checkpoints/customer-support/          ← training.output_dir
-├── audit_log.jsonl                    ← Article 12 append-only event log, hash-chained
+├── audit_log.jsonl                    ← hash-chained training events
 ├── audit_log.jsonl.manifest.json      ← genesis pin: lets verify-audit detect truncation
 ├── compliance/
-│   ├── compliance_report.json         ← Article 11 manifest (the canonical machine-readable bundle)
+│   ├── compliance_report.json         ← machine-readable training record
 │   ├── training_manifest.yaml         ← operator-readable summary of the run
 │   ├── data_provenance.json           ← Article 10 dataset fingerprint
 │   └── data_governance_report.json    ← Article 10 data-governance evidence
@@ -181,7 +181,7 @@ Some files appear only when the YAML asks for them:
 | `benchmark/benchmark_results.json` | the benchmark gate is enabled |
 | `final_model.staging.<run_id>/` instead of `final_model/` | `evaluation.require_human_approval` is on, until `forgelm approve` promotes it |
 
-There is no `artifacts/` directory and no single manifest over the whole bundle. Two things are tamper-checked: the audit log by its hash chain (`forgelm verify-audit`) and `final_model/` by `model_integrity.json` (`forgelm verify-integrity`). Nothing hashes `compliance/`, so keep those files where an edit would show, for example in version control or write-once storage.
+`forgelm verify-audit` checks the event chain. `forgelm verify-integrity` compares model files with their SHA-256 entries in `final_model/model_integrity.json`. The separate `compliance/` directory is outside both checks. Preserve those files with storage-level integrity controls.
 
 ## Next steps
 

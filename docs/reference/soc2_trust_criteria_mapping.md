@@ -26,17 +26,17 @@ categories are scoped per-engagement.
 | CC | Title | ForgeLM evidence |
 |---|---|---|
 | CC1.1 | Demonstrates commitment to integrity | `roles_responsibilities.md` QMS template; AI Officer role |
-| CC1.2 | Independence of governance | The approval gate records the approver identity, so trainer ≠ approver is auditable; ForgeLM does not enforce it |
+| CC1.2 | Independence of governance | The deployer enforces role separation. ForgeLM records the attributed training and review operators in the audit chain. |
 | CC1.3 | Establishes structures, reporting lines | `roles_responsibilities.md` defines AI Officer / ML Lead / DPO |
 | CC1.4 | Demonstrates commitment to competence | Annual EU AI Act / GDPR training (deployer policy) |
 | CC1.5 | Enforces accountability | `FORGELM_OPERATOR` attribution + audit chain |
 | CC2.1 | Communicates internally about controls | `audit_event_catalog.md` + `deployer_instructions.md` |
-| CC2.2 | Communicates externally | Article 13 `deployer_instructions.md`; Annex IV public summary |
+| CC2.2 | Communicates externally | `final_model/deployer_instructions.md` supplies information for deployers. The deployer prepares any public disclosure. |
 | CC2.3 | Communicates with regulators | Annex IV bundle + `compliance_report.json` are the artefacts the deployer ships to the regulator on request; ForgeLM does NOT operate the communication channel itself (deployer-side control) |
 | CC3.1 | Specifies suitable objectives | `compliance.intended_purpose`; risk classification |
 | CC3.2 | Identifies and analyses risks | `risk_assessment` Pydantic block; safety eval; `risk_treatment_plan.md` |
 | CC3.3 | Considers fraud risks | Audit log tamper-evidence; HMAC chain; manifest sidecar |
-| CC3.4 | Identifies and assesses changes | `human_approval.required/granted/rejected` audit chain; per-run `config_hash` (stamped into `compliance_report.json`, the `human_approval.required` event, and the JSON envelope); `model_integrity.json` / `model.integrity_verified` SHA-256 artifact hashes for diff; `model.revision` pins the upstream base model and `model_lineage.base_model_revision` records the commit the load used (the safety classifier, judge, GRPO reward model and teacher are pinned by their `*_revision` fields and each resolved commit is recorded under `model_lineage.component_revisions`; merge-source loads remain unpinned) |
+| CC3.4 | Identifies and assesses changes | `human_approval.required/granted/rejected` audit chain; per-run `config_hash` (stamped into `compliance_report.json`, the `human_approval.required` event, and the JSON envelope); SHA-256 values in the unkeyed `final_model/model_integrity.json` for comparison (`model.integrity_verified` records the file count); `model.revision` pins the upstream base model and `model_lineage.base_model_revision` records the commit the load used (the safety classifier, judge, GRPO reward model and teacher are pinned by their `*_revision` fields and each resolved commit is recorded under `model_lineage.component_revisions`; merge-source loads remain unpinned) |
 | CC4.1 | Selects, develops, performs evaluations | `forgelm verify-audit`; `forgelm safety-eval` |
 | CC4.2 | Communicates internal-control deficiencies | `pipeline.failed`/`reverted`/`erasure_failed` events |
 | CC5.1 | Selects, develops control activities | F-compliance-110 strict gate; auto-revert; staging |
@@ -79,8 +79,8 @@ Strong ForgeLM contribution.
 | PI1.1 Quality of inputs | `compute_dataset_fingerprint`; `data_governance_report` |
 | PI1.2 System processing | `forgelm verify-audit`; `data_audit_report.json` |
 | PI1.3 Outputs are accurate | `model_integrity.json` SHA-256 checksums; `model_card.md` |
-| PI1.4 Inputs traceable | `compute_dataset_fingerprint` (dataset SHA-256 fingerprint) + `_fingerprint_hf_revision` (dataset HF Hub commit SHA) recorded in `data_provenance.json` and the `data_provenance` block of `compliance_report.json`.  **The SHA is evidence of the corpus that trained the model only when `hf_revision_source: loaded`;** `unverified` is a manifest-time Hub lookup with no coupling to the load, and `unresolved` means no SHA was obtained.  `_describe_adapter_method` + `config_hash` + `base_model_revision` + `component_revisions` in `model_lineage` |
-| PI1.5 Outputs traceable | Annex IV bundle co-locates manifest + report + audit + integrity |
+| PI1.4 Inputs traceable | `compute_dataset_fingerprint` (dataset SHA-256 fingerprint) + `_fingerprint_hf_revision` (dataset HF Hub commit SHA) recorded in `data_provenance.json` and the `data_provenance` block of `compliance_report.json`.  **The SHA is evidence of the corpus that trained the model only when `hf_revision_source: loaded`;** `unverified` is a manifest-time Hub lookup with no coupling to the load, and `unresolved` means no SHA was obtained.  `config_hash` at the top level of `compliance_report.json`, alongside adapter metadata, `base_model_revision` and `component_revisions` under `model_lineage` |
+| PI1.5 Outputs traceable | `compliance/` holds reports, `audit_log.jsonl` holds the event chain, and `final_model/model_integrity.json` holds model file hashes. The deployer assembles these separate records for the run. |
 
 ## Confidentiality (C1.x)
 

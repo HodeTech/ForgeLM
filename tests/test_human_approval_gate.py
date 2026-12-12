@@ -1175,6 +1175,29 @@ class TestGrantedOperatorApproverFields:
         assert granted[0]["approver"] == "ci-bot"
         assert granted[0]["operator"] == granted[0]["approver"]
 
+    def test_training_operator_can_approve_when_deployer_grants_both_roles(self, tmp_path, monkeypatch):
+        from forgelm.cli import _run_approve_cmd
+        from forgelm.compliance import AuditLogger
+
+        run_id = "fg-reviewer-identity"
+        staging_dir = tmp_path / f"final_model.staging.{run_id}"
+        staging_dir.mkdir()
+        (staging_dir / "adapter_config.json").write_text('{"r": 8}', encoding="utf-8")
+        monkeypatch.setenv("FORGELM_OPERATOR", "operator-a")
+        audit = AuditLogger(str(tmp_path), run_id=run_id)
+        audit.log_event("training.started")
+        audit.log_event("human_approval.required", staging_path=str(staging_dir))
+
+        args = MagicMock(run_id=run_id, output_dir=str(tmp_path), comment=None)
+        with patch("forgelm.cli._build_approval_notifier", return_value=MagicMock()):
+            _run_approve_cmd(args, output_format="text")
+
+        events = _read_audit_events(tmp_path / "audit_log.jsonl")
+        decision = next(event for event in events if event["event"] == "human_approval.granted")
+        assert decision["operator"] == decision["approver"] == events[0]["operator"] == "operator-a"
+        assert (tmp_path / "final_model" / "adapter_config.json").is_file()
+        assert not staging_dir.exists()
+
     def test_operator_carries_host_while_approver_is_bare_when_env_unset(self, tmp_path: Path, monkeypatch) -> None:
         """FORGELM_OPERATOR unset, getpass succeeds → ``operator`` is
         ``<user>@<hostname>`` (AuditLogger) while ``approver`` is the bare

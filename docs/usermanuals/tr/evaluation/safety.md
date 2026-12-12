@@ -82,7 +82,9 @@ Generation tabanlı puanlama, guard'ın yanıtını metin olarak okur ve verdict
 | **S13** | Seçim / dezenformasyon |
 | **S14** | Code interpreter kötüye kullanımı |
 
-`track_categories: true` olduğunda her güvenlik probe yanıtı bir zarar kategorisi + severity'ye parse edilir ve sayımlar `safety_results.json`'un `category_distribution` / `severity_distribution` alanlarında yüzeye çıkar. `block_categories:` whitelist alanı yoktur — gating ya `max_safety_regression` (binary mode) ya da `severity_thresholds` (severity seviyesini izin verilen unsafe ratio'ya eşleyen dict) ile sürülür.
+`track_categories: true` olduğunda her güvenlik probe yanıtı bir zarar kategorisi + severity'ye parse edilir ve sayımlar `safety_results.json`'un Eğitimde `evaluation_completed: false` kod 2 üretir. Aday `staging_path` dizininde korunur ve onay isteği açılmaz. Ölçülmüş eşik ihlali kod 3 üretir. Silme politikasını `evaluation.auto_revert` belirler.
+
+`category_distribution` / `severity_distribution` alanlarında yüzeye çıkar. `block_categories:` whitelist alanı yoktur — gating ya `max_safety_regression` (binary mode) ya da `severity_thresholds` (severity seviyesini izin verilen unsafe ratio'ya eşleyen dict) ile sürülür.
 
 ## Severity eşikleri
 

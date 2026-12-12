@@ -1203,7 +1203,7 @@ class EvaluationConfig(BaseModel):
 
     auto_revert: bool = Field(
         default=False,
-        description="Delete the saved model directory on quality regression (loss / benchmark / safety / judge threshold).  Nothing is restored — the trained artefacts are removed and the failure is recorded in the audit log.",
+        description="Attempt deletion of the unpublished model candidate on a measured evaluation failure. A failed gate blocks publication with or without deletion.",
     )
     # ``allow_inf_nan=False`` is the whole point, not a formality.  A gate
     # compares ``final_loss > max_acceptable_loss``; with ``.nan`` on the right
@@ -1217,7 +1217,7 @@ class EvaluationConfig(BaseModel):
         default=None,
         ge=0.0,
         allow_inf_nan=False,
-        description="Hard cap on validation loss.  When exceeded + auto_revert=True, training auto-reverts.",
+        description="Hard cap on validation loss. A measured breach blocks publication. Auto-revert controls candidate deletion.",
     )
     baseline_loss: Optional[float] = Field(
         default=None,
@@ -1929,8 +1929,8 @@ class ForgeConfig(BaseModel):
         label = self._resolve_risk_label()
         if not self.evaluation or not self.evaluation.auto_revert:
             logger.warning(
-                "Risk classification %r requires evaluation.auto_revert: true "
-                "for EU AI Act compliance. Safety gates should be enabled.",
+                "Risk classification %r has evaluation.auto_revert disabled. "
+                "Measured evaluation failures retain unpublished candidates for review.",
                 label,
             )
         if self._is_unacceptable():

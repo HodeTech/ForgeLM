@@ -431,9 +431,10 @@ class TestJudgeVerdictIsVisible:
             average_score=9.0,
             details=[],
             failure_reason="Insufficient valid judge evidence: only 1/200",
+            evaluation_completed=False,
         )
         result = TrainResult(success=True, metrics={})
-        assert trainer._apply_judge_result(judge, result, {}, str(tmp_path / "model")) is True  # kept: auto_revert off
+        assert trainer._apply_judge_result(judge, result, {}, str(tmp_path / "model")) is False
         assert result.judge_passed is False
         call = next(c for c in trainer.audit.log_event.call_args_list if c.args[0] == "judge.evaluation_completed")
         assert call.kwargs["passed"] is False

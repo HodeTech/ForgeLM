@@ -1655,8 +1655,9 @@ class PipelineOrchestrator:
         # cannot be misreported as awaiting approval.
         if not result.success:
             stage_state.error = result.error or "Stage gate failed."
+            if not result.reverted:
+                stage_state.output_model = result.staging_path or result.final_model_path
             if getattr(result, "evaluation_incomplete", False) is True:
-                stage_state.output_model = result.final_model_path
                 return EXIT_TRAINING_ERROR
             return EXIT_EVAL_FAILURE
 

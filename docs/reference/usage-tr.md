@@ -261,6 +261,8 @@ forgelm --config my_config.yaml --compliance-export ./audit/       # Uyumluluk b
 
 ## Çıkış Kodları
 
+Ölçülmüş değerlendirme ihlali kod 3, kullanılabilir benchmark, güvenlik veya judge kanıtının eksikliği kod 2 üretir. Her iki sonuç da yayımı ve onay isteğini engeller. `evaluation.auto_revert`, yalnızca ölçülmüş bir ihlalde adayın silinmesini belirler.
+
 | Kod | Anlam | CI/CD Aksiyonu |
 |-----|-------|---------------|
 | `0` | Başarı | Modeli deploy et |

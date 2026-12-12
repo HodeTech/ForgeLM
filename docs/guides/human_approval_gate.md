@@ -58,7 +58,7 @@ evaluation:
   require_human_approval: true
 ```
 
-That single flag is enough to switch the gate on for every run that consumes this config. The gate fires after evaluation succeeds (so a failing eval still exits 3 / `EXIT_EVAL_FAILURE` and never reaches the approval stage).
+The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. Missing usable evaluation evidence stops training with exit 2.
 
 ## 2. Configure the trainer's CI runner
 
@@ -71,20 +71,19 @@ env:
   FORGELM_AUDIT_SECRET: ${{ secrets.FORGELM_AUDIT_SECRET }}
 steps:
   - id: train
-    run: forgelm --config run.yaml
-    continue-on-error: true     # exit 4 is a pause, not a failure
-  - if: ${{ steps.train.outcome == 'success' || steps.train.outcome == 'failure' }}
+    shell: bash
     run: |
-      # `outcome` covers exit 0 (success) AND exit 4 (pause)
-      # since `continue-on-error: true` collapses non-zero into
-      # the "failure" outcome for a downstream `if:`.  The
-      # subsequent approvals-discovery step is what tells the
-      # two apart by inspecting the audit log for a
-      # `human_approval.required` event tied to this run_id.
-      echo "::notice::Train step finished — checking for pending approval"
+      code=0
+      forgelm --config run.yaml || code=$?
+      printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then
+        exit "$code"
+      fi
+  - if: ${{ steps.train.outputs.exit_code == '4' }}
+    run: echo "::notice::Run paused awaiting human approval"
 ```
 
-The `continue-on-error` step is the trick: it lets the workflow record exit 4 without failing the build. A subsequent gate-discovery step (or a downstream cron) calls `forgelm approvals --pending` to find the run; the audit log is the source of truth for whether the run paused vs. succeeded vs. failed (GitHub Actions's `steps.<id>.exit_code` field is not a documented context, so don't depend on it directly — read the audit chain instead).
+The train step writes the original code to `steps.train.outputs.exit_code`. CI accepts codes 0 and 4. Deployment requires exit 0 or a recorded approval and published model for this run.
 
 ## 3. Page the reviewer
 
@@ -95,9 +94,10 @@ Two complementary mechanisms:
 **Discovery (pull).** A scheduled CI job runs:
 
 ```bash
-forgelm approvals --pending --output-dir ./outputs --output-format json \
-  | jq -r '.pending[] | select(.age | test("^[0-9]+d")) | .run_id' \
-  | xargs -I {} echo "::warning::{} pending >24h"
+set -euo pipefail
+forgelm approvals --pending --output-dir ./outputs --output-format json |
+  jq -r '.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400) |
+         "::warning::\(.run_id) pending >24h"'
 ```
 
 Use both: the webhook catches the moment the gate opens; the polling check catches the moment a notification was missed.
@@ -173,16 +173,19 @@ Any rows printed are violations. A clean run prints nothing. The `jq -rs` form k
 
 ## 7. Timeout policy
 
-ForgeLM does **not** enforce an automatic timeout on the gate today (Phase 9 ships the gate; Phase 9.5 / v0.6.0+ adds the auto-fail timer). Operators wiring CI today should use the polling pattern from §3 to alert on stale pending runs:
+Approval timeouts are an operator policy. Schedule the polling check below to alert on requests pending for more than 24 hours.
 
 ```bash
 # CI cron — escalate if any approval has been pending >24h.
-stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json \
-        | jq '[.pending[] | select(.age | test("^[0-9]+d"))] | length')
-[ "$stale" -gt 0 ] && page-oncall "ForgeLM approvals overdue: $stale"
+set -euo pipefail
+stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json |
+        jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length')
+if [ "$stale" -gt 0 ]; then
+    printf '::warning::ForgeLM approvals overdue: %s\n' "$stale"
+fi
 ```
 
-When the auto-fail timer ships, it will emit a `human_approval.timeout` event and exit 4 → 1 transition; until then, the polling pattern is the contract.
+Missing or unparseable timestamps produce a null age. Clock skew can produce a negative age. This check counts numeric ages greater than 86,400 seconds.
 
 ## 8. Verifying the gate's evidence
 
@@ -207,7 +210,7 @@ jq -rs '
 ## Common pitfalls
 
 :::warn
-**Treating exit 4 as a failure.** It is a controlled pause. CI must use `continue-on-error: true` (or the equivalent in your runner) on the training step and gate the deploy step on a `forgelm approvals` check, not on the training step's exit code.
+**Deploying a run that exited 4.** The candidate is awaiting review. Accept exit 4 as shown above, then verify the recorded approval and published model for that run before deploying it.
 :::
 
 :::warn

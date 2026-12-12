@@ -58,7 +58,7 @@ evaluation:
   require_human_approval: true
 ```
 
-O tek flag, bu config'i tüketen her koşum için kapıyı açmaya yeter. Kapı eval başarılı olduktan sonra ateşlenir (yani başarısız bir eval yine 3 / `EXIT_EVAL_FAILURE` ile çıkar ve onay aşamasına asla ulaşmaz).
+Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3, kullanılabilir değerlendirme kanıtı yoksa koşum kod 2 ile durur.
 
 ## 2. Trainer'ın CI runner'ını yapılandır
 
@@ -71,20 +71,19 @@ env:
   FORGELM_AUDIT_SECRET: ${{ secrets.FORGELM_AUDIT_SECRET }}
 steps:
   - id: train
-    run: forgelm --config run.yaml
-    continue-on-error: true     # exit 4 bir duraklamadır, başarısızlık değil
-  - if: ${{ steps.train.outcome == 'success' || steps.train.outcome == 'failure' }}
+    shell: bash
     run: |
-      # `outcome` exit 0 (success) VE exit 4 (pause) durumlarını
-      # birlikte kapsar; `continue-on-error: true` non-zero'yu
-      # downstream bir `if:` için "failure" outcome'una toplar.
-      # Sonraki approvals-keşif adımı, audit log'da bu run_id'ye
-      # bağlı `human_approval.required` event'i arayarak ikisini
-      # ayırt eder.
-      echo "::notice::Eğitim adımı bitti — bekleyen onay kontrol ediliyor"
+      code=0
+      forgelm --config run.yaml || code=$?
+      printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then
+        exit "$code"
+      fi
+  - if: ${{ steps.train.outputs.exit_code == '4' }}
+    run: echo "::notice::Run paused awaiting human approval"
 ```
 
-`continue-on-error` adımı kilit unsurdur: workflow'un build'i başarısız kılmadan exit 4'ü kaydetmesini sağlar. Sonraki bir kapı-keşif adımı (veya downstream cron) `forgelm approvals --pending` çağırarak koşumu bulur; audit chain run'ın paused / succeeded / failed olduğunu söyleyen tek doğruluk kaynağıdır (GitHub Actions'ın `steps.<id>.exit_code` alanı belgelenmiş bir context değildir, doğrudan ona güvenmeyin — audit zincirini okuyun).
+Eğitim adımı gerçek çıkış kodunu `steps.train.outputs.exit_code` alanına yazar. CI yalnızca 0 ve 4'ü kabul eder. Yayımlama adımı 0 kodunu veya bu koşuma ait kaydedilmiş onayı ve yayımlanmış modeli doğrulamalıdır.
 
 ## 3. Reviewer'a haber ver
 
@@ -95,9 +94,10 @@ steps:
 **Keşif (pull).** Zamanlanmış bir CI job'ı:
 
 ```bash
-forgelm approvals --pending --output-dir ./outputs --output-format json \
-  | jq -r '.pending[] | select(.age | test("^[0-9]+d")) | .run_id' \
-  | xargs -I {} echo "::warning::{} 24h+ pending"
+set -euo pipefail
+forgelm approvals --pending --output-dir ./outputs --output-format json |
+  jq -r '.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400) |
+         "::warning::\(.run_id) pending >24h"'
 ```
 
 İkisini birden kullan: webhook kapı açıldığı anı yakalar; polling check kaçırılmış bir bildirimi yakalar.
@@ -173,16 +173,19 @@ Yazdırılan herhangi bir satır ihlaldir. Temiz bir koşumda hiçbir şey yazd�
 
 ## 7. Timeout politikası
 
-ForgeLM bugün kapıda otomatik timeout zorunlu kılmaz (Phase 9 kapıyı ship eder; Phase 9.5 / v0.6.0+ auto-fail timer'ını ekler). Bugün CI kuran operatörler, stale kalan bekleyen koşumlar için alarm vermek üzere §3'teki polling desenini kullanmalı:
+Onay zaman aşımı operatör politikasına bağlıdır. Aşağıdaki zamanlanmış kontrol, 24 saati aşan bekleyen onaylar için uyarı verir.
 
 ```bash
 # CI cron — herhangi bir onay 24h+ pending ise eskalasyon.
-stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json \
-        | jq '[.pending[] | select(.age | test("^[0-9]+d"))] | length')
-[ "$stale" -gt 0 ] && page-oncall "ForgeLM onayları gecikti: $stale"
+set -euo pipefail
+stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json |
+        jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length')
+if [ "$stale" -gt 0 ]; then
+    printf '::warning::ForgeLM approvals overdue: %s\n' "$stale"
+fi
 ```
 
-Auto-fail timer ship olduğunda, `human_approval.timeout` event'ı yayacak ve exit 4 → 1 geçişi yapacak; o zamana kadar polling deseni sözleşmedir.
+Yaşı hesaplanamayan kayıtlar `null` döndürür. Gelecek zaman damgaları saat farkı nedeniyle negatif yaş üretebilir. Bu örnek yalnızca yaşı 86.400 saniyeyi aşan sayısal kayıtları sayar.
 
 ## 8. Kapının kanıtını doğrulama
 
@@ -207,7 +210,7 @@ jq -rs '
 ## Sık hatalar
 
 :::warn
-**Exit 4'ü başarısızlık olarak ele almak.** Bu kontrollü bir duraklamadır. CI eğitim adımında `continue-on-error: true` (veya runner'ınızdaki eşdeğeri) kullanmalı ve deploy adımını eğitim adımının exit kodu yerine bir `forgelm approvals` check'iyle gate'lemelidir.
+**4 koduyla biten koşumu yayımlamak.** Bu kod, adayın inceleme beklediğini bildirir. CI tarifindeki gibi 4'ü kabul edin ve dağıtımdan önce bu koşumun onayını ve yayımlanmış modelini doğrulayın.
 :::
 
 :::warn
