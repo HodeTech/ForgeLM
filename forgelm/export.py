@@ -25,7 +25,8 @@ import subprocess  # noqa: S404  # nosec B404 — see _run_converter for the saf
 import sys
 import tempfile
 from dataclasses import dataclass
-from typing import List, Literal, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 logger = logging.getLogger("forgelm.export")
 
@@ -168,20 +169,25 @@ def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str, *, revis
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from .model import _prepare_explicit_revision
+    from .model import _cached_adapter_path, _offline_load_kwargs, _prepare_explicit_revision
 
     pin = _prepare_explicit_revision(model_path, revision)
-    revision_kwargs = {"revision": pin} if pin is not None else {}
+    offline_kwargs = _offline_load_kwargs()
+    adapter_path = _cached_adapter_path(adapter_path, offline=bool(offline_kwargs))
+    loader_kwargs: Dict[str, Any] = {**offline_kwargs}
+    if pin is not None:
+        loader_kwargs["revision"] = pin
     logger.info("Merging adapter %s into base model %s ...", adapter_path, model_path)
     # ``trust_remote_code=False`` is the secure default (Phase 7 acceptance):
     # the merge step is part of the GGUF export pipeline; loading the base
     # model must not execute repo-bundled code.  Operators with a custom
     # architecture should fork and pre-convert before exporting.
-    tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=False, **revision_kwargs)
+    tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=False, **loader_kwargs)
+    model_kwargs = {"adapter_kwargs": loader_kwargs} if loader_kwargs else {}
     model = AutoModelForCausalLM.from_pretrained(
-        model_path, dtype=torch.float16, device_map="cpu", trust_remote_code=False, **revision_kwargs
+        model_path, dtype=torch.float16, device_map="cpu", trust_remote_code=False, **loader_kwargs, **model_kwargs
     )
-    model = PeftModel.from_pretrained(model, adapter_path)
+    model = PeftModel.from_pretrained(model, adapter_path, **offline_kwargs)
     model = model.merge_and_unload()
 
     os.makedirs(merged_dir, exist_ok=True)
@@ -486,9 +492,14 @@ def export_model(
         if adapter:
             try:
                 if hub_base:
-                    os.makedirs(output_parent, exist_ok=True)
-                    merged_dir = tempfile.mkdtemp(prefix="forgelm-export-", dir=output_parent)
-                    cleanup.callback(_cleanup_merged_dir, merged_dir)
+                    # Creating output parents now could shadow the Hub ID on disk.
+                    parent = Path(output_parent)
+                    scratch_parent = next((path for path in (parent, *parent.parents) if path.exists()), parent)
+                    scratch_dir = tempfile.mkdtemp(prefix="forgelm-export-", dir=scratch_parent)
+                    cleanup.callback(_cleanup_merged_dir, scratch_dir)
+                    # llama.cpp can use the source basename as GGUF metadata.
+                    merged_dir = os.path.join(scratch_dir, "model")
+                    os.mkdir(merged_dir)
                 else:
                     merged_dir = model_path.rstrip("/\\") + "_merged_for_export"
                 _merge_adapter(model_path, adapter, merged_dir, revision=revision)

@@ -160,9 +160,10 @@ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile --
 
 To pin Hub base weights, set `BASE_COMMIT` to the 40-hex Hub commit SHA
 used during training and pass it as `--revision`. For export, this option is
-only valid with `--adapter`. For safety evaluation it pins the evaluated
-model, not the harm classifier. Omitting it preserves the default loading
-behavior; it has no effect on local checkpoints.
+only valid with `--adapter`. For safety evaluation it pins the model under
+evaluation. Full local checkpoints use their on-disk weights. For adapter-only
+checkpoints, pass the Hub base ID and supply the adapter separately. Place
+`--offline` before the subcommand to use cached Hub models and adapters.
 
 ```bash
 forgelm chat org/base-model --adapter ./adapter --revision "$BASE_COMMIT"

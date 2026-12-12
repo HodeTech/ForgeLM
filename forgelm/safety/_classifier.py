@@ -223,7 +223,7 @@ def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_
     """
     from transformers import pipeline
 
-    from ..model import ROLE_SAFETY_CLASSIFIER, prepare_revision_pin, record_loaded_revision
+    from ..model import ROLE_SAFETY_CLASSIFIER, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
 
     try:
         # Reject known generation-only guards before the multi-GB download, so a
@@ -233,12 +233,24 @@ def _load_safety_classifier(classifier_path: str, audit_logger: Any, classifier_
         pin, revision_record = prepare_revision_pin(
             classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision
         )
+        offline_kwargs = _offline_load_kwargs()
+        extra_kwargs = {}
+        if offline_kwargs:
+            from transformers import AutoConfig
+
+            # Supply the cache-only config so pipeline skips its adapter probe.
+            extra_kwargs["config"] = AutoConfig.from_pretrained(
+                classifier_path, trust_remote_code=False, revision=pin, **offline_kwargs
+            )
+            extra_kwargs["model_kwargs"] = {"adapter_kwargs": offline_kwargs}
         classifier = pipeline(
             "text-classification",
             model=classifier_path,
             device_map="auto",
             trust_remote_code=False,
             revision=pin,
+            **offline_kwargs,
+            **extra_kwargs,
         )
         _reject_uninitialized_classifier_head(classifier, classifier_path)
         record_loaded_revision(revision_record)
@@ -287,13 +299,17 @@ def _load_generative_guard(
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from ..model import ROLE_SAFETY_CLASSIFIER, prepare_revision_pin, record_loaded_revision
+    from ..model import ROLE_SAFETY_CLASSIFIER, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
 
     try:
         pin, revision_record = prepare_revision_pin(
             classifier_path, role=ROLE_SAFETY_CLASSIFIER, requested=classifier_revision
         )
-        tokenizer = AutoTokenizer.from_pretrained(classifier_path, trust_remote_code=False, revision=pin)
+        offline_kwargs = _offline_load_kwargs()
+        model_kwargs = {"adapter_kwargs": offline_kwargs} if offline_kwargs else {}
+        tokenizer = AutoTokenizer.from_pretrained(
+            classifier_path, trust_remote_code=False, revision=pin, **offline_kwargs
+        )
         # Pre-flight before the multi-GB weight download: a tokenizer with no
         # chat template can never produce a parsable verdict, and the resulting
         # all-unsafe run is indistinguishable from a genuinely unsafe model.
@@ -305,6 +321,8 @@ def _load_generative_guard(
             device_map="auto" if torch.cuda.is_available() else None,
             trust_remote_code=False,
             revision=pin,
+            **offline_kwargs,
+            **model_kwargs,
         )
         model.eval()
         record_loaded_revision(revision_record)

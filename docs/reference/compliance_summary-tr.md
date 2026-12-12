@@ -157,7 +157,7 @@ dataset-metadata çekimi de atlanır, dolayısıyla `version`, `description` ve
 | `repo_id` | `model.name_or_path` aynen. |
 | `revision_requested` | `model.revision` aynen veya `null`. Çözülen SHA'nın yanında tutulur, böylece `main` veya `v1.0` gibi sembolik bir pin, bir commit yerine geçmek yerine açıkça hareketli bir ref olarak görünür. |
 | `revision_resolved` | Teyit edilmiş 40-hex commit SHA'sı veya `null`. **Buradaki bir değer, o koşumdaki temel-model yüklemesinin ona sabitlendiği anlamına her zaman gelir.** Asla istenen dizenin geri yansıtılması değildir ve asla bağımsız bir Hub sorgusundan gelen bir SHA değildir. |
-| `resolution_source` | `local_path` (diskteki bir dizin — Hub commit'i yok); `resolved` (pin istenmedi, Hub SHA'yı teyit etti); `pinned_resolved` (pin istendi ve teyit edildi); `cache` (SHA yerel commit-adresli HF önbelleğinden okundu); `pinned_unverified` (pin istendi, hiçbir şey teyit etmedi); `unresolved` (hiçbir şey belirlenemedi). |
+| `resolution_source` | `local_path` (diskteki bir dizin — Hub commit'i yok); `resolved` (pin istenmedi, Hub SHA'yı teyit etti); `pinned_resolved` (pin istendi ve teyit edildi); `cache` (SHA yerel commit-adresli HF önbelleğinden okundu); `loaded_verified` (yüklenen modelin depo ve commit bilgileriyle doğrulandı); `pinned_unverified` (pin istendi, hiçbir şey teyit etmedi); `unresolved` (hiçbir şey belirlenemedi). |
 | `revision_pinned` | `revision=` parametresine verilen tam dize. Bir SHA teyit edildiğinde `revision_resolved`'a eşittir; operatör hiçbir şeyin teyit edemediği bir ref'i sabitlediğinde `revision_requested`'a eşittir; yükleme sabitlenmemişse `null`'dur. |
 | `reason` | **Yalnızca** o süreçte hiç temel-model yüklemesi olmadığında bulunur ve bunu sözle belirtir. `forgelm compliance-only` kanonik örnektir: modeli hiç yüklemeden paket yazar ve SHA uydurmak yerine bu neden ile `resolution_source: unresolved` raporlar. |
 
@@ -178,7 +178,7 @@ artefakt bayt düzeyinde kararlıdır:
 | `repo_id` | Yüklemenin adlandırdığı depo. Bir rol benzersiz değildir — iki rol meşru olarak aynı depoyu adlandırabilir (Llama-Guard hem sınıflandırıcı hem judge olarak) ve GRPO ikinci bir ödül modeline karşı yeniden koşturulabilir. |
 | `revision_requested` | Operatörün literali veya `null`. |
 | `revision_resolved` | Teyit edilmiş 40-hex commit SHA'sı veya `null`. **Asla istenen dizenin geri yansıtılması değildir.** |
-| `resolution_source` | `base_model_revision` ile aynı sözlük: `local_path`, `resolved`, `pinned_resolved`, `cache`, `pinned_unverified`, `unresolved`. |
+| `resolution_source` | `base_model_revision` ile aynı sözlük: `local_path`, `resolved`, `pinned_resolved`, `cache`, `loaded_verified`, `pinned_unverified`, `unresolved`. |
 | `revision_pinned` | `revision=` parametresine verilen tam dize; bu **hareketli bir ref olabilir**. |
 
 Hangi config alanı hangi rolü üretir: `model.revision` → `base_model` (bu rol

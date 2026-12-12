@@ -441,6 +441,18 @@ class TestLoadModel:
             assert tokenizer_args.kwargs["revision"] == sha
         assert "revision" not in peft.PeftModel.from_pretrained.call_args.kwargs
 
+    def test_positional_adapter_with_explicit_revision_requires_separate_base(self, tmp_path, monkeypatch):
+        from forgelm.inference import load_model
+
+        (tmp_path / "adapter_config.json").write_text('{"base_model_name_or_path": "org/base"}')
+        transformers = MagicMock()
+        monkeypatch.setitem(sys.modules, "transformers", transformers)
+
+        with pytest.raises(RuntimeError, match="Pass the local PEFT checkpoint separately with --adapter"):
+            load_model(str(tmp_path), revision="a" * 40)
+        transformers.AutoModelForCausalLM.from_pretrained.assert_not_called()
+        transformers.AutoTokenizer.from_pretrained.assert_not_called()
+
     def test_unresolved_symbolic_revision_fails_before_loading(self, monkeypatch):
         from forgelm.inference import load_model
 

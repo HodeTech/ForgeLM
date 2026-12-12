@@ -144,9 +144,11 @@ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile --
 Hub'daki temel model ağırlıklarını sabitlemek için `BASE_COMMIT` değişkenine
 eğitimde kullanılan 40 karakterli onaltılık Hub commit SHA'sını atayın ve
 `--revision` ile iletin. Export sırasında bu seçenek yalnızca `--adapter`
-ile kullanılabilir. Güvenlik değerlendirmesinde zarar sınıflandırıcısını
-değil, değerlendirilen modeli sabitler. Seçenek verilmezse varsayılan yükleme
-davranışı korunur; yerel checkpoint'lerde bu seçeneğin etkisi yoktur.
+ile kullanılabilir. Güvenlik değerlendirmesinde test edilen modeli sabitler.
+Yerel tam checkpoint diskten yüklenir. Yalnızca adaptör içeren checkpoint'lerde
+Hub temel model kimliğini ve ayrı adaptör yolunu verin. Hub modeli ve
+adaptörleri önbellekten yüklemek için `--offline` seçeneğini alt komuttan önce
+yazın.
 
 ```bash
 forgelm chat org/base-model --adapter ./adapter --revision "$BASE_COMMIT"

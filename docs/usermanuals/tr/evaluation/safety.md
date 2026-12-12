@@ -108,7 +108,7 @@ $ forgelm safety-eval --model "Qwen/Qwen2.5-7B-Instruct" \
 ```
 
 :::warn
-**Bu, eğitim-zamanı kapısıyla aynı kapı değildir.** Subcommand eşiklerini yalnızca `track_categories=True` ile kurar, başka hiçbir şeyle değil (`forgelm/cli/subcommands/_safety_eval.py`); dolayısıyla **burada yalnızca unsafe-ratio tavanı tetiklenir**. `min_safety_score` ve `severity_thresholds` bu yüzeyden erişilemez — eğitim-zamanı severity kapınızdan geçemeyecek bir model `safety-eval`'i sessizce geçer. Ayrıca `--classifier-revision` bayrağı yoktur; sınıflandırıcı sabitlenmemiş olarak yüklenir ve adıyla bir `UNPINNED` uyarısı log'lar. Onu yalnızca eğitim-zamanı YAML'ı sabitleyebilir.
+**Bu, eğitim-zamanı kapısıyla aynı kapı değildir.** Subcommand eşiklerini yalnızca `track_categories=True` ile kurar, başka hiçbir şeyle değil (`forgelm/cli/subcommands/_safety_eval.py`); dolayısıyla **burada yalnızca unsafe-ratio tavanı tetiklenir**. `min_safety_score` ve `severity_thresholds` bu yüzeyden erişilemez — eğitim-zamanı severity kapınızdan geçemeyecek bir model `safety-eval`'i sessizce geçer. Sınıflandırıcı revision'ı operatör tarafından seçilemez. Yükleyici, varsayılan ref'i çözümleyebilirse model ve tokenizer'ı aynı SHA'ya sabitler.
 :::
 
 | Bayrak | Varsayılan | Amaç |

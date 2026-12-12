@@ -912,3 +912,53 @@ class TestRoleConstantsHaveOneHome:
             model_mod.ROLE_GRPO_REWARD_MODEL,
         ]
         assert len(set(roles)) == len(roles)
+
+
+def test_uppercase_sha_resolves_real_offline_snapshot(tmp_path, monkeypatch):
+    from huggingface_hub import constants
+
+    from forgelm.model import ROLE_BASE_MODEL, prepare_revision_pin
+
+    sha = "ab" * 20
+    snapshot = tmp_path / "models--org--base" / "snapshots" / sha
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").write_text("{}")
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path))
+    query = MagicMock()
+    monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+
+    pin, record = prepare_revision_pin("org/base", role=ROLE_BASE_MODEL, requested=sha.upper(), offline=True)
+
+    assert pin == record["revision_pinned"] == record["revision_resolved"] == sha
+    assert record["revision_requested"] == sha.upper()
+    assert record["resolution_source"] == "cache"
+    query.assert_not_called()
+
+
+@pytest.mark.parametrize("generative", [False, True])
+def test_offline_classifier_preserves_cache_only_model_and_tokenizer_loads(monkeypatch, generative):
+    from forgelm.safety import _classifier
+
+    transformers = MagicMock()
+    torch_mock = MagicMock()
+    torch_mock.cuda.is_available.return_value = False
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: SHA)
+    query = MagicMock()
+    monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+    with patch.dict("sys.modules", {"transformers": transformers, "torch": torch_mock}):
+        if generative:
+            _classifier._load_generative_guard("org/guard", None)
+        else:
+            _classifier._load_safety_classifier("org/guard", None)
+
+    query.assert_not_called()
+    if generative:
+        for loader in (transformers.AutoModelForCausalLM, transformers.AutoTokenizer):
+            assert loader.from_pretrained.call_args.kwargs["local_files_only"] is True
+            assert loader.from_pretrained.call_args.kwargs["revision"] == SHA
+    else:
+        assert transformers.AutoConfig.from_pretrained.call_args.kwargs["local_files_only"] is True
+        kwargs = transformers.pipeline.call_args.kwargs
+        assert kwargs["local_files_only"] is True and kwargs["revision"] == SHA
+        assert kwargs["model_kwargs"]["adapter_kwargs"]["local_files_only"] is True

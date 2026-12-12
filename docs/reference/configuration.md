@@ -585,13 +585,11 @@ auto-revert gate loaded off a moving default branch regardless. The
 training-loop gate now honours it and records the resolved commit under
 `model_lineage.component_revisions`.
 
-One scope limit remains for classifiers. Standalone `forgelm safety-eval` takes no `--config`
-and has no `--classifier-revision` flag, so its classifier load is unpinned and
-logs an UNPINNED warning naming the repo. A safety verdict produced by that
-subcommand is not pinned evidence; one produced by the training-time gate is.
-This is unchanged by the `--max-safety-regression` flag, which exposes the
-unsafe-ratio ceiling only; neither `--config` nor `--classifier-revision` was
-added and neither is planned.
+Standalone `forgelm safety-eval --revision` pins the evaluated model. The
+operator cannot select a classifier revision on this command. The classifier
+loader uses the same SHA for its model and tokenizer when it can resolve the
+default ref. It otherwise loads unpinned. Standalone evaluation does not
+produce a training manifest.
 
 When resolution succeeds, the same confirmed commit SHA is passed to the model
 and its tokenizer or processor. If resolution fails in Transformers training,
@@ -626,8 +624,8 @@ two runs of identical YAML can promote and block the same model.
 ### What counts as a pin
 
 A **40-hex commit SHA** is the only value that actually pins. Upper- and
-lower-case are both accepted and the value is stored verbatim — ForgeLM never
-normalises or case-folds it.
+lower-case are both accepted. `revision_requested` preserves the original
+spelling. ForgeLM uses lowercase for Hub and cache lookups and loader calls.
 
 A **branch, tag, or ref** (`main`, `v1.0`, `refs/pr/7`) is accepted, but it is
 not a pin: upstream can repoint it at any time, so two runs of the same YAML can
@@ -667,8 +665,8 @@ to what it resolved. What reaches `revision=` is:
 1. A confirmed 40-hex commit SHA, when one could be resolved — including when
    the configured value was a branch or tag, in which case the load is pinned to
    the specific commit that ref pointed at.
-2. Otherwise the configured value verbatim. An explicit commit SHA remains
-   usable; callers that require a commit reject an unresolved symbolic ref.
+2. Otherwise the lowercase full SHA or the configured symbolic ref. Callers
+   that require a commit reject an unresolved symbolic ref.
 3. Otherwise nothing — the historical unpinned behaviour, unchanged.
 
 The resolver itself is best-effort; callers that require a commit can reject
@@ -749,9 +747,7 @@ registers no provenance and no `fit_check` entry ever appears.
   stages the repo's default branch. A pinned run on the disconnected host will
   then miss its snapshot.
 - Merge-source models (`merge.models[]`) cannot be pinned.
-- `forgelm safety-eval` takes no `--config` and has no `--classifier-revision`
-  flag, so its classifier load is unpinned regardless of
-  `evaluation.safety.classifier_revision` and logs an UNPINNED warning naming
-  the repo. Only the training-time safety gate honours that field.
+- Standalone `forgelm safety-eval` has no classifier revision selector.
+  The training-time safety gate honours `evaluation.safety.classifier_revision`.
 - The `fit_check` role is reserved but never emitted — the VRAM probe is pinned
   by `model.revision` yet registers no provenance.

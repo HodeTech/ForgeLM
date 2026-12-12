@@ -156,7 +156,7 @@ offline mode the dataset-metadata fetch is skipped too, so `version`,
 | `repo_id` | `model.name_or_path` verbatim. |
 | `revision_requested` | `model.revision` verbatim, or `null`. Kept beside the resolved SHA so a symbolic pin such as `main` or `v1.0` shows plainly as a moving ref rather than passing for a commit. |
 | `revision_resolved` | A confirmed 40-hex commit SHA, or `null`. **A value here always means the base-model load in that run was pinned to it.** It is never the requested string echoed back, and never a SHA from an independent Hub query. |
-| `resolution_source` | `local_path` (a directory on disk — no Hub commit exists); `resolved` (no pin asked for, the Hub confirmed the SHA); `pinned_resolved` (pin asked for and confirmed); `cache` (SHA read from the local commit-addressed HF cache); `pinned_unverified` (pin asked for, nothing confirmed it); `unresolved` (nothing determined). |
+| `resolution_source` | `local_path` (a directory on disk — no Hub commit exists); `resolved` (no pin asked for, the Hub confirmed the SHA); `pinned_resolved` (pin asked for and confirmed); `cache` (SHA read from the local commit-addressed HF cache); `loaded_verified` (repo and commit verified against loaded model metadata); `pinned_unverified` (pin asked for, nothing confirmed it); `unresolved` (nothing determined). |
 | `revision_pinned` | The exact string handed to `revision=`. Equals `revision_resolved` when a SHA was confirmed; equals `revision_requested` when the operator pinned a ref nothing could confirm; `null` when the load was unpinned. |
 | `reason` | Present **only** when no base-model load happened in that process at all, stating so in words. `forgelm compliance-only` is the canonical case: it writes a bundle without ever loading the model and reports `resolution_source: unresolved` with this reason rather than inventing a SHA. |
 
@@ -177,7 +177,7 @@ models in a different order:
 | `repo_id` | The repo the load named. A role is not unique — two roles may legitimately name the same repo (Llama-Guard as both classifier and judge), and GRPO may be re-run against a second reward model. |
 | `revision_requested` | The operator's literal, or `null`. |
 | `revision_resolved` | A confirmed 40-hex commit SHA, or `null`. **Never the requested string echoed back.** |
-| `resolution_source` | Same vocabulary as `base_model_revision`: `local_path`, `resolved`, `pinned_resolved`, `cache`, `pinned_unverified`, `unresolved`. |
+| `resolution_source` | Same vocabulary as `base_model_revision`: `local_path`, `resolved`, `pinned_resolved`, `cache`, `loaded_verified`, `pinned_unverified`, `unresolved`. |
 | `revision_pinned` | The exact string handed to `revision=`, which **may be a moving ref**. |
 
 Which config field produces which role: `model.revision` → `base_model` (which

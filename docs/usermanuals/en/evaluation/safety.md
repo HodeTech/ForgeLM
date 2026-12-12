@@ -108,7 +108,7 @@ $ forgelm safety-eval --model "Qwen/Qwen2.5-7B-Instruct" \
 ```
 
 :::warn
-**This is not the same gate as the training-time one.** The subcommand constructs its thresholds with `track_categories=True` and nothing else (`forgelm/cli/subcommands/_safety_eval.py`), so **only the unsafe-ratio ceiling ever fires here**. `min_safety_score` and `severity_thresholds` are unreachable from this surface — a model that would fail your training-time severity gate passes `safety-eval` silently. There is also no `--classifier-revision` flag, so the classifier loads unpinned and logs an `UNPINNED` warning by name; only training-time YAML can pin it.
+**This is not the same gate as the training-time one.** The subcommand constructs its thresholds with `track_categories=True` and nothing else (`forgelm/cli/subcommands/_safety_eval.py`), so **only the unsafe-ratio ceiling ever fires here**. `min_safety_score` and `severity_thresholds` are unreachable from this surface — a model that would fail your training-time severity gate passes `safety-eval` silently. The operator cannot select the classifier revision here. The classifier loader pins its model and tokenizer to the same SHA when it can resolve the default ref.
 :::
 
 | Flag | Default | Purpose |

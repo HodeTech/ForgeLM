@@ -2,7 +2,8 @@
 
 import json
 import os
-from unittest.mock import patch
+import sys
+from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
@@ -290,3 +291,54 @@ class TestPostTrainingRevisionFlags:
                 main()
         assert exc.value.code == 2  # argparse rejection before dispatch
         assert "contains whitespace" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["chat", "export"])
+def test_standalone_revision_offline_uses_only_cached_inputs(command, tmp_path, monkeypatch):
+    from forgelm.model import _HF_OFFLINE_ENV_VARS
+
+    for var in _HF_OFFLINE_ENV_VARS:
+        monkeypatch.setenv(var, "0")
+    sha = "a" * 40
+    adapter_dir = tmp_path / "cached-adapter"
+    adapter_dir.mkdir()
+    query = MagicMock()
+    cached = MagicMock(return_value=sha)
+    snapshot = MagicMock(return_value=str(adapter_dir))
+    monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+    monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", cached)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
+    transformers = MagicMock()
+    peft = MagicMock()
+    torch = MagicMock()
+    torch.cuda.is_available.return_value = False
+    output = tmp_path / "out.gguf"
+
+    def convert(*args):
+        output.write_bytes(b"GGUF")
+
+    monkeypatch.setattr("forgelm.export._find_converter_script", lambda: "convert_hf_to_gguf.py")
+    monkeypatch.setattr("forgelm.export._run_converter", convert)
+    monkeypatch.setattr("forgelm.chat.ChatSession.run", lambda self: None)
+    args = ["forgelm", "--offline", command, "org/base", "--revision", "release-tag", "--adapter", "org/adapter"]
+    if command == "export":
+        args.extend(["--output", str(output), "--quant", "q8_0"])
+
+    monkeypatch.setattr(sys, "argv", args)
+    with patch.dict(sys.modules, {"transformers": transformers, "peft": peft, "torch": torch}):
+        with pytest.raises(SystemExit) as exc:
+            main()
+
+    assert exc.value.code == EXIT_SUCCESS
+    assert all(os.environ[var] == "1" for var in _HF_OFFLINE_ENV_VARS)
+    query.assert_not_called()
+    cached.assert_called_once_with("org/base", "release-tag")
+    snapshot.assert_called_once_with("org/adapter", local_files_only=True)
+    for loader in (transformers.AutoTokenizer, transformers.AutoModelForCausalLM):
+        assert loader.from_pretrained.call_args.kwargs["local_files_only"] is True
+        assert loader.from_pretrained.call_args.kwargs["revision"] == sha
+    model_kwargs = transformers.AutoModelForCausalLM.from_pretrained.call_args.kwargs
+    assert model_kwargs["adapter_kwargs"]["local_files_only"] is True
+    adapter_load = peft.PeftModel.from_pretrained.call_args
+    assert adapter_load.args[1] == str(adapter_dir)
+    assert adapter_load.kwargs == {"local_files_only": True}

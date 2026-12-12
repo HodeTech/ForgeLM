@@ -93,6 +93,30 @@ def _hf_offline_mode() -> bool:
     return any(os.environ.get(var, "").strip().lower() not in _FALSEY_ENV_VALUES for var in _HF_OFFLINE_ENV_VARS)
 
 
+def _offline_load_kwargs() -> Dict[str, bool]:
+    """Pass cache-only behavior explicitly when HF was imported before CLI setup."""
+    return {"local_files_only": True} if _hf_offline_mode() else {}
+
+
+def _cached_adapter_path(path: str, *, offline: bool) -> str:
+    """Resolve cached adapter files locally before PEFT can probe the Hub."""
+    if not offline:
+        return path
+    if os.path.isdir(path):
+        return os.path.abspath(path)
+    from huggingface_hub import snapshot_download
+
+    # Some PEFT versions probe file_exists() even with local_files_only.
+    return snapshot_download(path, local_files_only=True)
+
+
+def _normalize_model_revision(revision: Optional[str]) -> Optional[str]:
+    """Canonicalize full Hub commit IDs while leaving symbolic refs untouched."""
+    if revision and len(revision) == 40 and all(char in "0123456789abcdefABCDEF" for char in revision):
+        return revision.lower()
+    return revision
+
+
 def prepare_revision_pin(
     repo_id: str,
     *,
@@ -111,8 +135,8 @@ def prepare_revision_pin(
     used it.
 
     ``pin`` is the resolved 40-hex commit SHA when one could be confirmed,
-    otherwise the operator's ``requested`` literal verbatim (so an explicit
-    pin is always honoured by the load even when nothing could confirm it),
+    otherwise the requested revision (full commit SHAs use lowercase for Hub
+    cache lookup),
     otherwise ``None`` (today's unpinned behaviour, unchanged).
 
     ``record`` is :func:`forgelm.compliance.resolve_model_revision`'s dict plus
@@ -137,7 +161,7 @@ def prepare_revision_pin(
     record["role"] = role
 
     resolved = record.get("revision_resolved")
-    pin = resolved if resolved else requested
+    pin = resolved or _normalize_model_revision(requested)
     record["revision_pinned"] = pin
 
     source = record.get("resolution_source")
@@ -269,13 +293,14 @@ class _RevisionPinError(RuntimeError):
     """A model load cannot guarantee the requested Hub revision."""
 
 
-def _require_revision_sha(pin: str) -> None:
+def _require_revision_sha(pin: str) -> str:
     """Reject a moving ref when the caller needs all loads at one immutable commit."""
     if len(pin) != 40 or any(char not in "0123456789abcdefABCDEF" for char in pin):
         raise _RevisionPinError(
             f"Hub revision {pin!r} could not be resolved to a commit SHA. "
             "Use the original 40-hex commit SHA or make the requested ref available in the Hub cache."
         )
+    return pin.lower()
 
 
 def _unsloth_pin_kwargs(loader: Any, pin: Optional[str]) -> Dict[str, Any]:
@@ -287,8 +312,7 @@ def _unsloth_pin_kwargs(loader: Any, pin: Optional[str]) -> Dict[str, Any]:
             "The installed Unsloth loader cannot pin a base model: it must expose both 'revision' and "
             "'use_exact_model_name'. Upgrade Unsloth or use the transformers backend."
         )
-    _require_revision_sha(pin)
-    return {"revision": pin, "use_exact_model_name": True}
+    return {"revision": _require_revision_sha(pin), "use_exact_model_name": True}
 
 
 def _verify_unsloth_pin(model: Any, repo_id: str, pin: Optional[str]) -> None:
@@ -313,12 +337,17 @@ def _verify_unsloth_pin(model: Any, repo_id: str, pin: Optional[str]) -> None:
 
 def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optional[str]:
     """Resolve an opt-in post-training Hub revision without querying for unset or local inputs."""
-    if revision is None or os.path.isdir(repo_id):
+    if revision is None:
+        return None
+    if os.path.isdir(repo_id):
+        if os.path.isfile(os.path.join(repo_id, "adapter_config.json")):
+            raise _RevisionPinError(
+                "A Hub revision requires the base model ID as the model argument. "
+                "Pass the local PEFT checkpoint separately with --adapter (adapter= in Python)."
+            )
         return None
     pin, _ = prepare_revision_pin(repo_id, role=ROLE_BASE_MODEL, requested=revision)
-    if pin is not None:
-        _require_revision_sha(pin)
-    return pin
+    return _require_revision_sha(pin) if pin is not None else None
 
 
 def _reject_unsloth_unsupported_overrides(config: Any) -> None:
@@ -377,6 +406,8 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
             # Fail before doing a metadata lookup or loading weights.
             pin = requested
     pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
+    if getattr(config.model, "offline", False) or _hf_offline_mode():
+        pin_kwargs["local_files_only"] = True
 
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=config.model.name_or_path,
@@ -391,9 +422,6 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
         **pin_kwargs,
     )
     _verify_unsloth_pin(model, repo_id, pin)
-    if record:
-        # After the load, never before — see record_loaded_revision.
-        record_loaded_revision(record)
 
     use_dora, use_rslora, peft_method = _resolve_peft_flags(config)
     if peft_method == "pissa":
@@ -422,6 +450,16 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
         use_rslora=use_rslora,
         use_dora=use_dora,
     )
+    if record:
+        if not record["revision_resolved"]:
+            from .compliance import MODEL_REVISION_LOADED_VERIFIED
+
+            record["revision_resolved"] = pin
+            record["resolution_source"] = MODEL_REVISION_LOADED_VERIFIED
+        record_loaded_revision(record)
+    else:
+        # A successful unpinned reload supersedes the previous claim for this model.
+        _RESOLVED_MODEL_REVISIONS.pop((ROLE_BASE_MODEL, repo_id), None)
     return model, tokenizer
 
 

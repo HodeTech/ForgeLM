@@ -153,7 +153,7 @@ error (`1`).
 
 ```shell
 $ forgelm chat MODEL_PATH \
-    [--adapter PATH] \
+    [--adapter PATH] [--revision REF] \
     [--system "system prompt"] \
     [--temperature 0.7] [--max-new-tokens 512] [--no-stream] \
     [--load-in-4bit | --load-in-8bit] \
@@ -166,12 +166,14 @@ Slash commands within the REPL: `/reset`, `/save [file]`, `/temperature N`, `/sy
 ## Export: `forgelm export`
 
 ```shell
-$ forgelm export CHECKPOINT_DIR \
+$ forgelm export MODEL_PATH \
     --output PATH.gguf \
     --quant {q2_k,q3_k_m,q4_k_m,q5_k_m,q8_0,f16} \
-    [--adapter PATH] \
+    [--adapter PATH] [--revision REF] \
     [--no-integrity-update]
 ```
+
+The model path accepts a full local checkpoint directory or a Hub base model ID with `--adapter`. Using `--revision` requires `--adapter`.
 
 `--quant` takes a single level per invocation; run `forgelm export` once per level for multiple GGUF outputs. See [GGUF Export](#/deployment/gguf-export).
 

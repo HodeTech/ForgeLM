@@ -20,7 +20,14 @@ All notable changes to ForgeLM are documented here.
   and commit to match the requested repository and resolved SHA before training
   records provenance or inference starts. Without an explicit revision,
   Unsloth training keeps its default repository selection and does not claim
-  a verified pin (#505, TECH-T03-002).
+  a verified pin. Unpinned reloads clear stale base-model provenance and a
+  successfully verified load can supply evidence when the Hub lookup missed
+  (#505, TECH-T03-002).
+- **Revision-aware offline commands use the local cache.** Chat, adapter
+  export, and standalone safety evaluation apply the offline flag before
+  dispatch. Benchmark model-load failures preserve the JSON runtime-error
+  contract, and Hub adapter export uses a stable source basename for GGUF
+  metadata (#505).
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command
   before it. That holds on bash 5.2 only: bash 5.3, the shell on `ubuntu-26.04`, which `ubuntu-latest` now

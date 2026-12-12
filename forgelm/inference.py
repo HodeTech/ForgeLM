@@ -79,9 +79,10 @@ def load_model(
             revision=revision,
         )
 
-    from .model import _prepare_explicit_revision
+    from .model import _cached_adapter_path, _offline_load_kwargs, _prepare_explicit_revision
 
     pin = _prepare_explicit_revision(path, revision)
+    offline_kwargs = _offline_load_kwargs()
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -89,14 +90,19 @@ def load_model(
     logger.info("Loading model for inference: %s", path)
 
     tokenizer_source = _pick_tokenizer_source(path, adapter)
-    tokenizer_kwargs = {"revision": pin} if pin is not None and tokenizer_source == path else {}
+    tokenizer_kwargs: Dict[str, Any] = {**offline_kwargs}
+    if pin is not None and tokenizer_source == path:
+        tokenizer_kwargs["revision"] = pin
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=trust_remote_code, **tokenizer_kwargs)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    model_kwargs: Dict[str, Any] = {"trust_remote_code": trust_remote_code}
+    model_hub_kwargs: Dict[str, Any] = {**offline_kwargs}
     if pin is not None:
-        model_kwargs["revision"] = pin
+        model_hub_kwargs["revision"] = pin
+    model_kwargs: Dict[str, Any] = {"trust_remote_code": trust_remote_code, **model_hub_kwargs}
+    if model_hub_kwargs:
+        model_kwargs["adapter_kwargs"] = model_hub_kwargs
     if device_map is not None:
         model_kwargs["device_map"] = device_map
 
@@ -122,7 +128,8 @@ def load_model(
         logger.info("Loading PEFT adapter from %s, merging into base model.", adapter)
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, adapter)
+        adapter_path = _cached_adapter_path(adapter, offline=bool(offline_kwargs))
+        model = PeftModel.from_pretrained(model, adapter_path, **offline_kwargs)
         model = model.merge_and_unload()
         logger.info("Adapter merged and unloaded.")
 
@@ -157,7 +164,7 @@ def _load_unsloth(
             "unsloth backend requires the 'unsloth' extra. Install with: pip install 'forgelm[unsloth]'"
         ) from e
 
-    from .model import _prepare_explicit_revision, _unsloth_pin_kwargs, _verify_unsloth_pin
+    from .model import _offline_load_kwargs, _prepare_explicit_revision, _unsloth_pin_kwargs, _verify_unsloth_pin
 
     pin = _prepare_explicit_revision(path, revision)
     pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
@@ -173,6 +180,7 @@ def _load_unsloth(
         load_in_8bit=load_in_8bit,
         trust_remote_code=trust_remote_code,
         **pin_kwargs,
+        **_offline_load_kwargs(),
     )
     _verify_unsloth_pin(model, path, pin)
     FastLanguageModel.for_inference(model)

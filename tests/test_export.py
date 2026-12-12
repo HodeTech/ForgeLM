@@ -666,12 +666,13 @@ class TestExportModelAdapter:
         adapter.mkdir()
         query = MagicMock(return_value=sha)
         monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+        monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", query)
 
         staged = []
 
         def fake_run(cmd, **kwargs):
             assert os.path.isdir(cmd[2])
-            assert os.path.dirname(cmd[2]) == str(tmp_path)
+            assert os.path.dirname(os.path.dirname(cmd[2])) == str(tmp_path)
             staged.append(cmd[2])
             output.write_bytes(b"gguf")
             return MagicMock(returncode=0)
@@ -703,6 +704,36 @@ class TestExportModelAdapter:
             query.assert_not_called()
         assert "revision" not in peft.PeftModel.from_pretrained.call_args.kwargs
 
+    def test_hub_staging_keeps_name_and_digest_stable(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("forgelm.export._find_converter_script", lambda: "convert_hf_to_gguf.py")
+        staged = []
+
+        def stage(model_path, adapter_path, merged_dir, *, revision):
+            assert not os.path.isdir(model_path)
+            assert os.path.isdir(merged_dir)
+            staged.append(merged_dir)
+
+        def convert(cmd, *args):
+            # The converter's metadata naming fallback depends on the source basename.
+            metadata = json.dumps({"general.name": os.path.basename(cmd[2])})
+            output = cmd[cmd.index("--outfile") + 1]
+            with open(output, "wb") as handle:
+                handle.write(b"GGUF" + metadata.encode("utf-8"))
+
+        monkeypatch.setattr("forgelm.export._merge_adapter", stage)
+        monkeypatch.setattr("forgelm.export._run_converter", convert)
+        first = export_model("org/base", "first.gguf", adapter="adapter", quant="q8_0")
+        # The output directory would shadow the Hub model if created before the merge.
+        second = export_model("org/base", "org/base/out.gguf", adapter="adapter", quant="q8_0")
+
+        assert first.success and second.success
+        assert staged[0] != staged[1]
+        assert not any(os.path.exists(os.path.dirname(path)) for path in staged)
+        assert first.sha256 == second.sha256
+        assert first.sha256 == hashlib.sha256((tmp_path / "first.gguf").read_bytes()).hexdigest()
+        assert json.loads((tmp_path / "org/base/out.gguf").read_bytes()[4:]) == {"general.name": "model"}
+
     def test_hub_merge_interrupt_cleans_owned_scratch(self, tmp_path, monkeypatch):
         output = tmp_path / "out.gguf"
         converter = MagicMock()
@@ -712,7 +743,7 @@ class TestExportModelAdapter:
         sentinel.write_bytes(b"keep")
 
         def interrupted_merge(model_path, adapter_path, merged_dir, *, revision=None):
-            assert os.path.dirname(merged_dir) == str(tmp_path)
+            assert os.path.dirname(os.path.dirname(merged_dir)) == str(tmp_path)
             assert os.path.isdir(merged_dir)
             raise KeyboardInterrupt
 

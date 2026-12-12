@@ -579,13 +579,11 @@ kapısının arkasındaki zarar sınıflandırıcısı buna bakılmaksızın har
 varsayılan daldan yükleniyordu. Eğitim döngüsü kapısı artık bu alanı uygular ve
 çözülen commit'i `model_lineage.component_revisions` altına kaydeder.
 
-Sınıflandırıcı için bir kapsam sınırı kalır. Bağımsız `forgelm safety-eval` hiçbir `--config`
-almaz ve `--classifier-revision` bayrağı yoktur, dolayısıyla sınıflandırıcı
-yüklemesi sabitlenmemiştir ve depoyu adlandıran bir UNPINNED uyarısı yazar. O
-alt komutun ürettiği bir güvenlik kararı sabitlenmiş kanıt değildir; eğitim
-zamanı kapısının ürettiği kanıttır. `--max-safety-regression` bayrağı bunu
-değiştirmez; o yalnızca güvensiz-oran tavanını açar. Ne `--config` ne de
-`--classifier-revision` eklendi ve ikisi de planlanmıyor.
+Bağımsız `forgelm safety-eval` komutunda `--revision`, değerlendirilen
+modeli sabitler. Sınıflandırıcı için operatörün revision seçebileceği bir
+bayrak yoktur. Sınıflandırıcı yükleyicisi, varsayılan ref çözümlenirse aynı
+SHA'yı model ve tokenizer'a uygular, aksi hâlde sabitlemeden yükler.
+Bağımsız değerlendirme bir eğitim manifesti üretmez.
 
 Çözümleme başarılı olursa aynı commit SHA'sı modele ve tokenizer ya da
 processor'a iletilir. Transformers eğitiminde çözümleme başarısız olursa
@@ -623,8 +621,8 @@ iki koşumunun aynı modeli biri promote edip diğeri bloke etmesi demektir.
 ### Neyin pin sayıldığı
 
 Gerçekten sabitleyen tek değer **40-hex commit SHA**'sıdır. Büyük ve küçük harf
-ikisi de kabul edilir ve değer aynen saklanır — ForgeLM onu asla normalleştirmez
-veya harf katlaması yapmaz.
+kabul edilir. `revision_requested` özgün yazımı korur. ForgeLM Hub
+sorgularında, önbellek aramalarında ve yüklemelerde küçük harfli SHA kullanır.
 
 Bir **branch, tag veya ref** (`main`, `v1.0`, `refs/pr/7`) kabul edilir, ama bir
 pin değildir: upstream onu istediği zaman başka bir yere işaretleyebilir, yani
@@ -664,8 +662,8 @@ yüklemeyi çözdüğü şeye sabitler. `revision=` parametresine ulaşan değer
 1. Çözülebildiyse teyit edilmiş bir 40-hex commit SHA'sı — yapılandırılan değer
    bir branch veya tag olduğunda da geçerlidir; bu durumda yükleme, o ref'in
    işaret ettiği belirli commit'e sabitlenir.
-2. Aksi hâlde yapılandırılan değer aynen. Açık bir commit SHA'sı kullanılabilir;
-   commit gerektiren çağrılar çözümlenemeyen sembolik ref'i reddeder.
+2. Aksi hâlde küçük harfli tam SHA veya yapılandırılan sembolik ref. Commit
+   gerektiren çağrılar çözümlenemeyen sembolik ref'i reddeder.
 3. Aksi halde hiçbir şey — tarihsel sabitlenmemiş davranış, değişmeden.
 
 Çözümleyici hata vermez; commit gerektiren çağrılar çözümlenemeyen sembolik
@@ -753,10 +751,7 @@ görünmez.
   (air-gapped) bir akış deponun varsayılan dalını hazırlar. Bağlantısız ana
   makinedeki sabitlenmiş bir koşum o zaman snapshot'ını bulamaz.
 - Merge kaynak modelleri (`merge.models[]`) sabitlenemez.
-- `forgelm safety-eval` hiçbir `--config` almaz ve `--classifier-revision`
-  bayrağı yoktur, dolayısıyla sınıflandırıcı yüklemesi
-  `evaluation.safety.classifier_revision`'dan bağımsız olarak sabitlenmemiştir
-  ve depoyu adlandıran bir UNPINNED uyarısı yazar. O alanı yalnızca eğitim
-  zamanı güvenlik kapısı uygular.
+- Bağımsız `forgelm safety-eval` sınıflandırıcı revision'ı seçtirmez.
+  `evaluation.safety.classifier_revision` eğitim zamanı güvenlik kapısında uygulanır.
 - `fit_check` rolü ayrılmıştır ama hiçbir zaman yayılmaz — VRAM problaması
   `model.revision` ile sabitlenir, yine de hiçbir provenance kaydetmez.

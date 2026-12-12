@@ -89,7 +89,7 @@ class TestBenchmarkOnlyLoader:
             "Adapter path must be forwarded so PeftModel.from_pretrained merges the saved weights"
         )
 
-    @pytest.mark.parametrize("base_repo", ["org/base", "org/different"])
+    @pytest.mark.parametrize("base_repo", ["org/base", "Org/Base", "org/different"])
     def test_revision_is_scoped_to_configured_base_repo(self, tmp_path, minimal_config, base_repo, caplog):
         from forgelm.cli._no_train_modes import _run_benchmark_only
 
@@ -103,8 +103,9 @@ class TestBenchmarkOnlyLoader:
             _run_benchmark_only(config, str(tmp_path), output_format="json")
 
         assert load_mock.call_args.args == (base_repo,)
-        assert load_mock.call_args.kwargs["revision"] == (sha if base_repo == "org/base" else None)
-        assert ("not benchmark base" in caplog.text) == (base_repo != "org/base")
+        match = base_repo.casefold() == "org/base"
+        assert load_mock.call_args.kwargs["revision"] == (sha if match else None)
+        assert ("not benchmark base" in caplog.text) == (not match)
 
     def test_unresolved_benchmark_revision_returns_runtime_error(self, tmp_path, minimal_config, monkeypatch, capsys):
         from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
@@ -121,6 +122,61 @@ class TestBenchmarkOnlyLoader:
         assert payload["success"] is False
         assert "could not be resolved to a commit SHA" in payload["error"]
         bench.assert_not_called()
+
+    @pytest.mark.parametrize("revision", ["moving-tag", "a" * 40])
+    def test_offline_missing_revision_has_cli_runtime_envelope(
+        self, tmp_path, minimal_config, monkeypatch, capsys, revision
+    ):
+        import os
+        import sys
+
+        import yaml
+
+        from forgelm.cli import main
+        from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
+        from forgelm.model import _HF_OFFLINE_ENV_VARS
+
+        cfg = _bench_config(minimal_config, tmp_path, model={"name_or_path": "org/base", "revision": revision})
+        cfg_path = tmp_path / "config.yaml"
+        cfg_path.write_text(yaml.safe_dump(cfg.model_dump(mode="json")))
+        transformers = MagicMock()
+        transformers.AutoTokenizer.from_pretrained.side_effect = OSError("Requested snapshot is absent from the cache")
+        monkeypatch.setitem(sys.modules, "transformers", transformers)
+        monkeypatch.setitem(sys.modules, "torch", MagicMock())
+        monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: None)
+        query = MagicMock()
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", query)
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "forgelm",
+                "--config",
+                str(cfg_path),
+                "--benchmark-only",
+                "org/base",
+                "--offline",
+                "--output-format",
+                "json",
+            ],
+        )
+        for var in _HF_OFFLINE_ENV_VARS:
+            monkeypatch.setenv(var, "0")
+        assert all(os.environ[var] == "0" for var in _HF_OFFLINE_ENV_VARS)
+        with pytest.raises(SystemExit) as exc:
+            main()
+
+        assert exc.value.code == EXIT_TRAINING_ERROR
+        out = capsys.readouterr()
+        payload = json.loads(out.out)
+        assert payload["success"] is False
+        assert payload["model_path"] == "org/base"
+        assert "cache" in payload["error"]
+        assert "Traceback" not in out.err
+        query.assert_not_called()
+        if len(revision) == 40:
+            assert transformers.AutoTokenizer.from_pretrained.call_args.kwargs["local_files_only"] is True
+        else:
+            transformers.AutoTokenizer.from_pretrained.assert_not_called()
 
     def test_peft_checkpoint_without_base_model_fails_loudly(self, tmp_path, minimal_config):
         """If adapter_config.json lacks ``base_model_name_or_path`` we cannot

@@ -46,8 +46,8 @@ def _resolve_benchmark_load_target(model_path: str) -> Tuple[str, Optional[str]]
         logger.error("Failed to read PEFT adapter_config.json at %s: %s", adapter_cfg_path, e)
         sys.exit(EXIT_CONFIG_ERROR)
 
-    base_path = adapter_meta.get("base_model_name_or_path")
-    if not base_path:
+    base_path = adapter_meta.get("base_model_name_or_path") if isinstance(adapter_meta, dict) else None
+    if not isinstance(base_path, str) or not base_path.strip():
         logger.error(
             "PEFT checkpoint at %s is missing 'base_model_name_or_path' in adapter_config.json — "
             "cannot reconstruct the base model + adapter combination.",
@@ -62,7 +62,6 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
     """Run benchmark evaluation on an existing model without training."""
     from ..benchmark import run_benchmark
     from ..inference import load_model
-    from ..model import _RevisionPinError
 
     eval_cfg = config.evaluation
     if not eval_cfg or not eval_cfg.benchmark or not eval_cfg.benchmark.tasks:
@@ -80,7 +79,13 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
         logger.info("Loading model from %s for benchmark evaluation...", base_path)
 
     revision = config.model.revision
-    if revision is not None and base_path != config.model.name_or_path:
+    configured_base = config.model.name_or_path
+    same_base = base_path == configured_base or (
+        not os.path.isdir(base_path)
+        and not os.path.isdir(configured_base)
+        and base_path.casefold() == configured_base.casefold()
+    )
+    if revision is not None and not same_base:
         if not os.path.isdir(base_path):
             logger.warning(
                 "model.revision applies to %r, not benchmark base %r. "
@@ -99,8 +104,8 @@ def _run_benchmark_only(config: ForgeConfig, model_path: str, output_format: str
             trust_remote_code=config.model.trust_remote_code,
             revision=revision,
         )
-    except _RevisionPinError as exc:
-        logger.error("Cannot pin benchmark base model: %s", exc)
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.error("Cannot load benchmark base model: %s", exc)
         if output_format == "json":
             print(dumps_strict({"success": False, "model_path": model_path, "error": str(exc)}, indent=2))
         sys.exit(EXIT_TRAINING_ERROR)

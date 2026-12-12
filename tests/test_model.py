@@ -863,6 +863,72 @@ class TestUnslothRevisionSupport:
                 _Loader.get_peft_model.assert_not_called()
         assert captured == {"revision": SHA_A, "use_exact_model_name": True}
 
+    def test_unpinned_reload_replaces_stale_evidence_in_manifest_and_model_card(self, monkeypatch):
+        from forgelm.compliance import generate_training_manifest
+        from forgelm.model_card import _base_model_revision_arg
+
+        _stub_resolver(monkeypatch, revision_resolved=SHA_A, resolution_source="pinned_resolved")
+        repo = "org/model"
+        payload = {"name_or_path": repo, "backend": "unsloth"}
+        pinned = _cfg(model={**payload, "revision": SHA_A})
+        unpinned = _cfg(model=payload)
+
+        class _Loader:
+            @staticmethod
+            def from_pretrained(model_name, revision=None, use_exact_model_name=False, **kwargs):
+                config = SimpleNamespace(name_or_path=repo if revision else "org/mirror", _commit_hash=revision)
+                return SimpleNamespace(config=config), MagicMock()
+
+            get_peft_model = staticmethod(lambda model, **kwargs: model)
+
+        other_role = model_mod.ROLE_SAFETY_CLASSIFIER
+        model_mod.record_loaded_revision({"role": other_role, "repo_id": repo, "revision_resolved": SHA_A})
+        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
+            model_mod.get_model_and_tokenizer(pinned)
+            assert (
+                generate_training_manifest(pinned, {})["model_lineage"]["base_model_revision"]["revision_resolved"]
+                == SHA_A
+            )
+            assert _base_model_revision_arg(pinned) == f', revision="{SHA_A}"'
+            model_mod.get_model_and_tokenizer(unpinned)
+
+        lineage = generate_training_manifest(unpinned, {})["model_lineage"]
+        assert lineage["base_model_revision"]["revision_resolved"] is None
+        assert [entry["role"] for entry in lineage["component_revisions"]] == [other_role]
+        assert _base_model_revision_arg(unpinned) == ""
+
+    def test_loaded_unsloth_metadata_can_verify_pin_after_lookup_misses(self, monkeypatch):
+        from forgelm.compliance import generate_training_manifest
+        from forgelm.model_card import _base_model_revision_arg
+
+        monkeypatch.setattr("forgelm.compliance._query_hub_model_revision", lambda *args: None)
+        monkeypatch.setattr("forgelm.compliance._cached_snapshot_revision", lambda *args: None)
+        repo = "org/model"
+        sha = "ab" * 20
+
+        class _Loader:
+            @staticmethod
+            def from_pretrained(model_name, revision=None, use_exact_model_name=False, **kwargs):
+                assert (model_name, revision, use_exact_model_name) == (repo, sha, True)
+                config = SimpleNamespace(name_or_path=repo, _commit_hash=sha)
+                return SimpleNamespace(config=config), MagicMock()
+
+            get_peft_model = staticmethod(lambda model, **kwargs: model)
+
+        cfg = _cfg(model={"name_or_path": repo, "backend": "unsloth", "revision": sha.upper()})
+        with patch.dict("sys.modules", {"unsloth": MagicMock(FastLanguageModel=_Loader)}):
+            model_mod.get_model_and_tokenizer(cfg)
+
+        record = generate_training_manifest(cfg, {})["model_lineage"]["base_model_revision"]
+        assert record == {
+            "repo_id": repo,
+            "revision_requested": sha.upper(),
+            "revision_pinned": sha,
+            "revision_resolved": sha,
+            "resolution_source": "loaded_verified",
+        }
+        assert _base_model_revision_arg(cfg) == f', revision="{sha}"'
+
     def test_unresolved_unsloth_ref_fails_before_loading(self, monkeypatch):
         _stub_resolver(monkeypatch, resolution_source="pinned_unverified")
 

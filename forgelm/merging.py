@@ -74,18 +74,29 @@ def merge_peft_adapters(
     logger.info("Base model: %s", base_model_path)
 
     try:
-        from .model import _require_revision_sha
+        from .model import _cached_adapter_path, _offline_load_kwargs, _require_revision_sha
 
         if os.path.isdir(base_model_path):
             revision = None
         if revision is not None:
-            _require_revision_sha(revision)
-        # Load base model
+            revision = _require_revision_sha(revision)
+        offline_kwargs = _offline_load_kwargs()
+        adapter_kwargs: Dict[str, Any] = {**offline_kwargs}
+        if revision is not None:
+            adapter_kwargs["revision"] = revision
+        model_kwargs = {"adapter_kwargs": adapter_kwargs} if adapter_kwargs else {}
+        if offline_kwargs:
+            adapters = [{**entry, "path": _cached_adapter_path(entry["path"], offline=True)} for entry in adapters]
         tokenizer = AutoTokenizer.from_pretrained(
-            base_model_path, trust_remote_code=trust_remote_code, revision=revision
+            base_model_path, trust_remote_code=trust_remote_code, revision=revision, **offline_kwargs
         )
         base_model = AutoModelForCausalLM.from_pretrained(
-            base_model_path, trust_remote_code=trust_remote_code, device_map="cpu", revision=revision
+            base_model_path,
+            trust_remote_code=trust_remote_code,
+            device_map="cpu",
+            revision=revision,
+            **offline_kwargs,
+            **model_kwargs,
         )
 
         if method == "linear":
