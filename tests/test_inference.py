@@ -394,7 +394,13 @@ class TestLoadModel:
         with pytest.raises(ValueError, match="Invalid adapter context"):
             _adapter_context_kwargs("org/base", str(tmp_path), None, True, False)
 
-    def test_basic_load_no_adapter(self):
+    def test_basic_load_no_adapter(self, monkeypatch):
+        from huggingface_hub.errors import RemoteEntryNotFoundError
+
+        monkeypatch.setattr(
+            "huggingface_hub.hf_hub_download",
+            MagicMock(side_effect=RemoteEntryNotFoundError("no sidecar", response=MagicMock())),
+        )
         mock_model = MagicMock()
         mock_tokenizer = MagicMock()
         mock_tokenizer.pad_token = None

@@ -55,6 +55,7 @@ data:
 Örnek, pencereyi 2.048 tokene indirir. Bu bağlam uzunluğu için RoPE ölçeklemesi gerekmez.
 Bir adaptörü taşırken `forgelm_context.json` dosyasını yanında tutun. ForgeLM, model katmanlarını
 oluşturmadan önce bu dosyadaki etkin RoPE ve pencere ayarlarını uygular.
+Hub adaptörlerinde ForgeLM bu dosyayı çevrimiçi arar ve adaptör ile tokenizer dosyalarını aynı commit’ten indirir. Çevrimdışı koşular yalnızca yerel önbelleği kullanır.
 
 ## RoPE scaling tipleri
 

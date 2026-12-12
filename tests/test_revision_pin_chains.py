@@ -1210,3 +1210,37 @@ def test_air_gap_bundle_resolves_after_transfer(cached_checkpoints, tmp_path, mo
         path = _checkpoint_path("org/teacher", SHA, offline=True)
         assert (Path(path) / "config.json").is_file()
         send.assert_not_called()
+
+
+def test_hub_context_and_weights_use_the_same_adapter_commit(cached_checkpoints, monkeypatch, hf_http_guard):
+    from peft import LoraConfig, get_peft_model
+    from transformers import Qwen2ForCausalLM
+
+    from forgelm.inference import load_model
+
+    source = cached_checkpoints / "models--org--teacher" / "snapshots" / SHA
+    adapter_sha = "e" * 40
+    repository = cached_checkpoints / "models--org--adapter"
+    snapshot = repository / "snapshots" / adapter_sha
+    (repository / "refs").mkdir(parents=True)
+    (repository / "refs" / "main").write_text(adapter_sha)
+    base = Qwen2ForCausalLM.from_pretrained(source)
+    model = get_peft_model(base, LoraConfig(task_type="CAUSAL_LM", target_modules=["q_proj"], r=2))
+    model.save_pretrained(snapshot)
+    context = snapshot / "forgelm_context.json"
+    context.write_text(json.dumps({"rope_parameters": {"rope_type": "linear", "factor": 4.0, "rope_theta": 10000.0}}))
+    probe = MagicMock(return_value=str(context))
+    download = MagicMock(return_value=str(snapshot))
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", probe)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    with hf_http_guard() as send:
+        for args in [("org/adapter",), (str(source), "org/adapter")]:
+            loaded, _ = load_model(*args, device_map="cpu")
+            assert loaded.config.rope_parameters["factor"] == 4.0
+            assert probe.call_args.args == ("org/adapter", "forgelm_context.json")
+            assert download.call_args.kwargs["revision"] == adapter_sha
+        assert probe.call_count == download.call_count == 2
+        local, _ = load_model("org/adapter", device_map="cpu", offline=True)
+        assert local.config.rope_parameters == loaded.config.rope_parameters
+        assert probe.call_count == download.call_count == 2
+        send.assert_not_called()

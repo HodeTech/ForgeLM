@@ -40,25 +40,73 @@ def _pick_tokenizer_source(path: str, adapter: Optional[str]) -> str:
     return path
 
 
+def _context_snapshot(path: str, revision: Optional[str], offline: bool) -> Optional[str]:
+    """Find an optional ForgeLM sidecar and bind all adapter files to its commit."""
+    if Path(path).is_dir():
+        return path if (Path(path) / "forgelm_context.json").is_file() else None
+    if path.startswith((".", "/", "~")):
+        return None
+    from huggingface_hub import hf_hub_download, snapshot_download, try_to_load_from_cache
+    from huggingface_hub.errors import RemoteEntryNotFoundError
+
+    from .model import HUB_API_TIMEOUT_SECONDS, _require_revision_sha
+
+    filename = "forgelm_context.json"
+    if offline:
+        hit = try_to_load_from_cache(path, filename, revision=revision)
+        return str(Path(hit).parent) if isinstance(hit, str) else None
+    try:
+        context = hf_hub_download(path, filename, revision=revision, etag_timeout=HUB_API_TIMEOUT_SECONDS)
+    except RemoteEntryNotFoundError:
+        return None  # An ordinary base or third-party adapter has no ForgeLM metadata.
+    commit = _require_revision_sha(Path(context).parent.name)
+    return snapshot_download(
+        path,
+        revision=commit,
+        allow_patterns=[
+            filename,
+            "adapter_config.json",
+            "adapter_model.*",
+            "tokenizer*",
+            "special_tokens_map.json",
+            "added_tokens.json",
+            "*.model",
+            "*vocab*",
+            "merges.txt",
+            "chat_template*",
+        ],
+    )
+
+
 def _adapter_sources(
     path: str, adapter: Optional[str], revision: Optional[str], offline: bool
 ) -> Tuple[str, Optional[str], Optional[str]]:
-    """Use the published base pin only when it belongs to the selected base."""
-    from .model import _cached_adapter_path
+    """Resolve one adapter snapshot and the pin belonging to its selected base."""
+    from .model import _cached_adapter_path, _prepare_explicit_revision
 
     if adapter:
-        adapter = _cached_adapter_path(adapter, offline=offline)
-    directory = Path(adapter or path)
+        if offline:
+            adapter = _cached_adapter_path(adapter, offline=True)
+        else:
+            adapter = _context_snapshot(adapter, None, False) or adapter
+        directory = Path(adapter)
+    else:
+        pin = _prepare_explicit_revision(path, revision, offline=offline)
+        snapshot = _context_snapshot(path, pin, offline)
+        if not snapshot:
+            return path, None, pin
+        directory = Path(snapshot)
+
     if (directory / "forgelm_context.json").is_file():
         metadata = json.loads((directory / "adapter_config.json").read_text(encoding="utf-8"))
         base = metadata.get("base_model_name_or_path") if isinstance(metadata, dict) else None
         if not isinstance(base, str) or not base:
             raise ValueError("Missing base model in adapter_config.json.")
         if not adapter:
-            adapter, path = path, base
+            adapter, path, revision = str(directory), base, None
         if path == base and revision is None:
             revision = metadata.get("revision")
-    return path, adapter, revision
+    return path, adapter, _prepare_explicit_revision(path, revision, offline=offline)
 
 
 def _adapter_context_kwargs(
@@ -124,11 +172,10 @@ def load_model(
             offline=offline,
         )
 
-    from .model import _checkpoint_path, _offline_load_kwargs, _prepare_explicit_revision
+    from .model import _checkpoint_path, _offline_load_kwargs
 
     offline_kwargs = _offline_load_kwargs(offline)
-    path, adapter, revision = _adapter_sources(path, adapter, revision, bool(offline_kwargs))
-    pin = _prepare_explicit_revision(path, revision, offline=offline)
+    path, adapter, pin = _adapter_sources(path, adapter, revision, bool(offline_kwargs))
     path = _checkpoint_path(path, pin, offline=bool(offline_kwargs))
 
     import torch

@@ -55,6 +55,7 @@ The [Mistral v0.1 configuration](https://huggingface.co/mistralai/Mistral-7B-Ins
 This example narrows the window to 2,048 tokens. The native context length needs no RoPE scaling.
 Keep `forgelm_context.json` with the adapter when moving it. ForgeLM restores the effective RoPE and
 window settings from that file before constructing the model layers.
+For Hub adapters, ForgeLM checks for the file online and downloads the adapter and tokenizer from the same commit. Offline runs use only the local cache.
 
 ## RoPE scaling types
 

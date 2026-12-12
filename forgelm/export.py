@@ -170,11 +170,10 @@ def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str, *, revis
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     from .inference import _adapter_context_kwargs, _adapter_sources
-    from .model import _checkpoint_path, _offline_load_kwargs, _prepare_explicit_revision
+    from .model import _checkpoint_path, _offline_load_kwargs
 
     offline_kwargs = _offline_load_kwargs()
-    model_path, adapter_path, revision = _adapter_sources(model_path, adapter_path, revision, bool(offline_kwargs))
-    pin = _prepare_explicit_revision(model_path, revision)
+    model_path, adapter_path, pin = _adapter_sources(model_path, adapter_path, revision, bool(offline_kwargs))
     model_path = _checkpoint_path(model_path, pin, offline=bool(offline_kwargs))
     loader_kwargs: Dict[str, Any] = {**offline_kwargs}
     if pin is not None:
