@@ -18,88 +18,59 @@ ForgeLM **CycloneDX 1.5 JSON** emit eder. Sebepler:
 - ForgeLM emitter'ı (`tools/generate_sbom.py`) saf-stdlib + sıfır
   external bağımlılık — SBOM adımı aksi takdirde yeşil bir release
   matrisini sessizce bozamaz.
-- SPDX'e dönüşüm, belirli bir operatörün SPDX gerektirmesi durumunda
-  tek satırlık bir `cyclonedx-py` çağrısıdır.
 
 ### Üretim
 
-Emitter her release tag'inde (`v*` pattern) publish workflow'u
-içinde çalışır:
+Sürüm iş akışı 12 işletim sistemi ve Python birleşiminin her biri için CycloneDX 1.5 envanteri üretir.
+Her görev temel wheel paketini temiz bir sanal ortama kurar. pip kurulum raporu, ek paketlerden ve test
+araçlarından önce çözümlenen çalışma zamanı bağımlılıklarını kaydeder. PyPI yayınının ardından
+`release-sboms` tüm dosyaları GitHub sürümüne ekler.
 
-```yaml
-# .github/workflows/publish.yml (excerpt)
-- name: Generate SBOM (CycloneDX 1.5)
-  shell: bash
-  run: python tools/generate_sbom.py > sbom-${{ matrix.os }}-py${{ matrix.python }}.json
+ForgeLM yalnızca `metadata.component` alanında yer alır. `components` listesi paket URL'lerini ve
+sürümleri içerir. Mevcutsa arşivin SHA-256 özeti ve beyan edilen lisanslar da eklenir. Eksik veya
+belirsiz lisansları elle inceleyin. Model ağırlıkları, veri kümeleri ve bağımlılık grafiği kapsam dışındadır.
 
-- uses: actions/upload-artifact@v5
-  with:
-    name: sbom-${{ matrix.os }}-py${{ matrix.python }}
-    path: sbom-${{ matrix.os }}-py${{ matrix.python }}.json
-```
+### Tekrarlanabilirlik
 
-Cross-OS test matrisinin her (OS × Python-version) hücresi için bir
-SBOM.
+Aynı kurulum raporu ve platform için bileşenler sabittir. Karşılaştırırken `serialNumber` ve
+`metadata.timestamp` alanlarını dışarıda bırakın. Etiket tek başına özgün bağımlılık sürümlerini
+yeniden üretmez. Sürümler arasında aynı işletim sistemi ve Python sürümünü karşılaştırın. Dağıtım
+ortamını belgelemek için o ortamda kaynak dizininden `python3 tools/generate_sbom.py` çalıştırın.
+Bu tanılama modu `pip list` ile tüm araçları kapsar ve arşiv özeti ya da lisans bilgisi vermez.
 
-SBOM'lar, release tag'i için çalışan `publish.yml` çalıştırmasının **workflow-run artifact**'larıdır.
-GitHub Release sayfasına eklenmezler ve GitHub, deponun saklama süresi (90 gün) dolunca run
-artifact'larını siler; ihtiyacınız olanı çalıştırma hâlâ duruyorken indirin ve kayıtlarınızla
-birlikte arşivleyin.
-
-Bir SBOM'un listelediği: matris runner'ında paketlenmiş wheel kurulduktan sonraki `pip list`
-çıktısı (bağımlılıkları o anda PyPI'dan çözülür, sabitlenmemiştir), Linux'ta `qlora`, `ingestion`
-ve `eval` extras'ı ve `pytest` / `pytest-cov`. Bu yüzden runtime kapanışının yanında test araçlarını
-da adlandırır, bağımlılık grafiği taşımaz ve **lisans verisi taşımaz**.
-
-### Determinism contract
-
-Wave 4 / Faz 23 bir determinism testi ekler
-(`tests/test_supply_chain_security.py`):
-
-- Aynı Python ortamında iki ardışık çağrı içerik-eşit SBOM'lar
-  üretmek zorundadır (CycloneDX semantiği gereği kasıtlı olarak
-  varyant olan `serialNumber` ve `metadata.timestamp` modulo).
-- `tests/test_supply_chain_security.py::TestGenerateSbomDeterministic::test_two_invocations_produce_same_content`
-  CI'da bunu pin'ler.
-
-Determinizm, aynı ortama özgü bir özelliktir. Aynı `git tag`'den sonradan yapılan yeniden
-emit'in bir release'in SBOM'uyla eşleşmesi beklenmez; çünkü o release bağımlılıklarını
-build edildiği anda PyPI'dan çözdü. **Sizin** dağıttığınızı kaydetmek için, modeli eğiten ya da
-sunan ortamda bir ForgeLM checkout'undan `python3 tools/generate_sbom.py` çalıştırın.
-
-### SBOM'u tüketme
+### SBOM kullanımı
 
 ```bash
-# CI'da pinlediğiniz tag için başarılı publish çalıştırmasını bulun (bir tag'in
-# daha önce başarısız olmuş bir çalıştırması olabilir), sonra ondan bir SBOM indirin.
-# v<X.Y.Z>'yi tag ile değiştirin. Run artifact'ları 90 günde silinir; on ikisi için
-# --pattern 'sbom-*' kullanın.
-gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch v<X.Y.Z> --status success \
-    --json databaseId,createdAt
-gh run download <databaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
+```
 
-# İnsan inceleme için pretty-print.
-jq . sbom-ubuntu-latest-py3.11.json | less
+`v0.11.1` ve önceki sürümlerde geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
+kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
 
-# Her bağımlılık adı + sürümünü listele.
-jq -r '.components[] | "\(.name) \(.version)"' sbom-ubuntu-latest-py3.11.json
+```bash
+# For older tags, find the successful run and set RUN_ID to its databaseId.
+gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
+gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
+```
 
-# İki release arasında diff.
-diff <(jq -S '.components | sort_by(.purl)' sbom-prev.json) \
-     <(jq -S '.components | sort_by(.purl)' sbom.json)
+[Dependency-Track yüklemesinde](https://docs.dependencytrack.org/usage/cicd/) çok parçalı form kullanın.
 
-# Dependency-Track'e ingest.
-curl -X POST -H "X-Api-Key: $DT_KEY" -H "Content-Type: application/octet-stream" \
-    --data-binary @sbom-ubuntu-latest-py3.11.json \
-    https://deptrack.example.com/api/v1/bom
+```bash
+# Use an existing Dependency-Track project UUID.
+curl --fail-with-body -H "X-Api-Key: $DT_KEY" \
+  -F "project=$DT_PROJECT_UUID" -F "bom=@$file" \
+  "$DT_URL/api/v1/bom"
 ```
 
 ## pip-audit (transitive CVE taraması)
 
 Wave 4 / Faz 23 nightly workflow'a `pip-audit` ekler. Davranış:
 
-- `closure/wave3-integration`-türetilmiş development branch + main'de
-  her gün 03:00 UTC'de çalışır.
+- Zamanlanmış iş varsayılan dalda her gün 03:00 UTC saatinde çalışır.
 - `tools/check_pip_audit.py` üzerinden severity politikası:
   - **HIGH / CRITICAL** → exit 1 (nightly fail eder; mevcut
     notify-failure job'u üzerinden GitHub issue açar).

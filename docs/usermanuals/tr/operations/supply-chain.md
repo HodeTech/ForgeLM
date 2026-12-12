@@ -5,42 +5,58 @@ description: ForgeLM SBOM + pip-audit + bandit pipeline'ı için operatör yüze
 
 # Tedarik Zinciri
 
-ForgeLM sürüm tag'i başına bir CycloneDX 1.5 SBOM üretir (workflow-run artifact'ı olarak, GitHub release asset'i değil) ve `pip-audit` + `bandit`'i `nightly.yml` workflow'u üzerinden gecelik çalıştırır (her sürüm-tag yayınında da yeniden koşar). Bu sayfa operatörün zihinsel modelidir: ne zaman ne çalışır, artefaktlar nereden alınır ve aynı kontroller lokalde nasıl yansıtılır.
+Temel wheel paketinin envanteri için sürüm SBOM dosyasını, bağımlılık ve kaynak taramaları için gecelik kontrolleri kullanın.
 
 ## Ne zaman ne çalışır
 
 | Tetikleyici | Araç | Sonuç | Hata politikası |
 |---|---|---|---|
-| Sürüm tag'i (`v*`) | `tools/generate_sbom.py` | (OS × Python-sürüm) hücresi başına bir CycloneDX 1.5 JSON, tag'in publish çalıştırmasının workflow-run artifact'ı olarak yüklenir (90 gün saklanır; GitHub release'e iliştirilmez) | SBOM adımı pure-stdlib; yeşil sürüm matrisini sessizce bozamaz |
+| Sürüm etiketi (`v*`) | `tools/generate_sbom.py` | Matrisin her hücresi için bir GitHub sürüm dosyası | Eksik rapor üretim veya ekleme adımını durdurur |
 | Gecelik 03:00 UTC | `pip-audit` (`tools/check_pip_audit.py` üzerinden) | Kurulu bağımlılıklara karşı PyPI güvenlik açığı verisi taraması | HIGH/CRITICAL ya da UNKNOWN severity → exit 1 + GitHub issue; MEDIUM → `::warning::`; LOW → sessiz |
-| Gecelik 03:00 UTC + sürüm tag'i | `bandit` (`tools/check_bandit.py` üzerinden) | `forgelm/` üzerinde statik güvenlik taraması (`tests/` hariç) | HIGH → exit 1; MEDIUM → `::warning::`; LOW → sessiz |
+| Gecelik 03:00 UTC + CI | `bandit` (`tools/check_bandit.py` üzerinden) | `forgelm/` üzerinde statik güvenlik taraması (`tests/` hariç) | HIGH → exit 1; MEDIUM → `::warning::`; LOW → sessiz |
 
 ## SBOM nereden alınır
 
+Sürüm iş akışı 12 işletim sistemi ve Python birleşiminin her biri için CycloneDX 1.5 envanteri üretir.
+Her görev temel wheel paketini temiz bir sanal ortama kurar. pip kurulum raporu, ek paketlerden ve test
+araçlarından önce çözümlenen çalışma zamanı bağımlılıklarını kaydeder. PyPI yayınının ardından
+`release-sboms` tüm dosyaları GitHub sürümüne ekler.
+
+ForgeLM yalnızca `metadata.component` alanında yer alır. `components` listesi paket URL'lerini ve
+sürümleri içerir. Mevcutsa arşivin SHA-256 özeti ve beyan edilen lisanslar da eklenir. Eksik veya
+belirsiz lisansları elle inceleyin. Model ağırlıkları, veri kümeleri ve bağımlılık grafiği kapsam dışındadır.
+
 ```bash
-# Bir tag için başarılı publish çalıştırmasını bulun, sonra bir SBOM'u mevcut
-# dizine indirin. Run artifact'ları 90 günde silinir. (--pattern 'sbom-*'
-# bunun yerine tüm SBOM'ları indirir, artifact başına bir alt dizinle.)
-gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch v<X.Y.Z> --status success \
-    --json databaseId,createdAt
-gh run download <databaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11
-
-# Güzel-yazdır.
-jq . sbom-ubuntu-latest-py3.11.json | less
-
-# İki sürüm arası diff (eklenen/kaldırılan bağımlılıkları listeler): önceki
-# sürümün SBOM'unu kendi dizinine indirip karşılaştırın.
-gh run download <oncekiDatabaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir previous
-diff <(jq -S '.components | sort_by(.purl)' previous/sbom-ubuntu-latest-py3.11.json) \
-     <(jq -S '.components | sort_by(.purl)' sbom-ubuntu-latest-py3.11.json)
-
-# CVE korelasyonu için Dependency-Track'a yükle.
-curl -X POST -H "X-Api-Key: $DT_KEY" -H "Content-Type: application/octet-stream" \
-    --data-binary @sbom-ubuntu-latest-py3.11.json \
-    https://deptrack.example.com/api/v1/bom
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
 ```
 
-SBOM determinizm-pinli — aynı Python ortamında ardışık iki yayın content-identical JSON üretir (CycloneDX semantiği gereği kasıtlı olarak değişen `serialNumber` ve `metadata.timestamp` hariç). Bu, aynı ortama özgü bir özelliktir: release SBOM'u CI runner'ının `pip list`'idir (`pytest` gibi test araçları dahil, bağımlılık grafiği ve lisans verisi yok); aynı tag'den sonradan yeniden emit etmek onu tekrarlamaz. Kendi ortamınızı tanımlamak için orada bir ForgeLM checkout'undan `python3 tools/generate_sbom.py` çalıştırın.
+[Dependency-Track yüklemesinde](https://docs.dependencytrack.org/usage/cicd/) çok parçalı form kullanın.
+
+```bash
+# Use an existing Dependency-Track project UUID.
+curl --fail-with-body -H "X-Api-Key: $DT_KEY" \
+  -F "project=$DT_PROJECT_UUID" -F "bom=@$file" \
+  "$DT_URL/api/v1/bom"
+```
+
+`v0.11.1` ve önceki sürümlerde geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
+kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
+
+```bash
+# For older tags, find the successful run and set RUN_ID to its databaseId.
+gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
+gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
+```
+
+Aynı kurulum raporu ve platform için bileşenler sabittir. Karşılaştırırken `serialNumber` ve
+`metadata.timestamp` alanlarını dışarıda bırakın. Etiket tek başına özgün bağımlılık sürümlerini
+yeniden üretmez. Sürümler arasında aynı işletim sistemi ve Python sürümünü karşılaştırın. Dağıtım
+ortamını belgelemek için o ortamda kaynak dizininden `python3 tools/generate_sbom.py` çalıştırın.
+Bu tanılama modu `pip list` ile tüm araçları kapsar ve arşiv özeti ya da lisans bilgisi vermez.
 
 ## Gecelik kontrolü lokalde yansıtın
 

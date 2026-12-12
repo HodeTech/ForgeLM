@@ -167,7 +167,7 @@ while the release can still be corrected.
 
 ### Automated (by `publish.yml`)
 
-On tag push matching `v*` the workflow chains three jobs (full description
+On tag push matching `v*` the workflow chains four jobs (full description
 under [Release prep workflow](#release-prep-workflow) below):
 
 1. **`build`** — produce wheel + sdist, verify with `twine check`, upload
@@ -176,6 +176,7 @@ under [Release prep workflow](#release-prep-workflow) below):
    wheel (not editable), run pytest, generate a per-combo CycloneDX SBOM.
 3. **`publish`** — OIDC trusted publishing to PyPI; only runs after every
    matrix combo is green.
+4. **`release-sboms`** — attach the runtime inventories to the release after PyPI publication.
 
 ### After the release
 
@@ -231,24 +232,14 @@ as a breadth probe.
 Each combo:
 
 1. Downloads the `dist` artifact.
-2. Installs the wheel via `python -m pip install dist/*.whl` — **packaged
-   wheel, not editable**. This is the load-bearing detail. An editable
-   install (`pip install -e .`) does not exercise wheel build, package
-   data inclusion, console-script generation, or cross-OS path handling.
-   By installing the same wheel that PyPI users will pull we guarantee
-   that what passes here is what they get.
-3. On Linux only, additionally installs `forgelm[qlora,ingestion,eval]`
-   to cover the heaviest extras path. `qlora` pulls `bitsandbytes`, which
-   only ships Linux wheels — we never claim Windows / macOS support for
-   that extra.
-4. Runs `pytest tests/ -q -m 'not fixture_drift'`. Tests marked
-   `@pytest.mark.fixture_drift` are excluded because their fixtures drift
-   on a different cadence than the release matrix; the marker follows the
-   file if renamed.
-5. Generates a CycloneDX 1.5 SBOM via `python tools/generate_sbom.py`,
-   redirected to `sbom-${{ matrix.os }}-py${{ matrix.python }}.json`.
-6. Uploads each SBOM as its own artifact — 12 per release tag, retained
-   alongside the workflow run for downstream supply-chain audits.
+2. Creates a fresh virtual environment and installs the wheel with
+   `python -m pip install --ignore-installed --report install-report.json dist/*.whl`.
+3. Checks installed dependencies and emits a CycloneDX 1.5 SBOM from that report using
+   `python tools/generate_sbom.py --install-report install-report.json`.
+4. Installs the Linux extras from the same wheel where supported, then installs the test tools.
+5. Runs `pytest tests/ -q -m 'not fixture_drift and not requires_editable_install'`.
+6. Uploads `sbom-<os>-py<version>.json` as an Actions artifact. Each of the 12 cells
+   must supply its own file.
 
 All steps that may run on Windows declare `shell: bash` so the same
 script fragments work on Linux, macOS, and Windows runners (Windows
@@ -266,6 +257,14 @@ else is granted.
 The `pypi` GitHub environment is configured in repository settings to
 require manual approval for production tags if extra control is wanted;
 the workflow itself does not gate beyond the `needs:` chain.
+
+### Job 4 — `release-sboms` (`ubuntu-latest`)
+
+Only this job has `contents: write`. After successful PyPI publication, it collects
+all 12 inventories and creates a GitHub Release for the existing tag or adds missing
+assets to an existing release. Matching files are preserved. A different file with
+the same name stops the job for review. For a delivery failure, retry only the
+failed job with the original artifacts. The wheel is already on PyPI.
 
 ### Failure semantics
 
@@ -311,8 +310,9 @@ The closure-cycle bundle is the largest single release in ForgeLM history (38 fa
 3. **`CHANGELOG.md`** — move all `[Unreleased]` entries into a new `[0.5.5] — YYYY-MM-DD` section. Cross-reference each entry to its faz number (e.g. "Library API — Wave 2b / Faz 19") so reviewers can map back to the [completed-phases.md](../roadmap/completed-phases.md) inventory.
 4. **Tag** — `git tag -s v0.5.5 -m "v0.5.5 — Closure Cycle Bundle"`.
 5. **Push** — `git push origin main v0.5.5`. The tag push is the contract; `publish.yml` fires automatically.
-6. **Wait for matrix** — the cross-OS matrix runs 12 combos (3 OS × 4 Python). Each combo emits a per-(OS, Python) CycloneDX 1.5 SBOM (12 SBOM artifacts per release tag) — that is the full supply-chain output of the release pipeline. `pip-audit` is **not** run by `publish.yml`; vulnerability gating runs daily on `main` via [`.github/workflows/nightly.yml`](../../.github/workflows/nightly.yml) (the `pip-audit-gate` job calling `tools/check_pip_audit.py`), so every commit reaching a tag has already been audited within the last 24 hours. Total matrix runtime ~25-40 minutes.
+6. **Wait for the matrix** — verify the 12 base runtime inventories. Dependency scanning runs separately in the nightly workflow.
 7. **PyPI publish runs only after every combo is green** — OIDC trusted publishing, no API token in CI.
+8. **Check the release** — verify all 12 SBOM assets and edit the generated release notes as needed.
 
 `publish.yml` is **tag-triggered only** (`on: push: tags: ['v*']`) — between releases, the wheel-build / cross-OS install path is exercised daily by nightly's `wheel-install-smoke` job, so the release pipeline does not need (and should not gain) a redundant scheduled trigger. Future maintainers tempted to add `schedule:` to `publish.yml` should extend the nightly smoke instead.
 

@@ -16,6 +16,10 @@ All notable changes to ForgeLM are documented here.
 
 ### Changed
 
+- The tag workflow now attaches 12 CycloneDX 1.5 runtime inventories to the GitHub Release after PyPI
+  publication. Each describes a clean wheel installation with available license and archive hash metadata.
+  Older tags retain their original Actions artifact limits (#114).
+
 - GGUF export and `doctor` check `FORGELM_GGUF_CONVERTER` in a full llama.cpp checkout. The optional
   `[export]` bindings do not provide the converter (#113). The GRPO notebook uses the pinned training fix (#106).
 

@@ -1,25 +1,20 @@
 #!/usr/bin/env python3
-"""Emit a minimal CycloneDX 1.5 SBOM for the active Python environment.
+"""Emit a CycloneDX 1.5 SBOM from a pip install report or the active environment.
 
-Reads the installed package set via ``pip list --format=json`` and renders a
-CycloneDX 1.5 JSON document on stdout. Pure stdlib, cross-platform — used by
-the ``publish.yml`` cross-OS matrix, which uploads a per-(os, python-version) SBOM
-as a workflow-run artifact of every tag's publish run (it is not attached to the
-GitHub release, and run artifacts expire after the repository's retention period).
-
-This is intentionally a hand-rolled emitter rather than the optional
-``cyclonedx-bom`` PyPI package: keeping the dependency footprint at zero means
-the SBOM step can never silently degrade an otherwise-green matrix combo just
-because a transitive dep failed to wheel-build on (say) Python 3.13/Windows.
+Release jobs pass the report from a clean wheel installation before test tools
+and extras are installed. Only package identity, declared licenses and SHA-256
+digests leave that report. A bare invocation still inventories the active
+environment via pip list for local diagnostics. Both modes use only the stdlib.
 
 Output schema reference: https://cyclonedx.org/docs/1.5/json/
 
 Usage:
-    python tools/generate_sbom.py > sbom.json
+    python tools/generate_sbom.py --install-report report.json > sbom.json
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime as _dt
 import json
 import platform
@@ -28,6 +23,7 @@ import subprocess
 import sys
 import uuid
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
 
@@ -78,8 +74,8 @@ def _purl(name: str, ver: str) -> str:
 def _component(pkg: dict[str, str]) -> dict[str, Any]:
     name = pkg.get("name", "")
     ver = pkg.get("version", "")
-    if not name or not ver:
-        raise ValueError(f"Package entry is missing required 'name' or 'version' field: {pkg!r}")
+    if any(not isinstance(value, str) or not value.strip() for value in (name, ver)):
+        raise ValueError("Package entry is missing required 'name' or 'version' field")
     return {
         "type": "library",
         "name": name,
@@ -96,19 +92,79 @@ def _forgelm_version() -> str:
         return "0.0.0+dev"
 
 
-def build_sbom() -> dict[str, Any]:
-    """Construct the CycloneDX 1.5 SBOM document."""
+def _declared_license(metadata: dict[str, Any]) -> dict[str, Any] | None:
+    """Use declared SPDX expressions first. Never guess SPDX IDs from free text."""
+    expression = metadata.get("license_expression")
+    if isinstance(expression, str) and expression.strip() and expression.strip().upper() != "UNKNOWN":
+        return {"expression": expression.strip()}
+    label = metadata.get("license")
+    if isinstance(label, str) and 0 < len(label.strip()) <= 128 and len(label.strip().splitlines()) == 1:
+        if label.strip().upper() != "UNKNOWN":
+            return {"license": {"name": label.strip()}}
+    classifiers = metadata.get("classifier", [])
+    if isinstance(classifiers, list):
+        names = {
+            item.rsplit(" :: ", 1)[-1].strip()
+            for item in classifiers
+            if isinstance(item, str) and item.startswith("License :: ") and item.count(" :: ") >= 2
+        }
+        if len(names) == 1 and "" not in names:
+            return {"license": {"name": names.pop()}}
+    return None
+
+
+def _report_components(path: Path) -> list[dict[str, Any]]:
+    """Read pip's version 1 installation report, excluding URLs and local paths."""
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"cannot read pip install report: {exc}") from exc
+    if not isinstance(report, dict) or report.get("version") != "1" or not isinstance(report.get("install"), list):
+        raise ValueError("expected a version 1 pip install report with an install list")
+    components = []
+    for entry in report["install"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("metadata"), dict):
+            raise ValueError("missing package metadata in pip install report")
+        metadata = entry["metadata"]
+        component = _component(metadata)
+        declared = _declared_license(metadata)
+        if declared:
+            component["licenses"] = [declared]
+        archive = entry
+        for key in ("download_info", "archive_info", "hashes"):
+            archive = archive.get(key, {})
+            if not isinstance(archive, dict):
+                raise ValueError(f"invalid {key} in pip install report")
+        if "sha256" in archive:
+            digest = archive["sha256"]
+            if (
+                not isinstance(digest, str)
+                or len(digest) != 64
+                or any(c not in "0123456789abcdefABCDEF" for c in digest)
+            ):
+                raise ValueError("invalid archive SHA-256 in pip install report")
+            component["hashes"] = [{"alg": "SHA-256", "content": digest.lower()}]
+        components.append(component)
+    return components
+
+
+def build_sbom(install_report: Path | None = None) -> dict[str, Any]:
+    """Describe ForgeLM once as the root and sort dependencies by canonical purl."""
     now = _dt.datetime.now(tz=_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    forgelm_ver = _forgelm_version()
-    # Canonical sort by ``bom-ref`` (PEP 503-normalized purl, unique) so the
-    # emitted component order is stable regardless of pip version / install
-    # order. Without this, ``pip list`` ordering can differ across pip majors,
-    # making the documented "re-emit from the git tag and diff" auditor flow
-    # report spurious ordering-only diffs (F-P5-OPUS-18).
-    components = sorted(
-        (_component(p) for p in _installed_packages()),
-        key=lambda c: c["bom-ref"],
-    )
+    packages = _report_components(install_report) if install_report else [_component(p) for p in _installed_packages()]
+    by_name = {}
+    for package in packages:
+        key = package["purl"].split("@", 1)[0]
+        if key in by_name:
+            raise ValueError(f"duplicate distribution in package inventory: {key}")
+        by_name[key] = package
+    root = by_name.pop("pkg:pypi/forgelm", None)
+    if root is None:
+        if install_report:
+            raise ValueError("pip install report must include the ForgeLM wheel")
+        root = _component({"name": "forgelm", "version": _forgelm_version()})
+    root["type"] = "application"
+    components = sorted(by_name.values(), key=lambda c: c["bom-ref"])
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -131,13 +187,7 @@ def build_sbom() -> dict[str, Any]:
                     }
                 ]
             },
-            "component": {
-                "type": "application",
-                "name": "forgelm",
-                "version": forgelm_ver,
-                "purl": _purl("forgelm", forgelm_ver),
-                "bom-ref": _purl("forgelm", forgelm_ver),
-            },
+            "component": root,
             "properties": [
                 {"name": "python:version", "value": platform.python_version()},
                 {"name": "python:implementation", "value": platform.python_implementation()},
@@ -156,8 +206,11 @@ _EXIT_RUNTIME_ERROR = 2  # subprocess / I/O / JSON parse failure
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install-report", type=Path, help="pip --report from a clean wheel installation")
+    args = parser.parse_args()
     try:
-        sbom = build_sbom()
+        sbom = build_sbom(args.install_report)
     except ValueError as exc:
         print(f"error: invalid input — {exc}", file=sys.stderr)
         return _EXIT_CONFIG_ERROR
@@ -172,10 +225,8 @@ def main() -> int:
     # variants (ENOSPC on a redirect target, write-after-close on a teed pipe)
     # land in the same bucket — operator-actionable I/O failure → runtime err.
     try:
-        # ``ensure_ascii=False`` keeps any non-ASCII package metadata (author
-        # names, descriptions) readable rather than ``\uXXXX``-escaped, matching
-        # the project's other JSON emitters (doctor / cache).
-        json.dump(sbom, sys.stdout, indent=2, sort_keys=False, ensure_ascii=False)
+        # Keep redirected output portable across Windows runner code pages.
+        json.dump(sbom, sys.stdout, indent=2, sort_keys=False, ensure_ascii=True, allow_nan=False)
         sys.stdout.write("\n")
     except OSError as exc:
         # ``stderr`` is the right channel here: stdout is the SBOM payload and

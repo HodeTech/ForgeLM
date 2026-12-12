@@ -18,86 +18,60 @@ ForgeLM emits **CycloneDX 1.5 JSON**. Reasons:
 - The ForgeLM emitter (`tools/generate_sbom.py`) is pure-stdlib + zero
   external dependencies — the SBOM step cannot silently degrade an
   otherwise-green release matrix.
-- SPDX conversion is a one-line `cyclonedx-py` invocation if a
-  specific deployer requires SPDX.
 
 ### Generation
 
-The emitter runs on every release tag (`v*` pattern) inside the
-publish workflow:
+The release workflow builds a CycloneDX 1.5 inventory for each of 12 OS and Python combinations.
+Each job installs the base wheel in a clean virtual environment. The pip installation report records
+the resolved runtime dependencies before extras and test tools are installed. After PyPI publication,
+`release-sboms` attaches the complete set to the GitHub Release.
 
-```yaml
-# .github/workflows/publish.yml (excerpt)
-- name: Generate SBOM (CycloneDX 1.5)
-  shell: bash
-  run: python tools/generate_sbom.py > sbom-${{ matrix.os }}-py${{ matrix.python }}.json
-
-- uses: actions/upload-artifact@v5
-  with:
-    name: sbom-${{ matrix.os }}-py${{ matrix.python }}
-    path: sbom-${{ matrix.os }}-py${{ matrix.python }}.json
-```
-
-One SBOM per (OS × Python-version) cell of the cross-OS test matrix.
-
-The SBOMs are **workflow-run artifacts** of the `publish.yml` run for the release tag. They are
-not attached to the GitHub Release page, and GitHub deletes run artifacts when the repository's
-retention period ends (90 days), so download what you need while the run is still available and
-archive it with your records.
-
-What an SBOM lists: the output of `pip list` on the matrix runner after it installed the packaged
-wheel (its dependencies resolve from PyPI at that moment, unpinned), on Linux the `qlora`,
-`ingestion` and `eval` extras, and `pytest` / `pytest-cov`. It therefore names test tooling
-beside the runtime closure, carries no dependency graph, and carries **no licence data**.
+ForgeLM appears once in `metadata.component`. The flat `components` list contains package URLs and
+versions. Archive SHA-256 digests and declared licenses are included when available. Missing or
+ambiguous license data needs manual review. Model weights, datasets and the dependency graph
+are outside this inventory.
 
 ### Determinism contract
 
-Wave 4 / Faz 23 adds a determinism test (`tests/test_supply_chain_security.py`):
-
-- Two consecutive invocations on the same Python environment must
-  produce content-identical SBOMs (modulo `serialNumber` and
-  `metadata.timestamp`, both intentionally varying per CycloneDX
-  semantics).
-- `tests/test_supply_chain_security.py::TestGenerateSbomDeterministic::test_two_invocations_produce_same_content`
-  pins this in CI.
-
-Determinism is a same-environment property. A later re-emission from the same `git tag` is not
-expected to match a release's SBOM, because that release resolved its dependencies from PyPI when
-it was built. To record what **you** deploy, run `python3 tools/generate_sbom.py` from a ForgeLM
-checkout in the environment that trains or serves the model.
+A fixed install report and platform produce stable components. Ignore `serialNumber` and
+`metadata.timestamp` when comparing documents. The tag alone cannot recreate the original
+resolution. Compare the same OS and Python across releases. To inventory a deployed environment,
+run `python3 tools/generate_sbom.py` from a checkout in that environment. This diagnostic mode
+uses `pip list` and includes all installed tools without archive hashes or licenses.
 
 ### Consuming the SBOM
 
 ```bash
-# Find the successful publish run for the tag you pinned in your CI (a tag can have an
-# earlier failed run), then download one SBOM from it. Replace v<X.Y.Z> with the tag.
-# Run artifacts expire after 90 days; use --pattern 'sbom-*' for all twelve.
-gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch v<X.Y.Z> --status success \
-    --json databaseId,createdAt
-gh run download <databaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
+```
 
-# Pretty-print for human review.
-jq . sbom-ubuntu-latest-py3.11.json | less
+Earlier tags through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
+including test tools. These can only be downloaded while retained (normally 90 days). If an artifact
+has expired, record the evidence gap. A fresh install can resolve different versions.
 
-# List every dependency name + version.
-jq -r '.components[] | "\(.name) \(.version)"' sbom-ubuntu-latest-py3.11.json
+```bash
+# For older tags, find the successful run and set RUN_ID to its databaseId.
+gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
+gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
+```
 
-# Diff between two releases.
-diff <(jq -S '.components | sort_by(.purl)' sbom-prev.json) \
-     <(jq -S '.components | sort_by(.purl)' sbom.json)
+[Dependency-Track upload](https://docs.dependencytrack.org/usage/cicd/) uses a multipart form.
 
-# Ingest into Dependency-Track.
-curl -X POST -H "X-Api-Key: $DT_KEY" -H "Content-Type: application/octet-stream" \
-    --data-binary @sbom-ubuntu-latest-py3.11.json \
-    https://deptrack.example.com/api/v1/bom
+```bash
+# Use an existing Dependency-Track project UUID.
+curl --fail-with-body -H "X-Api-Key: $DT_KEY" \
+  -F "project=$DT_PROJECT_UUID" -F "bom=@$file" \
+  "$DT_URL/api/v1/bom"
 ```
 
 ## pip-audit (transitive CVE scan)
 
 Wave 4 / Faz 23 adds `pip-audit` to the nightly workflow. Behaviour:
 
-- Runs daily at 03:00 UTC on the `closure/wave3-integration`-derived
-  development branch + main.
+- The nightly runs at 03:00 UTC on the default branch.
 - Severity policy via `tools/check_pip_audit.py`:
   - **HIGH / CRITICAL** → exit 1 (fails nightly; opens a GitHub issue
     via the existing notify-failure job).

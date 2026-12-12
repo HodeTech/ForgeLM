@@ -6,7 +6,7 @@ Three contracts pinned here:
    same Python environment (modulo timestamp + UUID serial number,
    both intentionally non-deterministic per CycloneDX 1.5 semantics).
 2. ``tools/check_pip_audit.py`` severity-tiering: high/critical → exit 1,
-   medium → warning, low/unknown → silent.
+   medium → warning, low → silent, unknown → exit 1.
 3. ``tools/check_bandit.py`` severity-tiering: high → exit 1, medium →
    warning, low → silent.
 
@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _TOOLS = _REPO_ROOT / "tools"
@@ -139,6 +140,141 @@ class TestGenerateSbomDeterministic:
             "dropped the sort and will cause spurious ordering diffs against the "
             "released artefact"
         )
+
+
+def _install_entry(name, **metadata):
+    return {"metadata": {"name": name, "version": "1.0", **metadata}}
+
+
+def test_runtime_sbom_uses_only_the_clean_install_report(tmp_path):
+    root = _install_entry("ForgeLM", license_expression="Apache-2.0", license="ignored")
+    root["download_info"] = {"url": "file:///private/build.whl", "archive_info": {"hashes": {"sha256": "a" * 64}}}
+    packages = [
+        root,
+        _install_entry("z_pkg", license="BSD"),
+        _install_entry("A", license="long\ntext", classifier=["License :: OSI Approved :: MIT License"]),
+        _install_entry("unknown", license="UNKNOWN"),
+    ]
+    path = tmp_path / "install.json"
+    path.write_text(json.dumps({"version": "1", "install": packages}), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(_SBOM_TOOL), "--install-report", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    doc = json.loads(result.stdout)
+    application = doc["metadata"]["component"]
+    assert application["bom-ref"] == "pkg:pypi/forgelm@1.0"
+    assert application["licenses"] == [{"expression": "Apache-2.0"}]
+    assert application["hashes"] == [{"alg": "SHA-256", "content": "a" * 64}]
+    assert "file:///" not in result.stdout
+    assert [c["name"] for c in doc["components"]] == ["A", "unknown", "z_pkg"]
+    a, unknown, z = doc["components"]
+    assert a["licenses"] == [{"license": {"name": "MIT License"}}]
+    assert "licenses" not in unknown
+    assert z["licenses"] == [{"license": {"name": "BSD"}}]
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"version": "2", "install": []},
+        {"version": "1", "install": [_install_entry("other")]},
+        {"version": "1", "install": [_install_entry("forgelm"), _install_entry("A.B"), _install_entry("a_b")]},
+        {"version": "1", "install": [_install_entry("forgelm"), {"metadata": {}}]},
+        {
+            "version": "1",
+            "install": [
+                {**_install_entry("forgelm"), "download_info": {"archive_info": {"hashes": {"sha256": "bad"}}}}
+            ],
+        },
+    ],
+)
+def test_invalid_install_report_fails_without_falling_back(tmp_path, report):
+    tool = _load_tool_module(_SBOM_TOOL, "generate_sbom_report")
+    path = tmp_path / "install.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError):
+        tool.build_sbom(path)
+
+
+def test_release_inventory_precedes_test_tooling_and_extras():
+    jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
+    script = "\n".join(s.get("run", "") for s in jobs["cross-os-tests"]["steps"])
+    assert script.index("-m venv") < script.index("--report install-report.json dist/*.whl")
+    generate = script.index("tools/generate_sbom.py --install-report install-report.json")
+    assert (
+        script.index("--report install-report.json")
+        < generate
+        < script.index("[qlora,ingestion,eval]")
+        < script.index("install pytest")
+    )
+    assert jobs["release-sboms"]["needs"] == "publish"
+    assert jobs["release-sboms"]["permissions"] == {"contents": "write"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Release attachment runs under Bash on Ubuntu")
+@pytest.mark.parametrize("scenario", ["create", "prerelease", "partial", "missing", "conflict", "retry"])
+def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(tmp_path, scenario):
+    jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
+    matrix = jobs["cross-os-tests"]["strategy"]["matrix"]
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    names = [f"sbom-{os}-py{py}.json" for os in matrix["os"] for py in matrix["python"]]
+    for name in names:
+        (evidence / name).write_text("{}", encoding="utf-8")
+    if scenario == "missing":
+        (evidence / names[-1]).unlink()
+    # Shadow gh with a shell function. No network or release credentials are needed.
+    fake = """
+    gh() {
+      echo "$@" >> calls
+      case "$2" in
+        view)
+          case "$SCENARIO" in
+            create|prerelease) return 1 ;;
+            retry) ls evidence ;;
+            *) echo sbom-ubuntu-latest-py3.10.json ;;
+          esac ;;
+        download)
+          mkdir -p existing
+          if [[ "$SCENARIO" == conflict ]]; then
+            echo changed > "existing/$5"
+          else
+            cp "evidence/$5" "existing/$5"
+          fi ;;
+        upload|create) return 0 ;;
+        *) return 2 ;;
+      esac
+    }
+    """
+    tag = "v1.0.0rc1" if scenario == "prerelease" else "v1.0.0"
+    script = jobs["release-sboms"]["steps"][-1]["run"]
+    result = subprocess.run(
+        ["bash", "-c", f"TAG={tag}\nSCENARIO={scenario}\n" + fake + script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if scenario == "missing":
+        assert result.returncode != 0 and not (tmp_path / "calls").exists()
+        return
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    if scenario == "conflict":
+        assert result.returncode != 0 and "upload" not in calls
+        return
+    assert result.returncode == 0, result.stderr
+    assert all(name in calls for name in names)
+    assert "--clobber" not in calls
+    if scenario in ("create", "prerelease"):
+        assert f"release create {tag} --verify-tag" in calls
+        assert ("--prerelease" in calls) == (scenario == "prerelease")
+    else:
+        assert "release create" not in calls
+        assert calls.count("release upload") == (0 if scenario == "retry" else len(names) - 1)
 
 
 # ---------------------------------------------------------------------------
