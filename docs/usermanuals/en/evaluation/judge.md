@@ -24,7 +24,7 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o-mini"          # or local path, e.g. "./judges/Qwen2.5-72B-Instruct"
     judge_api_key_env: OPENAI_API_KEY   # null = local model (no API call)
-    judge_api_base: null                # or a full OpenAI-compatible chat-completions URL
+    judge_api_base: null                # or a full public HTTPS chat-completions URL
     eval_dataset: "data/eval-prompts.jsonl"
     min_score: 6.5                      # minimum mean score (1-10 scale)
     batch_size: 8                       # target-model generations per batch
@@ -69,7 +69,7 @@ An unavailable judge or evidence below `min_valid_fraction` sets `evaluation_com
 
 ## Judge-model choice
 
-API judging uses OpenAI-compatible chat completions. With `judge_api_base: null`, ForgeLM uses `https://api.openai.com/v1/chat/completions`. For another provider, set the entire URL, including `/chat/completions` if the provider uses that path. A provider with a different protocol, such as Anthropic's native Messages API, requires a compatible gateway.
+API judging uses OpenAI-compatible chat completions. With `judge_api_base: null`, ForgeLM uses `https://api.openai.com/v1/chat/completions`. For another provider, supply a publicly routable HTTPS URL with the full endpoint path, such as `/chat/completions`. A provider with a different protocol, such as Anthropic's native Messages API, requires a compatible gateway.
 
 | Judge | Cost / 1K judgements | Quality |
 |---|---|---|

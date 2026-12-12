@@ -24,7 +24,7 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o-mini"          # or local path, e.g. "./judges/Qwen2.5-72B-Instruct"
     judge_api_key_env: OPENAI_API_KEY   # null = local model (no API call)
-    judge_api_base: null                # or a full OpenAI-compatible chat-completions URL
+    judge_api_base: null                # or a full public HTTPS chat-completions URL
     eval_dataset: "data/eval-prompts.jsonl"
     min_score: 6.5                      # minimum mean score (1-10 scale)
     batch_size: 8                       # target-model generations per batch
@@ -69,7 +69,7 @@ Judge çalışamazsa veya geçerli skorların oranı `min_valid_fraction` eşiğ
 
 ## Judge model seçimi
 
-API üzerinden skorlama OpenAI uyumlu Chat Completions protokolünü kullanır. `judge_api_base: null` için ForgeLM `https://api.openai.com/v1/chat/completions` adresini kullanır. Başka bir sağlayıcı için, kullanılıyorsa `/chat/completions` yolu dahil, URL'nin tamamını girin. Anthropic'in Messages API'si gibi farklı bir protokol kullanan sağlayıcılar, uyumlu bir ağ geçidi gerektirir.
+API üzerinden skorlama OpenAI uyumlu Chat Completions protokolünü kullanır. `judge_api_base: null` için ForgeLM `https://api.openai.com/v1/chat/completions` adresini kullanır. Başka bir sağlayıcı için genel erişime açık bir HTTPS adresi girin ve sağlayıcının `/chat/completions` gibi uç nokta yolunu ekleyin. Anthropic'in Messages API'si gibi farklı bir protokol kullanan sağlayıcılar, uyumlu bir ağ geçidi gerektirir.
 
 | Judge | Maliyet / 1K judgement | Kalite |
 |---|---|---|

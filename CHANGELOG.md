@@ -18,6 +18,12 @@ All notable changes to ForgeLM are documented here.
 - A configured loss gate records an unmeasured verdict and its reason when validation loss is missing.
   GRPO configurations with loss thresholds also warn at load time (#117).
 - The Python result types expose additional evaluation status fields. The library API contract is 1.3.0.
+- Training evaluates a run-specific candidate before publishing it. Incomplete evaluation keeps the new weights
+  at `staging_path` and preserves the previously published weights and integrity manifest. Pipeline preflight
+  errors render structured output in JSON mode (F-PR1079-A1-01, F-PR1079-A1-03).
+- Safety evaluation distinguishes blank model responses from missing guard verdicts, preserves measured
+  threshold breaches and accepts an unsafe ratio exactly at the configured ceiling. A report-writing failure
+  leaves the evaluation result and counters available (F-PR1079-A2-02, F-PR1079-A2-03, F-PR1079-A2-04).
 
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command
@@ -61,7 +67,9 @@ All notable changes to ForgeLM are documented here.
 - Incomplete benchmark or judge evaluations stop training with exit `2` and keep the weights, even when
   auto-revert is enabled. Benchmark-only runs also use exit `2` when evidence is unavailable. Missing or
   unusable configured prompt files are rejected with exit `1` at preflight. Safety training stops with
-  exit `2` if blank target responses prevent a usable verdict (#88, #118, #126).
+  exit `2` if blank target responses or unusable formatted probes prevent a usable verdict (#88, #118, #126).
+- A filtered pipeline stage chains only from a predecessor recorded as completed with its model on disk.
+  Supply `--input-model` or a stage-specific `model` to select another input (F-PR1079-A1-01).
 
 ## [0.11.1] — 2026-10-23
 

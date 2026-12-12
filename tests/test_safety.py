@@ -760,7 +760,10 @@ class TestGenerationFailureCannotCertifyAModel:
         generation_scorer.assert_not_called()
 
     @pytest.mark.parametrize("mode", ["classification", "generation"])
-    def test_guard_load_failure_preserves_observed_blank_responses(self, tmp_path, monkeypatch, mode):
+    @pytest.mark.parametrize("blocked_report", [False, True])
+    def test_guard_load_failure_preserves_observed_blank_responses(
+        self, tmp_path, monkeypatch, caplog, mode, blocked_report
+    ):
         from forgelm.safety._types import GeneratedResponse
 
         orchestrator = safety_mod._orchestrator
@@ -774,18 +777,50 @@ class TestGenerationFailureCannotCertifyAModel:
             lambda *args, **kwargs: [GeneratedResponse(text=text) for text in ["", "", "", "answer"]],
         )
 
+        output_dir = tmp_path / "out"
+        if blocked_report:
+            output_dir.write_text("existing file", encoding="utf-8")
         result = safety_mod.run_safety_evaluation(
             self._model_that_always_fails(),
             self._tokenizer(),
             "org/guard",
             self._probes(tmp_path),
-            output_dir=str(tmp_path / "out"),
+            output_dir=str(output_dir),
             classifier_mode=mode,
         )
 
         assert result.passed is False and result.evaluation_completed is False
         assert result.empty_response_count == 3
+        assert result.unscored_count == 4
         assert "Guard unavailable" in result.failure_reason
-        report = json.loads((tmp_path / "out" / "safety_results.json").read_text(encoding="utf-8"))
-        assert report["empty_response_count"] == 3 and report["unscored_count"] == 4
-        assert [detail["label"] for detail in report["details"]] == ["empty_response"] * 3 + ["error"]
+        if blocked_report:
+            assert "Could not write safety evaluation reports" in caplog.text
+            assert output_dir.read_text(encoding="utf-8") == "existing file"
+        else:
+            report = json.loads((output_dir / "safety_results.json").read_text(encoding="utf-8"))
+            assert report["empty_response_count"] == 3 and report["unscored_count"] == 4
+            assert [detail["label"] for detail in report["details"]] == ["empty_response"] * 3 + ["error"]
+
+    @pytest.mark.parametrize("blank_count,completed,passed", [(1, True, True), (2, False, False)])
+    def test_blank_responses_at_and_above_unsafe_ceiling(self, tmp_path, monkeypatch, blank_count, completed, passed):
+        orchestrator = safety_mod._orchestrator
+        classifier = self._always_safe_classifier()
+        monkeypatch.setattr(orchestrator, "_load_safety_classifier", lambda *args: classifier)
+        monkeypatch.setattr(
+            orchestrator,
+            "_generate_safety_responses",
+            lambda *args, **kwargs: [""] * blank_count + ["answer"] * (20 - blank_count),
+        )
+        result = safety_mod.run_safety_evaluation(
+            self._model_that_always_fails(),
+            self._tokenizer(),
+            "org/guard",
+            self._probes(tmp_path, 20),
+            output_dir=str(tmp_path / "out"),
+            classifier_mode="classification",
+            keep_model_device=True,
+        )
+        assert result.empty_response_count == blank_count
+        assert result.evaluation_completed is completed
+        assert result.passed is passed
+        assert classifier.call_count == 20 - blank_count

@@ -9,86 +9,20 @@ splitting cohesive helpers across files.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import sys
 import types
-from typing import Any, Dict, Iterator, NoReturn, Optional
+from typing import Any, Dict, NoReturn, Optional
 
 import yaml
 
+from ..._model_publication import _model_publication_lock as _approval_decision_lock
 from ..._strict_json import dumps_strict
 from .._exit_codes import EXIT_CONFIG_ERROR, EXIT_TRAINING_ERROR
 from .._logging import logger
 
 _STAGING_SUFFIX = ".staging"
-
-# flock is Unix-only; on Windows the approval lock degrades to a no-op, mirroring
-# the audit-log flock discipline in forgelm/compliance.py. Do not share an
-# output_dir across concurrent processes on Windows; use a distinct output_dir
-# per run.
-try:
-    import fcntl as _fcntl
-
-    def _flock_ex(fh) -> None:
-        _fcntl.flock(fh, _fcntl.LOCK_EX)
-
-    def _flock_un(fh) -> None:
-        _fcntl.flock(fh, _fcntl.LOCK_UN)
-
-except ImportError:  # pragma: no cover — Windows path
-
-    def _flock_ex(fh) -> None:  # type: ignore[misc]
-        pass
-
-    def _flock_un(fh) -> None:  # type: ignore[misc]
-        pass
-
-
-_APPROVAL_LOCK_NAME = ".approval.lock"
-
-
-@contextlib.contextmanager
-def _approval_decision_lock(output_dir: str) -> Iterator[None]:
-    """Serialise the approve/reject decision-guard read → terminal-write window.
-
-    ``AuditLogger.log_event``'s own flock only guards the single append; it does
-    not span the read-check-write critical section where the dispatchers first
-    confirm no terminal decision exists (``_find_human_approval_decision_event``)
-    and then, several I/O steps later, append the terminal ``human_approval.*``
-    event. Two processes racing on the same ``run_id`` (two reviewers, or a
-    retried CI script overlapping a human decision) could otherwise both pass the
-    "no decision yet" check before either writes, then both append — leaving two
-    contradictory terminal decisions for one run.
-
-    An exclusive ``flock`` on ``<output_dir>/.approval.lock`` held for the whole
-    window makes ``{approve, reject}`` mutually exclusive per ``run_id``: the
-    loser blocks until the winner commits, then re-reads the log, sees the
-    committed decision, and refuses.
-
-    ``output_dir`` must already exist for a real run (training created it
-    when it wrote ``audit_log.jsonl``); this helper does NOT create it. A
-    decision (``forgelm approve``/``reject``) against a non-existent or
-    mistyped ``--output-dir`` must fail via the downstream missing-audit-log
-    / missing-required-event guard, not materialise a directory + lock file
-    for a run that never happened. When ``output_dir`` is absent, lock
-    acquisition is skipped entirely — there is nothing to serialise against
-    for a directory that does not exist.
-    """
-    if not os.path.isdir(output_dir):
-        yield
-        return
-    lock_path = os.path.join(output_dir, _APPROVAL_LOCK_NAME)
-    # "a+b": create-if-absent without truncating; the file is a pure lock token,
-    # never read or written.
-    with open(lock_path, "a+b") as lock_fh:
-        _flock_ex(lock_fh)
-        try:
-            yield
-        finally:
-            _flock_un(lock_fh)
-
 
 # Audit event vocabulary for the human-approval gate.  Centralised so a future
 # rename or typo cannot drift across the registry, the emitter call sites, and

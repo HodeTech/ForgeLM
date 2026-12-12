@@ -10,7 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError, field_validator, model_validator
 
 from ._artifact_paths import _validate_config_directory, _validate_config_layout
-from ._eval_inputs import BUNDLED_SAFETY_PROBES, _validate_evaluation_inputs
+from ._eval_inputs import BUNDLED_SAFETY_PROBES
 from ._strict_json import dumps_strict
 
 logger = logging.getLogger("forgelm.config")
@@ -2315,7 +2315,7 @@ def merge_pipeline_stage_config(
 ForgeConfig.model_rebuild()
 
 
-def _load_config_schema(config_path: str) -> ForgeConfig:
+def load_config(config_path: str) -> ForgeConfig:
     """Load and validate YAML without opening training input files."""
     if not os.path.exists(config_path):
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
@@ -2343,12 +2343,4 @@ def _load_config_schema(config_path: str) -> ForgeConfig:
 
     if config.monitoring is not None:
         config.monitoring._warn_declarative_exporter()
-    return config
-
-
-def load_config(config_path: str) -> ForgeConfig:
-    """Load a training configuration and preflight enabled evaluation inputs."""
-    config = _load_config_schema(config_path)
-    if config.pipeline is None:
-        _validate_evaluation_inputs(config.evaluation)
     return config

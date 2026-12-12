@@ -53,7 +53,7 @@ Best-effort. Şekil, major artış olmadan minor sürümde değişebilir. Çağr
 |---|---|---|---|
 | `forgelm.ForgeTrainer` | Stable | `ForgeTrainer(config: ForgeConfig)` | Birincil eğitim giriş noktası. TRL `SFTTrainer` / `DPOTrainer` / `KTOTrainer` / `ORPOTrainer` / `GRPOTrainer` seçimini sarmalar. |
 | `forgelm.ForgeTrainer.train` | Stable | `train() -> TrainResult` | Yapılandırılmış fine-tune'u çalıştırır. `TrainResult.success` / `metrics` / `final_model_path` döndürür. Ağır bağımlılıklar (`torch`, `transformers`, `trl`) yalnızca bu metot çağrılırken yüklenir. |
-| `forgelm.TrainResult` | Stable | `dataclass` | `ForgeTrainer.train()` sonucu. Kanonik alanlar (`forgelm/results.py`): `success: bool`, `metrics: Dict[str, float]`, `final_model_path: Optional[str]`, `reverted: bool`, `error: Optional[str]`, `benchmark_scores`, `benchmark_average`, `benchmark_passed`, `safety_passed`, `safety_score`, `safety_categories`, `safety_severity`, `safety_low_confidence`, `judge_score`, `judge_details`, `judge_passed`, `estimated_cost_usd`, `staging_path`, `resource_usage`. |
+| `forgelm.TrainResult` | Stable | `dataclass` | `ForgeTrainer.train()` sonucu. Kanonik alanlar (`forgelm/results.py`): `success: bool`, `metrics: Dict[str, float]`, `final_model_path: Optional[str]`, `reverted: bool`, `error: Optional[str]`, `benchmark_scores`, `benchmark_average`, `benchmark_passed`, `safety_passed`, `safety_score`, `safety_categories`, `safety_severity`, `safety_low_confidence`, `judge_score`, `judge_details`, `judge_passed`, `estimated_cost_usd`, `staging_path`, `resource_usage`, `awaiting_approval`, `run_id`, `config_hash`, `evaluation_incomplete: bool`, `safety_evaluation_completed: Optional[bool]`, `safety_empty_response_count: int`. |
 
 ### Veri hazırlama
 
@@ -102,7 +102,7 @@ Best-effort. Şekil, major artış olmadan minor sürümde değişebilir. Çağr
 | Sembol | Katman | İmza | Açıklama |
 |---|---|---|---|
 | `forgelm.run_benchmark` | Experimental | `run_benchmark(model, tokenizer, tasks: List[str], num_fewshot: Optional[int] = None, batch_size: str = "auto", limit: Optional[int] = None, output_dir: Optional[str] = None, min_score: Optional[float] = None) -> BenchmarkResult` | `lm-eval-harness`'ı sarmalar. `[eval]` extra'sını gerektirir. |
-| `forgelm.BenchmarkResult` | Experimental | `dataclass-benzeri` | Kanonik alanlar: `scores: Dict[str, float]`, `average_score: float`, `passed: bool`, `failure_reason: Optional[str]`, `raw_results: Dict[str, Any]`. |
+| `forgelm.BenchmarkResult` | Experimental | `dataclass-benzeri` | Kanonik alanlar: `scores: Dict[str, float]`, `average_score: float`, `passed: bool`, `failure_reason: Optional[str]`, `raw_results: Dict[str, Any]`, `evaluation_completed: bool`. |
 | `forgelm.SyntheticDataGenerator` | Experimental | `SyntheticDataGenerator(config: ForgeConfig)` | Teacher-distillation jeneratörü. `teacher_backend in {"api", "local", "file"}` switch'i muhtemelen yeni modlar büyütecek. |
 
 ### Yardımcı

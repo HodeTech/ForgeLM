@@ -1704,7 +1704,9 @@ def _sanitize_md_list(items: Optional[List[Any]]) -> List[str]:
     return [_sanitize_md(str(item) if not isinstance(item, str) else item) for item in items]
 
 
-def generate_deployer_instructions(config: Any, metrics: Dict[str, float], final_path: str) -> str:
+def generate_deployer_instructions(
+    config: Any, metrics: Dict[str, float], final_path: str, *, model_location: Optional[str] = None
+) -> str:
     """Generate deployer instructions document per EU AI Act Article 13."""
     comp_cfg = getattr(config, "compliance", None)
     risk_cfg = getattr(config, "risk_assessment", None)
@@ -1720,7 +1722,7 @@ def generate_deployer_instructions(config: Any, metrics: Dict[str, float], final
     system_name = _sanitize_md(raw_system_name)
     base_model = _sanitize_md(config.model.name_or_path)
     fine_tuning_method = _sanitize_md(_describe_adapter_method(config))
-    model_location = _sanitize_md(final_path)
+    model_location = _sanitize_md(model_location if model_location is not None else final_path)
 
     content = f"""# Deployer Instructions — {system_name}
 

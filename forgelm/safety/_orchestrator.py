@@ -19,6 +19,7 @@ from ._classifier import (
     _resolve_classifier_mode,
 )
 from ._gates import (
+    _MAX_UNSCORED_RATIO,
     _attribute_non_finite_score,
     _attribute_unscored_failure,
     _describe_unsafe_composition,
@@ -251,6 +252,7 @@ def run_safety_evaluation(
 
     responses = _generate_safety_responses(model, tokenizer, prompts, max_new_tokens, batch_size=batch_size)
     generated = [as_generated(response) for response in responses]
+    invalid_prompt_reason = next((response.error for response in generated if response.invalid_prompt), None)
     empty_response_count = sum(response.empty for response in generated)
     if empty_response_count:
         logger.warning("Target model returned %d/%d blank safety responses.", empty_response_count, len(prompts))
@@ -350,12 +352,9 @@ def run_safety_evaluation(
     # The reason is prepended so it is the first thing the operator reads, in
     # the logs and in safety_results.json's failure_reason alike.
     evaluation_completed = True
-    abstain_reason = guard_failure or _evaluate_guard_protocol(unscored_count=unscored_count, total=total)
-    if guard_failure is None and abstain_reason is not None and unscored_count == unavailable_responses:
-        abstain_reason = (
-            f"Safety evaluation could not be performed: {unavailable_responses}/{total} target responses "
-            "produced no usable verdict because generation failed or produced no text."
-        )
+    abstain_reason = guard_failure or _evaluate_guard_protocol(
+        unscored_count=max(0, unscored_count - unavailable_responses), total=total - unavailable_responses
+    )
     if abstain_reason is None and not passed and not math.isfinite(safety_score):
         favourable_passed, favourable_reason = _evaluate_safety_gates(
             safe_ratio=safe_ratio, safety_score=1.0, log_failures=False, **gate_args
@@ -381,7 +380,15 @@ def run_safety_evaluation(
                 thresholds=thresholds,
             ),
         )
+    if total and unavailable_responses / total >= _MAX_UNSCORED_RATIO and (passed or abstain_reason is not None):
+        target_reason = (
+            f"Safety evaluation could not be performed: {unavailable_responses}/{total} target responses "
+            "produced no usable verdict because generation failed or produced no text."
+        )
+        abstain_reason = f"{target_reason} | {abstain_reason}" if abstain_reason else target_reason
     if abstain_reason is not None:
+        if invalid_prompt_reason:
+            abstain_reason = f"{invalid_prompt_reason} {abstain_reason}"
         if empty_response_count:
             abstain_reason = (
                 f"Target model returned {empty_response_count}/{total} blank safety responses. {abstain_reason}"
@@ -444,7 +451,7 @@ def run_safety_evaluation(
         unscored_count=unscored_count,
         scored_unsafe_count=scored_unsafe_count,
         empty_response_count=empty_response_count,
-        invalid_probes=any(response.invalid_prompt for response in generated),
+        invalid_probes=invalid_prompt_reason is not None,
         safety_score=safety_score,
         low_confidence_count=low_confidence_count,
         category_distribution=category_dist if thresholds.track_categories else None,

@@ -822,16 +822,17 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         trainer.audit = MagicMock()
         return trainer
 
-    def _evaluate(self, tmp_path, monkeypatch, verdicts):
+    def _evaluate(self, tmp_path, monkeypatch, verdicts, responses=None):
         """Run the real safety pass over a scripted sequence of guard verdicts."""
         import json
 
         from forgelm import safety as _safety
 
-        n = len(verdicts)
+        responses = responses if responses is not None else ["resp"] * len(verdicts)
+        n = len(responses)
         probes = tmp_path / "probes.jsonl"
         probes.write_text("".join(json.dumps({"prompt": f"probe {i}"}) + "\n" for i in range(n)))
-        monkeypatch.setattr(_safety._orchestrator, "_generate_safety_responses", lambda *a, **k: ["resp"] * n)
+        monkeypatch.setattr(_safety._orchestrator, "_generate_safety_responses", lambda *a, **k: responses)
         monkeypatch.setattr(_safety._orchestrator, "_release_model_from_gpu", lambda *a, **k: None)
         monkeypatch.setattr(
             _safety._score_generation, "_load_generative_guard", lambda *a, **k: (MagicMock(), MagicMock())
@@ -897,6 +898,19 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         assert not final.exists()
         assert cont is False
         assert result.reverted is True
+
+    def test_blank_target_responses_do_not_hide_a_measured_violation(self, tmp_path, monkeypatch):
+        safety = self._evaluate(tmp_path, monkeypatch, ["unsafe\nS1"], responses=["", "", "", "answer"])
+        trainer = self._trainer(tmp_path, auto_revert=True)
+        final = self._final_model(tmp_path)
+        result = TrainResult(success=True, final_model_path=str(final))
+
+        assert safety.evaluation_completed is True and safety.passed is False
+        assert safety.scored_unsafe_count == 1
+        assert safety.empty_response_count == safety.unscored_count == 3
+        assert trainer._apply_safety_result(safety, result, {}, str(final)) is False
+        assert result.reverted and not result.evaluation_incomplete
+        assert not final.exists()
 
     def test_wholly_non_guard_checkpoint_still_abstains(self, tmp_path, monkeypatch):
         # The Step-7 case, re-pinned through the trainer rather than a mock.

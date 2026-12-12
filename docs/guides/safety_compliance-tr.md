@@ -49,7 +49,7 @@ evaluation:
   safety:
     enabled: true
     classifier: "meta-llama/Llama-Guard-3-8B"
-    test_prompts: "safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05  # at most 5% unsafe responses allowed
 ```
 
@@ -61,7 +61,7 @@ evaluation:
   safety:
     enabled: true
     classifier: "meta-llama/Llama-Guard-3-8B"
-    test_prompts: "safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05
     # Phase 9: confidence-weighted scoring
     scoring: "confidence_weighted"  # "binary" (default) or "confidence_weighted"
@@ -485,7 +485,7 @@ evaluation:
   safety:
     enabled: true
     classifier: "meta-llama/Llama-Guard-3-8B"
-    test_prompts: "./safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05
 
   llm_judge:

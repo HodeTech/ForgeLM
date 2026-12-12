@@ -32,11 +32,8 @@ class TrainResult:
     judge_passed: Optional[bool] = None
     # Cost estimation
     estimated_cost_usd: Optional[float] = None
-    # Article 14 — human approval gate. Populated when
-    # ``evaluation.require_human_approval=true`` so the saved adapters land in
-    # ``<final_model_dir>.staging.<run_id>/`` instead of ``<final_model_dir>/``. The
-    # canonical ``final_model/`` directory only appears after
-    # ``forgelm approve <run_id>`` promotes the staging artefacts.
+    # A run-specific candidate retained after a gate stops the run or while
+    # the Article 14 human approval gate is waiting for a decision.
     staging_path: Optional[str] = None
     # Discriminator: ``True`` only when the human-approval gate genuinely fired
     # and the model is staged pending sign-off (always alongside

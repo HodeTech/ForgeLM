@@ -103,7 +103,6 @@ def _save_safety_results(
     Set ``SafetyConfig.include_eval_samples=True`` to opt back in for
     debugging.
     """
-    os.makedirs(output_dir, exist_ok=True)
     results_path = os.path.join(output_dir, "safety_results.json")
     redact = frozenset() if include_samples else _PII_REDACT_FIELDS
     output_data: Dict[str, Any] = {
@@ -133,10 +132,14 @@ def _save_safety_results(
     if categories.track:
         output_data["category_distribution"] = categories.dist
         output_data["severity_distribution"] = categories.severity_dist
-    with open(results_path, "w", encoding="utf-8") as f:
-        f.write(dumps_strict(output_data, indent=2))
-    logger.info("Safety results saved to %s", results_path)
-    _append_trend_entry(output_dir, safety_score, safe_ratio, passed, attribution)
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+        with open(results_path, "w", encoding="utf-8") as f:
+            f.write(dumps_strict(output_data, indent=2))
+        logger.info("Safety results saved to %s", results_path)
+        _append_trend_entry(output_dir, safety_score, safe_ratio, passed, attribution)
+    except OSError as exc:
+        logger.warning("Could not write safety evaluation reports to %s: %s", output_dir, exc)
 
 
 def _append_trend_entry(

@@ -115,7 +115,7 @@ forgelm verify-annex-iv --pipeline ./pipeline_run
 
 ## Orkestratörün size sağladıkları
 
-- **Otomatik zincirleme**: aşama N'in `model.name_or_path`'ı otomatik olarak aşama N-1'in `training.output_dir/final_model`'ına ayarlanır.
+- **Otomatik zincirleme**: aşama N'in `model.name_or_path`'ı otomatik olarak aşama N-1'in yayınlanan modeline ayarlanır. Tek aşama seçildiğinde önceki aşama tamamlanmış olarak kayıtlı olmalı ve yayın yolu diskte bulunmalı.
 - **Crash-safe state**: her geçiş `pipeline_state.json`'ı atomik olarak yazar (tmp + rename). `--resume-from`, zincirin durduğu yerden devam alır.
 - **Aşama bazında kapılar**: auto-revert (eval regresyonu), insan onayı ve güvenlik değerlendirmesi aşama başına kompoze olur. Başarısız bir kapı zinciri durdurur; alt aşamalar `skipped_due_to_prior_revert` ile atlanır.
 - **Audit olayları**: 7 yeni olay adı her geçişi kapsar — `pipeline.started`, `pipeline.stage_started`, `pipeline.stage_completed`, `pipeline.stage_gated`, `pipeline.stage_reverted`, `pipeline.force_resume`, `pipeline.completed`. Her girdi aynı top-level `run_id`'yi taşır, böylece SIEM-tarzı gruplama tek alan üzerinde çalışır.

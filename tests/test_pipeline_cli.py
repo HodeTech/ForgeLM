@@ -128,11 +128,9 @@ class TestFlagInteractionGuards:
         dispatch so it never reaches the merge helper.
         """
         cfg = _three_stage_cfg(tmp_path)
-        # Pre-create stage 1's output so the chain check on stage 2 is
-        # not the failure point — the test asserts the empty override
-        # is normalised, not that the chain is broken.
-        (tmp_path / "stage1" / "final_model").mkdir(parents=True, exist_ok=True)
-        configs_seen = _install_fake_trainer(monkeypatch, [TrainResult(success=True)])
+        configs_seen = _install_fake_trainer(monkeypatch, [TrainResult(success=True), TrainResult(success=True)])
+        assert run_pipeline_from_args(cfg, b"yaml", _ns(stage="sft_stage")) == EXIT_SUCCESS
+        configs_seen.clear()
         args = _ns(stage="dpo_stage", input_model="")
         code = run_pipeline_from_args(cfg, b"yaml", args)
         assert code == EXIT_SUCCESS
@@ -152,6 +150,35 @@ class TestFlagInteractionGuards:
         # The stage's input_model must come from the auto-chain (stage
         # 1's on-disk final_model), NOT from the empty string override.
         assert configs_seen[0].model.name_or_path == str(tmp_path / "stage1" / "final_model")
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_pipeline_prompt_errors_are_returned_as_json(self, tmp_path, monkeypatch, capsys, dry_run):
+        import sys
+
+        import yaml
+
+        from forgelm.cli._dispatch import main
+
+        cfg = _three_stage_cfg(tmp_path).model_dump(exclude_unset=True)
+        for stage in cfg["pipeline"]["stages"]:
+            stage["evaluation"] = {
+                "safety": {"enabled": True, "test_prompts": str(tmp_path / f"{stage['name']}.jsonl")}
+            }
+        path = tmp_path / "pipeline.yaml"
+        path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+        argv = ["forgelm", "--config", str(path), "--output-format", "json"]
+        monkeypatch.setattr(sys, "argv", argv + (["--dry-run"] if dry_run else []))
+
+        with pytest.raises(SystemExit) as exc:
+            main()
+
+        assert exc.value.code == EXIT_CONFIG_ERROR
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["success"] is False
+        errors = payload["errors"] if dry_run else [payload["error"]]
+        for stage in cfg["pipeline"]["stages"]:
+            assert any(stage["name"] in error and "evaluation.safety.test_prompts" in error for error in errors)
+        assert not (tmp_path / "stage1").exists()
 
     def test_no_train_single_stage_flags_rejected_on_pipeline_config(self, tmp_path):
         """Phase 14 post-release review BLOCKER 1: pipeline dispatch

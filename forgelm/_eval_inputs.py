@@ -61,6 +61,7 @@ def _validate_pipeline_evaluation_inputs(
     """Check inputs before any stage trains while honoring stage selection and resume."""
     from .config import ConfigError
 
+    errors = []
     for stage in pipeline.stages:
         if (stage_filter is not None and stage.name != stage_filter) or stage.name in completed_stages:
             continue
@@ -68,4 +69,6 @@ def _validate_pipeline_evaluation_inputs(
         try:
             _validate_evaluation_inputs(evaluation)
         except ConfigError as exc:
-            raise ConfigError(f"Stage {stage.name!r}: {exc}") from exc
+            errors.append(f"Stage {stage.name!r}: {exc}")
+    if errors:
+        raise ConfigError("\n".join(errors))

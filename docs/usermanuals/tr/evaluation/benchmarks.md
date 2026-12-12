@@ -18,7 +18,7 @@ evaluation:
     tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
     min_score: 0.55                      # tüm görevler arası ortalama doğruluk alt sınırı
     num_fewshot: 0                       # zero-shot eval
-    batch_size: 8
+    batch_size: "8"
     output_dir: "./checkpoints/run/artifacts/"
 ```
 
@@ -117,6 +117,8 @@ checkpoints/run/artifacts/
   },
   "average_score": 0.5185,
   "passed": false,
+  "evaluation_completed": true,
+  "failure_reason": "Average benchmark score (0.5185) is below minimum threshold (0.5600).",
   "num_fewshot": 0,
   "limit": null
 }

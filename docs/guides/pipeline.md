@@ -130,8 +130,8 @@ forgelm --config pipeline.yaml
 forgelm --config pipeline.yaml --dry-run
 
 # Run a single named stage in isolation (audit / re-run scenarios).
-# Non-first stages require the previous stage's on-disk output, or
-# an explicit --input-model override.
+# Auto-chaining requires the previous stage to be recorded as completed
+# and its published model directory to exist.
 forgelm --config pipeline.yaml --stage dpo_stage
 
 # Resume after a failed / interrupted run from a named stage onward.
@@ -149,8 +149,8 @@ forgelm --config pipeline.yaml --stage dpo_stage --input-model ./other/checkpoin
 | Scenario | Behaviour |
 |---|---|
 | `--stage <name>` and `<name>` is the first stage | Reads root `model.name_or_path`; runs normally. |
-| `--stage <name>` and the previous stage's `output_dir/final_model` exists on disk | Auto-chains as if the previous stage had just finished. |
-| `--stage <name>` and the previous stage's output is missing | Hard-fails with `EXIT_CONFIG_ERROR (1)`: `Stage <name> requires <prev_stage> output at <path>; pass --input-model <path> to override or run the full pipeline first.`  No silent fallback to root `model.name_or_path`. |
+| `--stage <name>` and the previous stage is recorded as completed with its published model on disk | Uses the previous stage's configured model output. |
+| `--stage <name>` and the previous stage has no completed result at the configured model path | Exits with `EXIT_CONFIG_ERROR (1)`. Run the previous stage, supply a stage-specific model, or pass `--input-model <path>`. |
 | `--stage <name> --input-model <path>` | Operator escape hatch: skips the auto-chain, uses `<path>`.  Audit-log records `input_source: cli_override`. |
 | `--stage <name>` where `<name>` is not in the config | Hard-fails at parse time with the list of valid stage names. |
 

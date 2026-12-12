@@ -24,7 +24,7 @@ def _tokenize_eval_prompts(tokenizer: Any, prompts: List[str], *, padding: Optio
                 )
                 for prompt in prompts
             ]
-        except TemplateError as exc:
+        except (TemplateError, ValueError, TypeError) as exc:
             raise _EvalPromptError("The target model's chat template could not format a user turn.") from exc
         # Do not strip the assistant turn or duplicate the template's control tokens.
         options.update(truncation=False, add_special_tokens=False)

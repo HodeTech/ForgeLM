@@ -96,7 +96,7 @@ forgelm --config pipeline.yaml
 forgelm --config pipeline.yaml --dry-run
 
 # Re-run a single named stage in isolation (audit / re-run scenarios).
-# Auto-chains from the previous stage's on-disk output_dir/final_model.
+# Auto-chains from the published model of a recorded completed stage.
 forgelm --config pipeline.yaml --stage dpo_stage
 
 # Override the auto-chained input model for the filtered stage (operator

@@ -11,6 +11,8 @@ from typing import Any, Dict, Optional
 # are deferred to method bodies so `import forgelm.trainer` is cheap. Eagerly importing
 # torch here costs ~3-5s of CLI startup per invocation. See closure-plan F-performance-101.
 from ._artifact_paths import _check_model_destination, _final_model_path
+from ._eval_inputs import _validate_evaluation_inputs
+from ._model_publication import _publish_model_candidate, _reserve_model_candidate
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
@@ -1558,12 +1560,14 @@ class ForgeTrainer:
         final_path: str,
         metrics: Dict[str, float],
         train_result: TrainResult,
+        *,
+        published_path: Optional[str] = None,
     ) -> None:
         """Write model documentation before hashing the final model artifacts."""
         _check_model_destination(self.checkpoint_dir, final_path, self.config)
-        self._generate_model_card(final_path, metrics, train_result)
-        self._generate_deployer_instructions(final_path, metrics)
-        self._generate_model_integrity(final_path)
+        self._generate_model_card(final_path, metrics, train_result, published_path=published_path)
+        self._generate_deployer_instructions(final_path, metrics, published_path=published_path)
+        self._generate_model_integrity(final_path, published_path=published_path)
         self._export_compliance_if_needed(metrics, train_result)
 
     def _handle_human_approval_gate(
@@ -1650,32 +1654,10 @@ class ForgeTrainer:
 
         final_path = _final_model_path(self.checkpoint_dir, self.config)
 
-        # Article 14 (honest path): when ``require_human_approval`` is on the
-        # adapters land in ``final_model.staging.<run_id>/`` rather than the canonical
-        # ``final_model/`` directory — and the canonical directory is created
-        # only by ``forgelm approve <run_id>`` after a human signs off.
-        # ``_handle_human_approval_gate`` performs both the staging save and
-        # the audit-event / webhook emit, returning True when it fires so we
-        # can skip the regular ``save_final_model`` call below.
-        train_result = TrainResult(success=True, metrics=metrics, final_model_path=final_path)
-        approval_required = bool(self.config.evaluation and self.config.evaluation.require_human_approval)
-        if approval_required:
-            # Save to staging first so post-train gates (safety/judge/etc.)
-            # have an on-disk model to evaluate. The gate's audit event +
-            # webhook notification fire after compliance artefacts are
-            # generated so reviewers see a complete bundle.
-            # final_model_path retains the intended final location; staging_path
-            # records where the adapters currently live pending human sign-off.
-            gate_path = os.path.abspath(f"{final_path}.staging.{self.audit.run_id}")
-            self.save_final_model(gate_path)
-            # Point final_model_path at the actual on-disk location (staging dir)
-            # so downstream reporters (log, JSON output) reflect reality.
-            # staging_path carries the same value so approval commands can find it.
-            train_result.final_model_path = gate_path
-            train_result.staging_path = gate_path
-        else:
-            gate_path = final_path
-            self.save_final_model(gate_path)
+        # All gates act on this run's candidate, even when approval is off.
+        gate_path = _reserve_model_candidate(self.checkpoint_dir, final_path, self.audit.run_id, self.config)
+        self.save_final_model(gate_path)
+        train_result = TrainResult(success=True, metrics=metrics, final_model_path=gate_path, staging_path=gate_path)
 
         if not self.execute_evaluation_checks(gate_path, metrics):
             # Surface the eval-loss gate's computed reason (NaN/Inf or threshold
@@ -1717,17 +1699,24 @@ class ForgeTrainer:
         ):
             return train_result
 
-        self._finalize_artifacts(gate_path, metrics, train_result)
+        approval_required = bool(evaluation and evaluation.require_human_approval)
+        self._finalize_artifacts(
+            gate_path, metrics, train_result, published_path=None if approval_required else final_path
+        )
 
         if self._handle_human_approval_gate(gate_path, train_result, already_saved=True):
             return train_result
 
+        _publish_model_candidate(self.checkpoint_dir, gate_path, final_path, self.config)
+        train_result.final_model_path = final_path
+        train_result.staging_path = None
         self.audit.log_event("pipeline.completed", success=True, metrics_summary=metrics)
         self.notifier.notify_success(run_name=self.run_name, metrics=metrics)
         return train_result
 
     def train(self, resume_from_checkpoint: Optional[str] = None) -> TrainResult:
         """Starts the main training loop. Returns TrainResult with status and metrics."""
+        _validate_evaluation_inputs(self.config.evaluation)
         from transformers import EarlyStoppingCallback
 
         # Store originals so compliance manifest reflects pre-OOM values
@@ -1855,7 +1844,14 @@ class ForgeTrainer:
             min_score=bench_cfg.min_score,
         )
 
-    def _generate_model_card(self, final_path: str, metrics: Dict[str, float], result: TrainResult) -> None:
+    def _generate_model_card(
+        self,
+        final_path: str,
+        metrics: Dict[str, float],
+        result: TrainResult,
+        *,
+        published_path: Optional[str] = None,
+    ) -> None:
         """Generate a HuggingFace-compatible model card."""
         try:
             from .model_card import generate_model_card
@@ -1868,6 +1864,7 @@ class ForgeTrainer:
                 benchmark_average=result.benchmark_average,
                 safety_score=result.safety_score,
                 safety_categories=result.safety_categories,
+                model_location=published_path,
             )
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
             # OSError: filesystem write of README.md.
@@ -2228,12 +2225,14 @@ class ForgeTrainer:
             logger.warning("Failed to export compliance artifacts: %s", e)
             self.audit.log_event("compliance.artifacts_export_failed", reason=str(e))
 
-    def _generate_model_integrity(self, final_path: str) -> None:
+    def _generate_model_integrity(self, final_path: str, *, published_path: Optional[str] = None) -> None:
         """Art. 15: Generate SHA-256 checksums for all output artifacts."""
         try:
             from .compliance import generate_model_integrity
 
             integrity = generate_model_integrity(final_path)
+            if published_path is not None:
+                integrity["model_path"] = published_path
             integrity_path = os.path.join(final_path, "model_integrity.json")
 
             with open(integrity_path, "w") as f:
@@ -2248,12 +2247,14 @@ class ForgeTrainer:
             # successful run.
             logger.warning("Failed to generate model integrity: %s", e)
 
-    def _generate_deployer_instructions(self, final_path: str, metrics: Dict[str, float]) -> None:
+    def _generate_deployer_instructions(
+        self, final_path: str, metrics: Dict[str, float], *, published_path: Optional[str] = None
+    ) -> None:
         """Art. 13: Generate deployer instructions document."""
         try:
             from .compliance import generate_deployer_instructions
 
-            generate_deployer_instructions(self.config, metrics, final_path)
+            generate_deployer_instructions(self.config, metrics, final_path, model_location=published_path)
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
             # OSError: filesystem write. ValueError/TypeError: template
             # rendering on unexpected metrics shape. AttributeError /
