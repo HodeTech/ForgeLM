@@ -18,7 +18,7 @@ $ docker run --gpus all \
     -v $HOME/.cache/huggingface:/root/.cache/huggingface \
     -e HF_TOKEN \
     ghcr.io/hodetech/forgelm:latest \
-    forgelm --config /workspace/configs/run.yaml
+    --config /workspace/configs/run.yaml
 ```
 
 `--gpus all` host'ta NVIDIA Container Toolkit ister. Projenizi `/workspace` olarak ve HuggingFace cache'ini mount edin; model indirmeleri koşular arası kalıcı olur.
@@ -58,7 +58,7 @@ services:
       - HF_TOKEN
       - WANDB_API_KEY
       - SLACK_WEBHOOK
-    command: forgelm --config /workspace/configs/run.yaml
+    command: ["--config", "/workspace/configs/run.yaml"]
 
   mlflow:
     image: ghcr.io/mlflow/mlflow:latest
@@ -84,7 +84,7 @@ $ docker compose up trainer
 $ git clone https://github.com/HodeTech/ForgeLM
 $ cd ForgeLM
 $ docker build -t forgelm:custom -f Dockerfile .
-$ docker run --gpus all forgelm:custom forgelm --version
+$ docker run --gpus all forgelm:custom --version
 ```
 
 Dockerfile çok-aşamalı: builder aşaması ağır bağımlılıkları (CUDA, PyTorch, bitsandbytes) kurar, sonra runtime aşaması derlenmiş artifact'ları kopyalar. Toplam build süresi: hızlı bağlantıda ~15 dakika.

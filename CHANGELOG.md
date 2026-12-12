@@ -16,11 +16,29 @@ All notable changes to ForgeLM are documented here.
 
 ### Changed
 
+- The tag workflow now attaches 12 CycloneDX 1.5 runtime inventories to the GitHub Release after PyPI
+  publication. Each describes a clean wheel installation with available license and archive hash metadata.
+  The base wheel runs a smoke test before extras. Retries validate all existing assets before uploading,
+  including on drafts. Tags from `v0.5.5` through `v0.11.1` used temporary Actions artifacts (#114).
+
+- GGUF export and `doctor` check `FORGELM_GGUF_CONVERTER` in a full llama.cpp checkout. The optional
+  `[export]` bindings retain their own `extras.export` probe. The separate `gguf.converter` check follows
+  symlinks and supports both monolithic and split layouts (#113). The GRPO notebook uses the pinned training fix (#106).
+
 - Approval CI examples preserve failure exit codes, and overdue-approval examples read numeric `age_seconds`.
   The English and Turkish evidence guides document operator attribution and the separate audit, compliance and
   model-integrity outputs (#73, #90, #94, #96, #99, #417, #448, #456).
 
 ### Fixed
+
+- GRPO reserves completion space within known model context limits, handles chat and processor inputs,
+  and reports retained rows in governance evidence. An incomplete generation group or zero training
+  steps stops publication. TRL 1.x no longer receives the removed `max_prompt_length` argument (#106).
+
+- Wheel and Docker installs include the three DeepSpeed presets. Missing legacy `configs/deepspeed/` preset paths
+  fall back to packaged resources with a warning. Training and `--dry-run` reject non-finite JSON numbers (#110, #115, CR-A02-004, CR-MISC-002).
+
+- The default DeepSpeed ZeRO-2 preset now uses a numeric all-gather bucket size so Accelerate can finish startup (#410, CR-A16-007).
 
 - Offline training skips webhooks and rejects API teachers, API judges, W&B and MLflow before dispatch.
   Cached snapshots and prepared datasets apply to individual offline stages and benchmark tasks.

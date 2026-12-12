@@ -65,8 +65,8 @@ Three readers:
   third-party vendor management. Annex A controls in those areas (A.5.x
   organisational, A.6.1–A.6.6 people, A.7.x physical) are deployer-side full
   stop.
-- **Not a CA / certificate authority.** Salt + HMAC chain are tamper-evident,
-  not non-repudiation in a PKI sense.
+- HMAC authentication requires `FORGELM_AUDIT_SECRET`. Protect the secret and archive the log and genesis manifest independently.
+
 - **Not a SIEM / log aggregator.** ForgeLM emits audit events to a JSONL file;
   the deployer ships them to Splunk / Datadog / etc. via webhook or filebeat.
 - **Not a key-management system.** ForgeLM consumes `FORGELM_AUDIT_SECRET`
@@ -102,7 +102,7 @@ auditable evidence. Cited symbols are real (verified against
 | Capability                          | Symbol                                                     | Evidence artefact                                       |
 |-------------------------------------|------------------------------------------------------------|---------------------------------------------------------|
 | Append-only audit log               | `forgelm.compliance.AuditLogger`                           | `audit_log.jsonl` + `.manifest.json`                    |
-| HMAC chain verification             | `forgelm verify-audit` (+ `--require-hmac`)                | exit 0/1/2/3, JSON envelope                             |
+| HMAC chain verification             | `forgelm verify-audit` (+ `--require-hmac`)                | exit 0 for verified, 1 for invalid input, 6 for an integrity mismatch |
 | Operator identity                   | `FORGELM_OPERATOR`, `getpass.getuser()` fallback           | every audit entry's `operator` field                    |
 | Genesis manifest sidecar            | `_check_genesis_manifest`, manifest-truncation refusal     | `<output_dir>/audit_log.manifest.json`                  |
 | Salted identifier hashing           | `_purge._resolve_salt`, `_purge._hash_target_id`           | `data.erasure_*` `target_id`, `data.access_request_query` `query_hash` |
@@ -117,14 +117,14 @@ auditable evidence. Cited symbols are real (verified against
 | Annex IV bundle verification        | `forgelm verify-annex-iv` (Phase 36)                       | manifest-hash check, missing-artefact detection         |
 | GGUF integrity                      | `forgelm verify-gguf` (Phase 36)                           | magic header + `.sha256` sidecar                        |
 | Risk classification gate            | `_warn_high_risk_compliance` (Faz 28 strict gate)          | `ConfigError` for high-risk + safety-disabled           |
-| Auto-revert                         | `evaluation.auto_revert` + safety-eval                     | `model.reverted` audit event                         |
+| Auto-revert                         | `evaluation.auto_revert` + safety-eval                     | `model.reverted` records the deletion decision. Check for `model.revert_failed`. |
 | Webhook lifecycle                   | `notify_start/succeeded/failed/reverted/awaiting_approval` (Phase 8) | webhook event payload + audit trail              |
-| HTTP discipline                     | `safe_post` (Phase 7)                                      | SSRF guard, TLS-only, no-redirect, header masking       |
+| HTTP discipline                     | `safe_post` (Phase 7)                                      | HTTPS by default. Webhooks allow HTTP unless `webhook.require_https: true`. |
 | Data audit pipeline                 | `forgelm audit` (Phase 11)                                 | `data_audit_report.json` (PII / secrets / dedup)        |
 | Annex IV §8 governance              | `_data_governance_block` (compliance.py)                   | `data_governance_report.json` Article 10                |
 | Model integrity generation          | `generate_model_integrity` (delegates to `_hash_file`)     | `model_integrity.json`                                  |
-| Model-integrity manifest verification | `forgelm verify-integrity` (Wave 2b / Art. 15)           | exit 0/1/2, JSON envelope                               |
-| SBOM                                | `tools/generate_sbom.py` (Wave 2 era)                      | CycloneDX 1.5 JSON per (OS, py-version), uploaded as release artefact |
+| Model-integrity manifest verification | `forgelm verify-integrity` (Wave 2b / Art. 15)           | exit 0 for verified, 1 for invalid input, 6 for an integrity mismatch |
+| SBOM                                | `tools/generate_sbom.py` (Wave 2 era)                      | CycloneDX 1.5 base runtime inventory per OS and Python version, published after the PyPI job |
 | Bilingual EN+TR docs                | `tools/check_bilingual_parity.py` (Phase 24)               | strict-mode diff exit code                              |
 
 Not in this table: features that exist in the codebase but do not produce
@@ -163,27 +163,27 @@ Each row classifies coverage as one of:
 | A.5.11 Return of assets | OOS | — | Decommissioning of deployed models | Out of scope |
 | A.5.12 Classification of information | FL-helps | `compliance.risk_classification` 5-tier (`unacceptable`/`high-risk`/`limited-risk`/`minimal-risk`/`out-of-scope`) | Map ForgeLM risk tiers to corporate confidentiality classes | Org classification scheme deployer-side |
 | A.5.13 Labelling of information | FL-helps | `model_card.md` produced per run; risk classification stamped into manifest | Apply org-wide labelling on top of ForgeLM artefacts | Label taxonomy deployer-side |
-| A.5.14 Information transfer | FL-helps | `safe_post` webhook discipline (TLS / SSRF / scheme); no plaintext PII in webhook payload | Sign data-transfer agreements with webhook recipients (Slack, Teams, etc.) | DTA legal deployer-side |
+| A.5.14 Information transfer | FL-helps | Webhook URL checks. Set `webhook.require_https: true` to enforce HTTPS. | Sign data-transfer agreements with webhook recipients (Slack, Teams, etc.) | DTA legal deployer-side |
 | A.5.15 Access control | FL-helps | Operator identity attribution; salted identifier hashing | IdP integration + per-runner credentials | Access-policy authoring deployer-side |
 | A.5.16 Identity management | FL-helps | `FORGELM_OPERATOR` env contract; `getpass.getuser()` fallback | Configure CI runner to set FORGELM_OPERATOR from CI metadata | Identity directory deployer-side |
-| A.5.17 Authentication information | FL-helps | `safe_post` rejects auth headers in non-HTTPS requests; `_mask` hides tokens in error logs | Vault-store webhook secrets, HF tokens, model-registry credentials | KMS deployer-side |
+| A.5.17 Authentication information | FL-helps | Judge and teacher calls require HTTPS. For webhooks, explicitly require HTTPS before sending sensitive data. | Vault-store webhook secrets, HF tokens, model-registry credentials | KMS deployer-side |
 | A.5.18 Access rights | FL-helps | `human_approval` gate gives a recordable "deny" path | Manage reviewer-list per `evaluation.require_human_approval` | RBAC deployer-side |
 | A.5.19 Information security in supplier relationships | FL-helps | `_fingerprint_hf_revision` records the **dataset** repo's Hub commit SHA, graded `loaded` (the SHA `load_dataset` was pinned to), `unverified` (a lookup not tied to any load), `local_path` (files on disk — no Hub commit exists) or `unresolved` (no SHA obtained; the reason is stated); `model.revision` pins the **base model** and `model_lineage.base_model_revision` records what the load used; SBOM lists every transitive dep. The safety classifier, LLM judge, GRPO reward model and synthetic teacher are pinned by `evaluation.safety.classifier_revision`, `evaluation.llm_judge.judge_model_revision`, `training.grpo_reward_model_revision` and `synthetic.teacher_revision`, and each resolved commit is recorded under `model_lineage.component_revisions`. **Residual risk:** merge sources are still loaded unpinned, and standalone `forgelm safety-eval` takes no config so its classifier load is unpinned — see `docs/reference/configuration.md` "Hub revision pinning" | Vendor risk assessments for HF, base-model providers | Vendor questionnaires deployer-side |
 | A.5.20 Addressing information security within supplier agreements | OOS | — | Supplier MSA security clauses | Out of scope |
-| A.5.21 Managing information security in the ICT supply chain | FL-helps | SBOM (CycloneDX 1.5 per OS/py-version) attached to every release; `pip-audit` (Faz 23) | Track upstream CVE advisories; subscribe to GitHub Dependabot for forgelm itself | Org-wide supply-chain program deployer-side |
+| A.5.21 Managing information security in the ICT supply chain | FL-helps | Release SBOMs for supported OS and Python combinations under the current workflow. See §6 for historical limits. | Track upstream CVE advisories; subscribe to GitHub Dependabot for forgelm itself | Org-wide supply-chain program deployer-side |
 | A.5.22 Monitoring, review and change management of supplier services | OOS | — | Supplier annual review | Out of scope |
 | A.5.23 Information security for use of cloud services | OOS | — | Cloud-provider security configuration | ForgeLM is cloud-agnostic |
 | A.5.24 Information security incident management planning and preparation | FL-helps | `sop_incident_response.md` QMS template; audit chain preserves incident state | Establish IR team, on-call rotation | Org structure deployer-side |
-| A.5.25 Assessment and decision on information security events | FL-helps | `data.erasure_failed`, `pipeline.failed`, `audit.classifier_load_failed` events with `error_class`+`error_message` | Triage runbook tied to event class | Triage process deployer-side |
-| A.5.26 Response to information security incidents | FL-helps | Audit chain preserves before/after state through HMAC chain | Document runbook actions per event class | Runbook deployer-side |
+| A.5.25 Assessment and decision on information security events | FL-helps | `data.erasure_failed` carries `error_class` and `error_message`, `pipeline.failed` carries `error` and `audit.classifier_load_failed` carries `classifier` and `reason` | Triage runbook tied to event class | Triage process deployer-side |
+| A.5.26 Response to information security incidents | FL-helps | Audit events form a hash chain with optional HMAC authentication. | Document runbook actions per event class | Runbook deployer-side |
 | A.5.27 Learning from information security incidents | FL-helps | `model.reverted` events accumulate post-mortem evidence | Weekly post-mortem cadence | Process deployer-side |
-| A.5.28 Collection of evidence | FL | `audit_log.jsonl` is forensic-grade (HMAC + hash chain + manifest sidecar); `forgelm verify-audit` validates | Ship to write-once storage (S3 Object Lock, Azure Immutable Blob) | Storage substrate deployer-side |
-| A.5.29 Information security during disruption | FL-helps | `auto_revert` flips to baseline model on safety regression; `model.reverted` event | Document base-model retention; multi-region replicas | DR infra deployer-side |
+| A.5.28 Collection of evidence | FL | `audit_log.jsonl` hash chain and genesis manifest. Set `FORGELM_AUDIT_SECRET` and check with `forgelm verify-audit --require-hmac` for keyed verification. | Ship to write-once storage (S3 Object Lock, Azure Immutable Blob) | Storage substrate deployer-side |
+| A.5.29 Information security during disruption | FL-helps | A measured training gate breach exits 3. With `auto_revert` enabled ForgeLM attempts to delete the unpublished candidate. Previous deployments remain unchanged. | Document base-model retention; multi-region replicas | DR infra deployer-side |
 | A.5.30 ICT readiness for business continuity | OOS | — | DR planning | Out of scope |
 | A.5.31 Identification of legal, statutory, regulatory and contractual requirements | FL-helps | EU AI Act mapping in `compliance.py`; GDPR Article 15/17 handling; Annex IV bundle | Track jurisdictional rule changes (e.g. UK Online Safety Act updates) | Legal monitoring deployer-side |
-| A.5.32 Intellectual property rights | FL-helps | License extraction in SBOM; HF Hub model-card metadata recorded in manifest | Track per-model license terms | Legal review deployer-side |
-| A.5.33 Protection of records | FL | `audit_log.jsonl` append-only with HMAC + manifest sidecar (`_check_genesis_manifest` refuses truncate-and-resume) | Off-site replicate the audit log | Storage substrate deployer-side |
-| A.5.34 Privacy and protection of PII | FL | `forgelm reverse-pii` Article 15; `forgelm purge` Article 17; `forgelm audit` PII detection + masking; salted hashing in audit events | Subject access request workflow + DPIA | Workflow + DPIA template deployer-side |
+| A.5.32 Intellectual property rights | FL-helps | Release SBOMs record available package license metadata. Collect model and dataset terms separately. | Track per-model license terms | Legal review deployer-side |
+| A.5.33 Protection of records | FL | Append-only audit log, genesis manifest, optional HMAC | Off-site replicate the audit log | Storage substrate deployer-side |
+| A.5.34 Privacy and protection of PII | FL | `forgelm audit` reports PII. Apply masking during `forgelm ingest`. Subject workflows include `reverse-pii` and `purge`. | Subject access request workflow + DPIA | Workflow + DPIA template deployer-side |
 | A.5.35 Independent review of information security | OOS | — | Annual external audit | Out of scope |
 | A.5.36 Compliance with policies, rules and standards for information security | FL-helps | Pydantic config validation; `forgelm doctor`; CI gates (`forgelm --dry-run`) | Org-wide policy enforcement | Out of scope (org governance) |
 | A.5.37 Documented operating procedures | FL-helps | QMS templates (5 SOPs in `docs/qms/` shipping; 4 more added Faz 23) | Adapt to org context | Org-specific deployer-side |
@@ -233,29 +233,29 @@ ForgeLM contributes nothing here.
 | A.8.2 Privileged access rights | FL-helps | Operator attribution on every audit entry, including approval and rejection | RBAC at IdP layer |
 | A.8.3 Information access restriction | FL | Salted identifier hashing in audit events; `forgelm reverse-pii` exposes Article 15 access path; `data_audit_report.json` PII registry | Subject access request workflow |
 | A.8.4 Access to source code | FL-helps | `model.trust_remote_code` defaults `False`. **`model.revision` pins the base-model repo, which is what bounds the repo-bundled code `trust_remote_code: true` would execute** — a run with `trust_remote_code: true` and no `model.revision` executes whatever code the upstream default branch carries at load time. `_fingerprint_hf_revision` is evidence about the **dataset** repo only and says nothing about executable code. The judge and GRPO reward-model loads are pinned by their `*_revision` fields; the classifier load is not.  All three run with `trust_remote_code=False` | VCS access control; require `model.revision` wherever `trust_remote_code: true` is approved |
-| A.8.5 Secure authentication | FL-helps | `safe_post` rejects auth headers on non-HTTPS; webhook secret discipline | MFA + token rotation |
+| A.8.5 Secure authentication | FL-helps | `safe_post` enforces the caller’s transport policy. It has no separate rule blocking authentication headers over HTTP. | MFA + token rotation |
 | A.8.6 Capacity management | FL-helps | `forgelm doctor` reports VRAM / CPU / RAM; `resource_usage` block in manifest | Quota / autoscaling |
 | A.8.7 Protection against malware | OOS | — | Antivirus on training hosts |
 | A.8.8 Management of technical vulnerabilities | FL-helps | SBOM (CycloneDX 1.5); `pip-audit` nightly (Faz 23); `bandit` CI (Faz 23); Pydantic config validation | OS patch management |
 | A.8.9 Configuration management | FL | YAML config validated via Pydantic; `forgelm --dry-run` gate; `config_hash` (per-run manifest sidecar field) in audit events | Version-control configs |
 | A.8.10 Information deletion | FL | `forgelm purge` Article 17; salted-hash audit; `data.erasure_warning_memorisation` flags model-weight retention risk | DSAR workflow |
-| A.8.11 Data masking | FL | `forgelm audit` regex + Presidio ML-NER masking; `_SECRET_PATTERNS` credentials scan | Masking strategy decisions (replace vs delete) |
+| A.8.11 Data masking | FL | `forgelm audit` detects sensitive data. Use `forgelm ingest --pii-mask`, `--secrets-mask` or `--all-mask` to mask it. | Masking strategy decisions (replace vs delete) |
 | A.8.12 Data leakage prevention | FL | `forgelm reverse-pii` plaintext residual scan; webhook never carries raw training rows | DLP at egress / endpoint |
 | A.8.13 Information backup | FL-helps | `audit_log.jsonl` + `.manifest.json` form a backupable unit; Annex IV bundle (`forgelm --compliance-export`) | Off-site backup with encryption |
 | A.8.14 Redundancy of information processing facilities | OOS | — | Multi-AZ infra |
-| A.8.15 Logging | FL | `audit_log.jsonl` JSON Lines + HMAC chain + genesis manifest; `forgelm verify-audit` validates | Ship to SIEM |
+| A.8.15 Logging | FL | `audit_log.jsonl` hash chain, optional HMAC and genesis manifest. Verify with `forgelm verify-audit`. | Ship to SIEM |
 | A.8.16 Monitoring activities | FL-helps | Webhook lifecycle notifications and `safety_trend.jsonl` evaluation trends; external monitoring-plan metadata only | Operate monitoring and define alert thresholds |
 | A.8.17 Clock synchronisation | FL-helps | All audit entries ISO-8601 UTC | NTP on training hosts |
 | A.8.18 Use of privileged utility programs | OOS | — | OS-level privilege management |
 | A.8.19 Installation of software on operational systems | FL-helps | `forgelm doctor` reports installed packages + versions; `pyproject.toml` pins; `pip install forgelm==X.Y.Z` | Package allowlist |
-| A.8.20 Networks security | FL-helps | `safe_post` HTTPS-only, SSRF guard, no redirect; `model.trust_remote_code=False` default | Egress firewall |
-| A.8.21 Security of network services | FL-helps | TLS-only webhooks; `FORGELM_AUDIT_SECRET` HMAC | TLS 1.2+ enforcement; cert rotation |
+| A.8.20 Networks security | FL-helps | `safe_post` requires HTTPS by default. Webhook policy permits HTTP unless explicitly disabled. | Egress firewall |
+| A.8.21 Security of network services | FL-helps | Set `webhook.require_https: true`. Audit HMAC applies only to audit records. | TLS 1.2+ enforcement; cert rotation |
 | A.8.22 Segregation of networks | OOS | — | VPC / subnet design |
 | A.8.23 Web filtering | OOS | — | Egress proxy |
-| A.8.24 Use of cryptography | FL | SHA-256 + HMAC-SHA-256 (audit chain key = `SHA-256(FORGELM_AUDIT_SECRET ‖ run_id)`, see `AuditLogger.__init__`, `forgelm/compliance.py:164`); salted SHA-256 identifier hashing for purge / reverse-pii (`_purge._resolve_salt`, distinct concern) | KMS for `FORGELM_AUDIT_SECRET` |
+| A.8.24 Use of cryptography | FL | SHA-256 hash chain and optional per-entry HMAC-SHA-256 derived from `FORGELM_AUDIT_SECRET` and run ID | KMS for `FORGELM_AUDIT_SECRET` |
 | A.8.25 Secure development life cycle | FL-helps | `docs/standards/code-review.md` + `docs/standards/release.md` + CI gates (ruff, pytest, dry-run, parity, SBOM) | SDLC framework |
 | A.8.26 Application security requirements | FL-helps | F-compliance-110 strict gate; Pydantic config validation; ReDoS guard in `_reverse_pii` | App-level threat modelling |
-| A.8.27 Secure system architecture and engineering principles | FL-helps | Append-only audit log architecture (`flock`+`fsync` per line); audit chain HMAC; lazy import discipline; `safe_post` SSRF guard | Defence-in-depth design |
+| A.8.27 Secure system architecture and engineering principles | FL-helps | Append-only audit log with `fsync` and optional HMAC. POSIX uses `flock`. On Windows, use a single writer per output directory or serialize writers externally. | Defence-in-depth design |
 | A.8.28 Secure coding | FL-helps | `docs/standards/coding.md` standards; type hints throughout; CommonMark escaping in `_sanitize_md_list` | Custom-extension review |
 | A.8.29 Security testing in development and acceptance | FL-helps | `pytest` test suite across ~70 modules (post-Wave 5); `bandit` static analysis (Faz 23); `forgelm safety-eval` standalone gate | E2E security tests |
 | A.8.30 Outsourced development | OOS | — | Third-party-developer security |
@@ -299,14 +299,14 @@ categories are scoped per-engagement.
 | CC2.3   | Communicates with regulators           | Annex IV bundle + `compliance_report.json` are the artefacts the deployer ships to the regulator on request; ForgeLM does NOT operate the communication channel itself | Regulator contact list + ship process |
 | CC3.1   | Specifies suitable objectives          | `compliance.intended_purpose`; risk classification               | Adopt |
 | CC3.2   | Identifies and analyses risks          | `risk_assessment` Pydantic block; safety eval                    | Risk register |
-| CC3.3   | Considers fraud risks                  | Audit log tamper-evidence; HMAC chain; manifest sidecar         | Fraud taxonomy |
+| CC3.3   | Considers fraud risks                  | Audit hash chain, optional HMAC and genesis manifest | Fraud taxonomy |
 | CC3.4   | Identifies and assesses changes        | `human_approval.required` gate; `pipeline.config_hash`           | Change review board |
 | CC4.1   | Selects, develops, performs evaluations| `forgelm verify-audit`; `forgelm safety-eval`                    | Periodic schedule |
 | CC4.2   | Communicates internal-control deficiencies | `pipeline.failed`/`reverted`/`erasure_failed` audit events     | Deficiency reporting |
 | CC5.1   | Selects, develops control activities   | F-compliance-110 strict gate; auto-revert; staging               | Control matrix |
 | CC5.2   | Selects general IT controls            | `safe_post` HTTP discipline; Pydantic config validation          | Adopt |
 | CC5.3   | Deploys policies and procedures        | `docs/qms/` 5 SOPs (Wave 0); 4 new in Faz 23                     | Adoption record |
-| CC6.1   | Logical-access security software       | Operator-id attribution; HMAC chain                              | IdP / RBAC |
+| CC6.1   | Logical-access security software       | Self-reported operator identity and optional audit HMAC | IdP / RBAC |
 | CC6.2   | Authorises new internal users          | `human_approval.required`/`granted` chain                        | Onboarding workflow |
 | CC6.3   | Removes access for terminated users    | (Deployer revokes CI runner identity)                            | Offboarding workflow |
 | CC6.4   | Restricts physical access              | OOS                                                              | Datacenter security |
@@ -316,7 +316,7 @@ categories are scoped per-engagement.
 | CC6.8   | Detects/prevents unauthorised software  | SBOM (Wave 2 era); `pip-audit` nightly (Faz 23); `bandit` CI (Faz 23) | Allowlist |
 | CC7.1   | Detects vulnerabilities                | `pip-audit` nightly (Faz 23); CVE feed                           | Vuln-mgmt cadence |
 | CC7.2   | Monitors system components             | `forgelm verify-audit`; `forgelm verify-gguf`; `safety_trend.jsonl` | SIEM dashboards |
-| CC7.3   | Evaluates security events              | `data.erasure_failed`, `pipeline.failed` events with `error_class`+`error_message` | Triage runbook |
+| CC7.3   | Evaluates security events              | `data.erasure_failed` carries `error_class` and `error_message`, `pipeline.failed` carries `error` and `audit.classifier_load_failed` carries `classifier` and `reason` | Triage runbook |
 | CC7.4   | Responds to security events            | `auto_revert`, `model.reverted` event; `data.erasure_failed` event | IR runbook |
 | CC7.5   | Identifies, develops corrective actions| `human_approval.rejected` event; `sop_change_management.md`     | CAPA cadence |
 | CC8.1   | Authorises changes                     | `forgelm approve` Article 14 gate; staging dir                  | Change Advisory Board |
@@ -330,7 +330,7 @@ ForgeLM is a single-node CLI; availability is dominantly deployer-side.
 | Control | ForgeLM contribution | Deployer responsibility |
 |---|---|---|
 | A1.1 Capacity planning | `forgelm doctor` resource report + `resource_usage` manifest block | Multi-AZ + autoscaling |
-| A1.2 Recovery from incidents | `auto_revert` swap-back to baseline; audit chain continuity on resume | Runbook + drills |
+| A1.2 Recovery from incidents | Failed candidates can be deleted automatically. Redeploy the previous model explicitly if recovery is needed. | Runbook + drills |
 | A1.3 Environmental protections | OOS | Datacenter UPS / generator |
 
 ### 4.3 Processing Integrity (PI1.x) — strong ForgeLM contribution
@@ -338,7 +338,7 @@ ForgeLM is a single-node CLI; availability is dominantly deployer-side.
 | Control | ForgeLM contribution |
 |---|---|
 | PI1.1 Quality of inputs | `compute_dataset_fingerprint` (SHA-256 + size + mtime); `data_governance_report` (collection_method, annotation_process, known_biases, personal_data_included, dpia_completed) |
-| PI1.2 System processing | `forgelm verify-audit` validates HMAC chain end-to-end; `data_audit_report.json` flags PII / secrets / dedup before training |
+| PI1.2 System processing | Use `forgelm verify-audit --require-hmac` with the audit secret to require keyed verification. Data audit reports flag potential issues. |
 | PI1.3 Outputs are accurate | `model_integrity.json` SHA-256 checksums per artefact; `model_card.md` with HF YAML front-matter |
 | PI1.4 Inputs traceable | `_describe_adapter_method` canonicalisation; `pipeline.config_hash`; dataset Hub commit SHA — trustworthy as input traceability only when `hf_revision_source: loaded`, since `unverified` is a manifest-time lookup with no coupling to the load |
 | PI1.5 Outputs traceable | Annex IV bundle co-locates manifest + report + audit + integrity in one ZIP |
@@ -361,7 +361,7 @@ ForgeLM is a single-node CLI; availability is dominantly deployer-side.
 | P4.1 Use, retention, and disposal | `retention.staging_ttl_days` (canonical; legacy alias `evaluation.staging_ttl_days` forwards transparently during the v0.5.5 → v0.6.x deprecation window) + `forgelm purge --check-policy` retention audit |
 | P5.1 Access | `forgelm reverse-pii` Article 15 scan; salted query-hash in audit |
 | P5.2 Inquiries and complaints | (Deployer-side workflow) |
-| P6.1 Disclosure to third parties | `safe_post` webhook discipline (TLS + URL-secrecy); HMAC payload signing not yet implemented (Phase 28+ backlog) — destination-side authenticity is the receiving system's responsibility |
+| P6.1 Disclosure to third parties | Require HTTPS explicitly for webhooks. Recipients must authenticate the source separately. |
 | P6.2 Third-party agreements | (Deployer DPAs) |
 | P7.1 Breach notification | `data.erasure_failed`, `audit.classifier_load_failed` events feed breach-detection |
 | P7.2 Breach disclosure | (Deployer regulator-contact playbook) |
@@ -372,9 +372,7 @@ ForgeLM is a single-node CLI; availability is dominantly deployer-side.
 Items that the closure plan + this design identify as gaps closed in
 Faz 23, **not** as out-of-scope:
 
-1. **`pip-audit` nightly integration.** SBOM exists; supply-chain CVE
-   scanning does not. Faz 23 adds a nightly job that fails on
-   high-severity findings.
+1. **`pip-audit` nightly integration.** Dependency scanning runs nightly and fails on high, critical and unknown severities.
 2. **`bandit` CI integration.** Static security scan; `[tool.bandit]`
    config block exists in `pyproject.toml` but no workflow consumes it
    yet. Faz 23 wires it into `ci.yml`.
@@ -404,65 +402,29 @@ Faz 23, **not** as out-of-scope:
 13. **`sop_change_management.md` expansion.** ISO A.8.32 mapping; CI
     gates explicitly named as the change-control mechanism.
 14. **CHANGELOG entry.** Wave 4 / Faz 22-23 line.
-15. **`tests/test_sbom.py::test_deterministic`.** Same git tree → byte-
-    identical SBOM; pin determinism contract.
+15. **`tests/test_supply_chain_security.py`** checks stable content for fixed inputs and release attachment behaviour.
 
-## 6. SBOM tooling — current state and Faz 23 additions
+## 6. SBOM tooling and evidence limits
 
-**What's already shipped (Wave 2 era):**
+Each matrix cell installs the base wheel in a clean environment. Before installing extras
+or test tools, `tools/generate_sbom.py --install-report install-report.json` reads pip's installation
+report. The CycloneDX 1.5 document lists ForgeLM as the root, with resolved package versions,
+package URLs, available archive hashes and declared license metadata. A missing declaration
+requires manual review. Check model and dataset terms separately.
 
-`tools/generate_sbom.py` produces CycloneDX 1.5 JSON (177 lines, pure
-stdlib emitter). `.github/workflows/publish.yml` runs it on every
-release tag in the `cross-os-tests` job (line 94–101) and uploads
-`sbom-<os>-py<version>.json` per (OS, Python) pair as artefacts.
-
-**Why CycloneDX, not SPDX (closure-plan revision).** The closure plan
-originally called for SPDX 2.3. The Wave 2 implementer chose CycloneDX
-1.5 instead because:
-
-- Both formats are ISO/SOC 2 auditable; auditors accept either.
-- CycloneDX 1.5 has stronger first-class supply-chain semantics
-  (vulnerability disclosures, BOM dependencies graph).
-- `Dependency-Track` ≥ 4.10 — the most common open-source SBOM
-  consumer — natively ingests CycloneDX 1.5.
-- The existing emitter has zero external dependencies (pure stdlib +
-  `importlib.metadata`).
-
-Faz 23 keeps CycloneDX 1.5; SPDX format addition is deferred to a
-later wave if a deployer specifically requests SPDX. (The deployer
-guide in Faz 23 documents this choice and offers the user a
-"convert with `cyclonedx-py`" recipe if SPDX is required.)
-
-**What Faz 23 adds:**
-
-- `tests/test_sbom.py::test_deterministic` — same input must produce
-  byte-identical output.
-- `tests/test_sbom.py::test_cyclonedx_schema_valid` — JSON validates
-  against CycloneDX 1.5 schema (use `jsonschema` from optional dev
-  extra, not at runtime).
-- Documentation: `docs/reference/supply_chain_security.md` (+ TR)
-  documenting the SBOM artefact, where to download it, how to
-  consume it.
+After the PyPI job succeeds, `release-sboms` attaches all 12 files to the GitHub Release.
+Before `v0.5.5` the workflow produced no SBOM. Releases from `v0.5.5` through `v0.11.1` used temporary Actions artifacts containing the runner's
+installed packages, including test tooling. Once these expire, a new installation cannot
+establish what the original runner contained. Follow the [supply-chain guide](../reference/supply_chain_security.md)
+for retrieval and comparison.
 
 ## 7. Vulnerability scanning — Faz 23 implementation plan
 
 ### 7.1 `pip-audit` (supply-chain CVE scan)
 
-- **Where:** `.github/workflows/nightly.yml` (existing daily 03:00 UTC).
-- **Step:**
-  ```yaml
-  - name: pip-audit (supply-chain CVE scan)
-    if: always()  # run even if previous step soft-failed
-    run: |
-      pip install 'pip-audit>=2.7.0,<3.0.0'
-      pip-audit --strict --format json --output /tmp/pip-audit.json || true
-      python tools/check_pip_audit.py /tmp/pip-audit.json
-  ```
-- **Behaviour:** New helper `tools/check_pip_audit.py` parses the
-  JSON; `high`-severity findings exit 1 (fail nightly); medium / low
-  emit warnings via `::warning::` GitHub annotation.
-- **Suppression:** When a CVE is acknowledged + tracked, list it in
-  `tools/.pip-audit-ignore.json` with rationale + review date.
+The nightly workflow runs at 03:00 UTC against pip-audit's default PyPI service.
+`tools/check_pip_audit.py` fails on high, critical or unknown severity, warns on
+medium and stays silent on low. Record reviewed exceptions in `tools/pip_audit_ignores.yaml`.
 
 ### 7.2 `bandit` (static code security)
 
@@ -559,10 +521,10 @@ template:
 | R-01 | Training-data poisoning (adversarial corpus) | Med | High | `forgelm audit` PII / secrets / quality scan; data fingerprint pinned in manifest; deployer pre-flight review | Med → Low |
 | R-02 | Supply-chain compromise (compromised PyPI dep) | Low | High | SBOM; `pip-audit` nightly; `forgelm doctor` pre-flight | Low |
 | R-03 | Credential leak (HF token in config / log) | Med | Med | `safe_post` mask; `[ingestion-pii-ml]` secrets scan; `_sanitize_md_list` in deployer instructions | Low |
-| R-04 | Audit-log tampering | Low | High | Append-only + HMAC + manifest sidecar; `forgelm verify-audit` | Low |
+| R-04 | Audit-log tampering | Low | High | Append-only hash chain, optional HMAC, genesis manifest and independent archival | Low |
 | R-05 | Memorisation of removed PII (Article 17) | High | Med | `data.erasure_warning_memorisation` flag; `forgelm safety-eval` post-erasure | Med |
 | R-06 | Safety-classifier load failure | Med | High | F-compliance-110 strict gate raises `ConfigError`; `audit.classifier_load_failed` event | Low |
-| R-07 | Webhook SSRF / data exfiltration | Low | Med | `safe_post` SSRF guard; HTTPS-only; URL-secrecy via `url_env` (no HMAC body signing — Phase 28+ backlog) | Low |
+| R-07 | Webhook SSRF / data exfiltration | Low | Med | `safe_post` URL checks. Set `webhook.require_https: true` and store the URL via `url_env`. | Low |
 | R-08 | ReDoS via `--type custom` regex | Low | Low | POSIX SIGALRM 30s budget in `_scan_file_with_alarm` | Low |
 | R-09 | Cross-tool digest mismatch (purge vs reverse-pii) | Low | Med | Salted-SHA-256 reuse via `_resolve_salt`; `salt_source` in audit | Low |
 | R-10 | Unauthorised model deployment | Med | High | `evaluation.require_human_approval` Article 14 gate; staging dir | Low |
@@ -591,10 +553,9 @@ produces harmful output, accuracy drop, formatting errors).
 
 **Faz 23 additions:** ~80 new lines for security incidents:
 
-1. **Audit chain integrity violation** — `forgelm verify-audit` exits
-   non-zero. Runbook: isolate output_dir, capture `audit_log.jsonl`
-   + `.manifest.json` + `.sha256` sidecar, contact security team,
-   re-derive previous trusted state.
+1. **Audit verification** — exit 6 identifies an integrity mismatch. Preserve the log
+   and manifest for review. Exit 1 indicates a prerequisite or input problem.
+
 2. **Credential leak detected** — `forgelm audit` `_SECRET_PATTERNS`
    match in training corpus or webhook log. Runbook: rotate the leaked
    credential immediately, run `forgelm purge --row-id <leaked-row>`,
@@ -628,16 +589,17 @@ A.6.8, A.8.15, A.8.16.
 2. **Approval gate as Change Advisory Board substitute** — Article 14
    `forgelm approve` flow as the change-authorisation event. CC8.1
    mapping.
-3. **Rollback procedure** — `auto_revert` for in-pipeline; manual
-   redeploy of previous model SHA for post-deployment.
+3. **Rollback procedure** — `auto_revert` attempts to remove a failed unpublished
+   candidate. The operator handles redeployment of a previous model.
+
 4. **Configuration drift detection** — `tools/check_field_descriptions.py --strict`
    (CI) fails the build when a Pydantic field lacks a `description=`, and
    `tools/check_bilingual_parity.py --strict` enforces EN↔TR doc parity;
    the operator-facing configuration reference is maintained by hand and
    reviewed against the schema.
-5. **SBOM drift detection** — `tools/generate_sbom.py` deterministic
-   contract: a release's SBOM is reproducible from the corresponding
-   `git tag`.
+5. **SBOM drift detection** — compare the same platform and Python version across
+   releases. The same report and environment give stable components. Timestamps and
+   serial numbers vary, and a tag alone cannot reproduce the resolution.
 
 ## 11. Deployer-side audit cookbook (`iso_soc2_deployer_guide.md`)
 
@@ -662,7 +624,7 @@ A.6.8, A.8.15, A.8.16.
      `compute_dataset_fingerprint`, and the dataset Hub commit SHA —
      check `hf_revision_source: loaded` before treating the SHA as
      evidence of the corpus that trained the model.
-   - "Show me the supply chain" → SBOM artefacts on every release tag.
+   - "Show me the supply chain" → release assets or retained historical run artifacts (§6).
    - "Show me the access controls" → `FORGELM_OPERATOR` rotation log
      + IdP MFA records.
    - "Show me the encryption posture" → `docs/qms/encryption_at_rest.md`
@@ -677,13 +639,13 @@ A.6.8, A.8.15, A.8.16.
 | Pipeline | Step | Phase added | Failure behaviour |
 |---|---|---|---|
 | ci.yml | `bandit -r forgelm/ -c pyproject.toml` | Faz 23 | High-sev → fail; med → warn |
-| ci.yml | `pytest tests/test_sbom.py` | Faz 23 | SBOM determinism contract; fail on diff |
+| ci.yml | `pytest tests/test_supply_chain_security.py` | Faz 23 | Fixed-input SBOM content and release delivery |
 | ci.yml | `python3 tools/check_anchor_resolution.py` | Faz 26 | Markdown anchor resolution; strict mode in CI |
 | ci.yml | `tools/check_cli_help_consistency.py` | Faz 30 | CLI help ↔ doc cross-reference; strict mode |
-| nightly.yml | `pip-audit --strict` | Faz 23 | High-sev → fail; med → warn |
+| nightly.yml | `pip-audit --strict` | Faz 23 | High, critical or unknown fail. Medium warns. |
 | nightly.yml | `bandit` repeat | Faz 23 | High-sev → fail; med → warn |
-| publish.yml | `tools/generate_sbom.py` (per OS×py) | (existing Wave 2) | Already integrated |
-| publish.yml | upload SBOM to release | Faz 23 (deferred) | `gh release upload` step (deferred to maintainer triage) |
+| publish.yml | `tools/generate_sbom.py --install-report` | Release matrix | Per-platform base runtime |
+| publish.yml | `release-sboms` | After PyPI | Attach complete set to the GitHub Release |
 
 ## 13. Faz 23 implementation work breakdown
 
@@ -693,10 +655,9 @@ A.6.8, A.8.15, A.8.16.
 
 - [x] `pyproject.toml` — add `[project.optional-dependencies] security`.
 - [x] `tools/check_pip_audit.py` — parse pip-audit JSON, exit 1 on
-      high-severity, warn on med/low.
-- [x] `tools/check_bandit.py` — parse bandit JSON, same severity
-      tiering.
-- [x] `tests/test_sbom.py` — determinism contract + schema validation.
+      high, critical or unknown severity and warn on medium.
+- [x] `tools/check_bandit.py` — fail on high severity and warn on medium.
+- [x] `tests/test_supply_chain_security.py` — stable content and CycloneDX structure.
 - [x] `.github/workflows/ci.yml` — bandit step.
 - [x] `.github/workflows/nightly.yml` — pip-audit + bandit steps.
 
@@ -731,8 +692,8 @@ A.6.8, A.8.15, A.8.16.
 
 ### 13.5 Tests
 
-- [x] `tests/test_sbom.py::test_deterministic`.
-- [x] `tests/test_sbom.py::test_cyclonedx_1_5_schema_valid`.
+- [x] `tests/test_supply_chain_security.py` covers document structure, package metadata and release delivery.
+
 - [x] `tests/test_pip_audit_check.py` — `tools/check_pip_audit.py`
       severity-tiering logic on synthetic JSON.
 - [x] `tests/test_bandit_check.py` — `tools/check_bandit.py` severity
@@ -824,10 +785,9 @@ verify a chain that mixes secrets.
 
 **Q4.** *What encryption does ForgeLM apply at rest?*
 **A.** None — ForgeLM is encryption-substrate-agnostic. The deployer
-is responsible for disk / blob encryption. ForgeLM's audit chain is
-**integrity-protected** (HMAC + manifest sidecar), which is
-orthogonal to confidentiality. See `docs/qms/encryption_at_rest.md`
-(Faz 23) for the recommended substrate per asset class.
+is responsible for disk and blob encryption. ForgeLM records a hash chain and genesis
+manifest. Configure a separate audit secret for HMAC authentication. See
+`docs/qms/encryption_at_rest.md` for storage guidance.
 
 **Q5.** *How do I respond to a GDPR Article 15 access request using
 ForgeLM?*
@@ -843,19 +803,16 @@ The audit chain records the request + completion + any warnings
 `docs/guides/gdpr_erasure.md` for the full workflow.
 
 **Q7.** *Can ForgeLM help me pass a SOC 2 Type II observation?*
-**A.** Yes — ForgeLM's audit log is HMAC-chained and append-only;
-running `forgelm verify-audit` periodically (weekly cron is the
-deployer-guide recommendation) provides continuous-monitoring
-evidence. See §11 deployer guide outline.
+**A.** The append-only audit log supports periodic integrity checks. For keyed verification,
+configure `FORGELM_AUDIT_SECRET` before logging and run `forgelm verify-audit --require-hmac`
+with the same secret.
 
 **Q8.** *Where's the SBOM?*
-**A.** Generated on every release tag (`v*` pattern) by
-`tools/generate_sbom.py` and uploaded as a release artefact for each
-(OS × Python-version) matrix cell. Format is CycloneDX 1.5 JSON.
+**A.** See §6 for current GitHub Release assets and historical Actions retention.
 
 **Q9.** *Does ForgeLM scan its own dependencies for CVEs?*
 **A.** Yes — Faz 23 adds `pip-audit` to the nightly workflow.
-High-severity CVEs fail the nightly; medium / low warn.
+High, critical and unknown severities fail the nightly. Medium warns and low stays silent.
 
 **Q10.** *Does ForgeLM perform static security analysis on its own
 code?*

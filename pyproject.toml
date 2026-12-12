@@ -133,9 +133,9 @@ distributed = [
 # benefit). Kept as a no-op extra so `pip install forgelm[merging]` still resolves.
 merging = []
 
-# GGUF export. forgelm export runs llama.cpp's convert_hf_to_gguf.py, which no
-# llama-cpp-python wheel puts where ForgeLM searches: point FORGELM_GGUF_CONVERTER
-# at the copy in a llama.cpp checkout (docs/usermanuals/en/getting-started/installation.md).
+# Optional runtime bindings. GGUF conversion independently requires
+# FORGELM_GGUF_CONVERTER in a complete llama.cpp checkout
+# (docs/usermanuals/en/getting-started/installation.md).
 # Produces f16 and q8_0 GGUF directly. K-quants (q4_k_m etc.) require a
 # separate llama-quantize step; see docs/usermanuals/en/deployment/gguf-export.md for the full flow.
 # Linux and macOS only; Windows builds are available but less reliable.
@@ -279,6 +279,7 @@ include = ["forgelm*"]
 # `mypy --strict` / pyright consumers see in-source type hints without
 # a separate stubs package.  Empty file at forgelm/py.typed.
 "forgelm" = ["py.typed"]
+"forgelm.deepspeed_presets" = ["*.json"]
 # Phase 36: bundled default safety probes so `forgelm safety-eval
 # --default-probes` works after a wheel install.
 "forgelm.safety_prompts" = ["*.jsonl"]
@@ -298,7 +299,7 @@ include = ["forgelm*"]
 # markers had zero usages and documented a selection that never existed).
 addopts = "--cov=forgelm --cov-report=term-missing --cov-fail-under=40 --strict-markers"
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning"]
+filterwarnings = ["default::DeprecationWarning"]
 markers = [
     "fixture_drift: tests sensitive to upstream pricing/dataset drift; excluded from the release matrix via `pytest -m 'not fixture_drift'` in publish.yml",
     # A sibling of fixture_drift rather than a reuse of it: fixture_drift means

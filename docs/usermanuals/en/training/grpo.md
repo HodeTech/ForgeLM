@@ -7,6 +7,8 @@ description: Reinforcement learning for reasoning — train against a reward fun
 
 GRPO is the reinforcement-learning trainer in ForgeLM. The model generates several responses to each prompt, your reward function scores them, and GRPO updates the policy to favour higher-reward outputs. It's the right choice for tasks with verifiable correctness (math, code) or programmatic quality signals.
 
+ForgeLM counts the full prompt including the chat generation prefix. `model.max_length` caps the prompt alone. When the model declares a context window, ForgeLM also reserves `grpo_max_completion_length` within that window. Rows exceeding either limit are dropped intact. The training manifest records `grpo_prompts_excluded`. The governance report lists retained training rows in `splits.train` and records input counts, exclusions and unused validation rows under `grpo`.
+
 ## When to use GRPO
 
 | Use GRPO when... | Use DPO/SimPO when... |
@@ -34,12 +36,12 @@ flowchart LR
 ```yaml
 model:
   name_or_path: "./checkpoints/sft-base"
-  max_length: 4096
+  load_in_4bit: false
+  max_length: 512
 
 lora:
   r: 16
   alpha: 32
-  method: "lora"
   target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
 
 data:
@@ -47,36 +49,28 @@ data:
 
 training:
   trainer_type: "grpo"
-  num_train_epochs: 1
+  max_steps: 1
   per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
   learning_rate: 1.0e-6
-  grpo_num_generations: 8         # samples per prompt — flat field
-  grpo_max_completion_length: 512 # cap per generation
-  grpo_reward_model: "my_reward.score"  # importable callable; ForgeLM ships a built-in format/length fallback
+  grpo_num_generations: 4
+  grpo_max_completion_length: 32
+  report_to: "none"
   output_dir: "./checkpoints/grpo"
 ```
 
-Built-in format/length reward shaping is always-on as a fallback (`forgelm/grpo_rewards.py`); set `grpo_reward_model` only when you have a domain-specific scorer. The TRL-side `beta` (KL strength) is governed by TRL's defaults — Phase 28+ backlog tracks surfacing it as a flat field.
+Use a full local SFT checkpoint with the listed LoRA targets. This single-device example runs one step. A generation batch of four with four completions per prompt needs at least one retained training row. In general, divide TRL's effective generation batch size by `grpo_num_generations` to find the minimum row count. Incomplete groups alone cannot start training. A zero-step run cannot publish a candidate.
 
-```python
-# my_reward.py
-def score(prompt: str, response: str, ground_truth: str) -> float:
-    """Return a scalar; positive for correct, negative for incorrect."""
-    answer = parse_number(response)
-    if answer is None:
-        return -0.5
-    return 1.0 if abs(answer - float(ground_truth)) < 1e-6 else -1.0
+Put one object per line in `data/math-prompts.jsonl`. Use one prompt format throughout the dataset.
+
+```json
+{"prompt": "What is 2+2? End with Answer: <number>", "gold_answer": "4"}
+{"prompt": "What is 3+5? End with Answer: <number>", "gold_answer": "8"}
 ```
 
 ## Built-in format shaping
 
-ForgeLM ships with a default reward shaper that rewards:
-
-- **Format adherence** — output ends with a clear answer in the expected format (e.g. `\boxed{...}` for math).
-- **Length compliance** — outputs neither too short nor rambling.
-- **Reasoning structure** — chain-of-thought before the final answer.
-
-The built-in shaper composes with `grpo_reward_model` automatically — when both are present, the user-supplied reward dominates and the format/length shaper provides a small always-on fallback signal. There are no `format_reward` weight or `answer_pattern` knobs to configure (those live inside `forgelm/grpo_rewards.py`). To extend the format-matching regex set, fork that module.
+For chat completions all rewards score the last assistant message, joining its text blocks in order. The default reward gives 80% weight to ending with `Answer: <value>` and 20% to character count, capped at 200 characters. A usable `gold_answer` adds a correctness reward. Setting `grpo_reward_model` instead selects a sequence classifier loaded from a local path or Hub ID. Python callables are unsupported.
 
 ## Configuration parameters
 
@@ -86,7 +80,7 @@ GRPO knobs are flat fields under `training:` (no nested `training.grpo:` block �
 |---|---|---|---|
 | `training.grpo_num_generations` | int | `4` | Responses sampled per prompt. Higher = more stable advantage estimates, more compute. |
 | `training.grpo_max_completion_length` | int | `512` | Cap on generated response length (legacy alias `grpo_max_new_tokens` accepted). |
-| `training.grpo_reward_model` | `Optional[str]` | `null` | Dotted-path callable OR HF Hub reward model ID. When `null`, the built-in `forgelm/grpo_rewards.py` format/length shaper is used as the sole reward signal. |
+| `training.grpo_reward_model` | `Optional[str]` | `null` | Sequence classifier path or Hub ID. Leave unset for built-in rewards. |
 | `training.trainer_type` | string | `"sft"` | Set to `"grpo"` to enable the GRPO training path. |
 
 ForgeLM does **not** expose `group_size` (it's `grpo_num_generations`), `beta`, `reward_function`, `format_reward`, `answer_pattern`, or `temperature` as configurable GRPO fields. KL `beta` and sampling `temperature` are governed by TRL's defaults; surfacing them is on the Phase 28+ backlog.

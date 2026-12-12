@@ -53,12 +53,10 @@ docker compose up tensorboard
 ### Multi-GPU with Docker
 
 ```bash
-docker run --gpus all \
-  --shm-size=16g \
-  -v $(pwd)/config.yaml:/workspace/config.yaml:ro \
-  -v $(pwd)/output:/workspace/output \
-  forgelm:full \
-  torchrun --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
+docker build --build-arg INSTALL_DISTRIBUTED=true -t forgelm:distributed .
+docker run --rm --gpus all --shm-size=16g --entrypoint torchrun \
+  -v "$PWD:/workspace" forgelm:distributed \
+  --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
 ```
 
 > `--shm-size=16g` is required for multi-GPU — PyTorch's inter-process communication needs more shared memory than Docker's 64MB default.
@@ -121,7 +119,7 @@ ForgeLM sets `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_DATASETS_OFFLINE=
 ```yaml
 distributed:
   strategy: "deepspeed"
-  deepspeed_config: "/etc/forgelm/ds_zero2.json"  # your own DeepSpeed JSON; the zero2/zero3/zero3_offload preset names need a source checkout
+  deepspeed_config: "zero2"  # bundled default, zero3, zero3_offload or an explicit JSON path
 ```
 
 ```bash
@@ -152,7 +150,7 @@ See the [Distributed Training Guide](../reference/distributed_training.md) for d
 | `trust_remote_code` | `false` | Prevents arbitrary code execution from model repos |
 | `auth.hf_token` | Use `HUGGINGFACE_TOKEN` env var | Don't hardcode tokens in YAML |
 | `webhook.url` | Always use `url_env` with environment variable | Webhook tokens excluded from model cards (v0.3.1rc1+), but avoid direct URLs for credential hygiene |
-| `offline` | `true` for air-gapped | Blocks Hugging Face Hub, transformers and datasets network calls (it sets `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `HF_DATASETS_OFFLINE`). It does **not** stop webhooks, judge or synthetic-data API clients, or W&B / MLflow: disable those (omit `webhook:`, use local judge and teacher models, set `report_to: none`) for a true air gap |
+| `model.offline` | `true` for air-gapped training | Uses local Hugging Face caches, skips Hub login and suppresses training webhooks. Select a local judge, a local or file teacher and `training.report_to: none` or `tensorboard`. ForgeLM rejects incompatible API and tracking settings. Enforce network isolation at the host or container boundary. |
 
 ---
 

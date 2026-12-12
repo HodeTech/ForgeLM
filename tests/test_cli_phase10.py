@@ -254,9 +254,9 @@ class TestDeployCLI:
 
 
 class TestExportCLI:
-    def test_export_missing_llama_cpp_exits_error(self, tmp_path):
+    def test_export_missing_converter_exits_error(self, tmp_path):
         out = str(tmp_path / "model.gguf")
-        with patch.dict(sys.modules, {"llama_cpp": None}):
+        with patch.dict(os.environ, {"FORGELM_GGUF_CONVERTER": ""}):
             with patch("sys.argv", ["forgelm", "export", "./model", "--output", out]):
                 with pytest.raises(SystemExit) as exc_info:
                     main()
@@ -274,7 +274,7 @@ class TestExportCLI:
 
     def test_export_json_on_failure(self, tmp_path, capsys):
         out = str(tmp_path / "model.gguf")
-        with patch.dict(sys.modules, {"llama_cpp": None}):
+        with patch.dict(os.environ, {"FORGELM_GGUF_CONVERTER": ""}):
             with patch(
                 "sys.argv",
                 [
@@ -298,21 +298,15 @@ class TestExportCLI:
     def test_export_does_not_require_config(self, tmp_path):
         """forgelm export must work without --config."""
         out = str(tmp_path / "model.gguf")
-        with patch.dict(sys.modules, {"llama_cpp": None}):
+        with patch.dict(os.environ, {"FORGELM_GGUF_CONVERTER": ""}):
             with patch("sys.argv", ["forgelm", "export", "./model", "--output", out]):
                 with pytest.raises(SystemExit) as exc_info:
                     main()
-        # Error because llama_cpp missing — but NOT CONFIG_ERROR
+        # Error because converter missing — but NOT CONFIG_ERROR
         assert exc_info.value.code != EXIT_CONFIG_ERROR
 
     def test_export_success_path(self, tmp_path):
         out = str(tmp_path / "model.gguf")
-
-        llama_cpp_stub = MagicMock()
-        pkg_dir = str(tmp_path / "llama_cpp")
-        os.makedirs(pkg_dir, exist_ok=True)
-        llama_cpp_stub.__file__ = os.path.join(pkg_dir, "__init__.py")
-        open(os.path.join(pkg_dir, "convert_hf_to_gguf.py"), "w").close()
 
         def fake_run(cmd, **kwargs):
             actual = cmd[cmd.index("--outfile") + 1] if "--outfile" in cmd else out
@@ -323,7 +317,7 @@ class TestExportCLI:
             m.stderr = ""
             return m
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
+        with patch("forgelm.export._find_converter_script", return_value="convert_hf_to_gguf.py"):
             with patch("subprocess.run", side_effect=fake_run):
                 with patch(
                     "sys.argv",

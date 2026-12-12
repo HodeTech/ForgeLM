@@ -204,9 +204,11 @@ Eğitilmiş modelinizle doğrudan etkileşim kurun ve deploy edin:
 forgelm chat ./checkpoints/final_model
 
 # GGUF'a export (Ollama, LM Studio, llama.cpp için)
-# Gerekli: pip install forgelm[export] VE FORGELM_GGUF_CONVERTER'ın bir llama.cpp checkout'undaki
-# convert_hf_to_gguf.py'ye işaret etmesi (hiçbir llama-cpp-python wheel'i onu ForgeLM'in baktığı yere koymaz)
-forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m
+# Use a trusted, compatible llama.cpp checkout with its Python dependencies.
+export FORGELM_GGUF_CONVERTER="$(realpath "${FORGELM_GGUF_CONVERTER:-$PWD/llama.cpp/convert_hf_to_gguf.py}")"
+python "$FORGELM_GGUF_CONVERTER" --help
+forgelm export HuggingFaceTB/SmolLM2-1.7B-Instruct --adapter ./checkpoints/final_model --output model.gguf --quant q8_0
+forgelm verify-gguf model.gguf
 
 # Deployment config'leri üret (sunucu başlatılmaz)
 forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile

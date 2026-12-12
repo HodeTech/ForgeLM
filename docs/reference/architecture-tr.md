@@ -64,7 +64,7 @@ ForgeLM/
 │   ├── trainer.py            # Eğitim orkestrasyonu (6 trainer tipi)
 │   ├── inference.py          # Paylaşılan çıkarım ilkelleri (yükleme/üretme/akış)
 │   ├── chat.py               # Etkileşimli terminal REPL
-│   ├── export.py             # GGUF dışa aktarma (llama-cpp-python)
+│   ├── export.py             # GGUF dışa aktarma (llama.cpp)
 │   ├── fit_check.py          # Ön uçuş VRAM tahmincisi
 │   ├── deploy.py             # Dağıtım config üreteci (Ollama/vLLM/TGI/HF Endpoints)
 │   ├── results.py            # TrainResult dataclass

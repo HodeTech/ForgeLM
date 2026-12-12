@@ -195,6 +195,17 @@ jobs:
           echo "=== python -m forgelm --version (from the wheel) ==="
           /tmp/wheel-test/bin/python -m forgelm --version
 
+          /tmp/wheel-test/bin/python -I - <<'PY'
+          import json
+          from pathlib import Path
+          from forgelm.deepspeed_presets import resolve_deepspeed_config
+
+          for preset, stage in [(None, 2), ("zero2", 2), ("zero3", 3), ("zero3_offload", 3)]:
+              path = Path(resolve_deepspeed_config(preset))
+              assert path.parent.name == "deepspeed_presets", path
+              assert json.loads(path.read_text())["zero_optimization"]["stage"] == stage, path
+          PY
+
           echo "=== forgelm quickstart --list ==="
           /tmp/wheel-test/bin/forgelm quickstart --list | tee /tmp/qs-list.txt
 
@@ -215,6 +226,32 @@ jobs:
             exit 1
           fi
           echo "Wheel-install smoke test passed."
+
+      - name: Check GGUF discovery against the actual llama-cpp-python source distribution
+        working-directory: /tmp
+        run: |
+          set -euo pipefail
+          # The wheel includes llama_cpp, but conversion lives in the vendored llama.cpp tree.
+          archive=llama_cpp_python-0.3.38.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/$archive"
+          echo "0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f  $archive" | sha256sum --check
+          tar -xzf "$archive" llama_cpp_python-0.3.38/pyproject.toml llama_cpp_python-0.3.38/vendor/llama.cpp
+          /tmp/wheel-test/bin/python -I - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+          from forgelm.cli.subcommands._doctor import _check_converter
+          from forgelm.export import _find_converter_script
+
+          root = Path("llama_cpp_python-0.3.38").resolve()
+          package = tomllib.loads((root / "pyproject.toml").read_text())
+          assert package["tool"]["scikit-build"]["wheel"]["packages"] == ["llama_cpp"]
+          assert _check_converter().status == "warn"
+          script = root / "vendor/llama.cpp/convert_hf_to_gguf.py"
+          os.environ["FORGELM_GGUF_CONVERTER"] = str(script)
+          assert _find_converter_script() == str(script)
+          assert _check_converter().status == "pass"
+          PY
 
   test-min-deps:
     name: Test with minimum supported versions

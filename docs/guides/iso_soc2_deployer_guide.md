@@ -20,9 +20,11 @@
 The four pillars an ISO / SOC 2 auditor cares about most all have
 direct ForgeLM evidence:
 
-1. **Audit trail** — `audit_log.jsonl` per training run, append-only
-   with HMAC + SHA-256 hash chain + genesis manifest sidecar.
-   `forgelm verify-audit` validates the chain end-to-end.
+1. **Audit trail** — `audit_log.jsonl` uses an append-only SHA-256 chain with a genesis manifest.
+   For HMAC, provide the same `FORGELM_AUDIT_SECRET` to every writer from the first event and to the verifier.
+   Run `forgelm verify-audit ./archive/audit_log.jsonl --require-hmac` to check every entry.
+   Unkeyed verification checks chain consistency alone and cannot establish authenticity.
+   With this flag, a missing secret exits `1` and a missing or incorrect tag on comparison exits `6`.
 2. **Change control** — Article 14 staging gate (`forgelm approve` /
    `reject`) + `human_approval.required/granted/rejected` audit
    events + `config_hash` (per-run manifest sidecar field) stamped per run. When
@@ -34,13 +36,7 @@ direct ForgeLM evidence:
    `hf_revision_source`); `data_governance_report.json`
    (collection_method, annotation_process, known_biases,
    personal_data_included, dpia_completed).
-4. **Supply chain** — CycloneDX 1.5 SBOM emitted per release tag for
-   every (OS × Python-version) cell of the publish matrix, kept as a
-   workflow-run artifact for 90 days (not attached to the GitHub
-   release; it lists the CI runner's `pip list`, test tooling
-   included, with no licence data). Wave 4
-   adds `pip-audit` nightly + `bandit` CI for static + dynamic
-   security scanning.
+4. **Supply chain** — The release workflow builds a CycloneDX 1.5 inventory for each of 12 OS and Python combinations. Each job installs the base wheel in a clean virtual environment. The pip installation report records the resolved runtime dependencies before extras and test tools are installed. After PyPI publication, `release-sboms` attaches the complete set to the GitHub Release.
 
 ## Setup checklist before audit observation period
 
@@ -88,8 +84,7 @@ Twelve items to land **before** the auditor asks.
 ### Supply-chain hygiene
 
 - [ ] **Pin ForgeLM** in CI (`pip install forgelm==X.Y.Z`).
-- [ ] **Subscribe nightly SBOM diffs** for every release you
-      depend on.
+- [ ] Compare the same OS and Python inventory for each release you deploy.
 
 ## Walking the auditor through evidence
 
@@ -98,13 +93,14 @@ artefact + grep / command that produces the evidence.
 
 ### Q1: "Show me the audit trail for every model promotion in the past 90 days"
 
-```bash
-# Verify the chain integrity first (positional log_path; no --json /
-# --output-dir flags exist on this subcommand by design).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+For each completed run, mount its archived `audit_log.jsonl` and `audit_log.jsonl.manifest.json` together as a read-only snapshot at `./archive`. A writer could append events to a live log between verification and extraction. Keep the same snapshot mounted for both operations. The query compares ForgeLM’s UTC timestamps at whole-second precision.
 
-# Then extract the promotion events.
-jq 'select(.event == "human_approval.granted")' ./outputs/audit_log.jsonl
+```bash
+test -s ./archive/audit_log.jsonl.manifest.json && \
+  forgelm verify-audit ./archive/audit_log.jsonl --require-hmac && \
+  jq 'select(.event == "human_approval.granted")
+      | (.timestamp[:19] + "Z" | fromdateiso8601) as $t
+      | select($t >= now - 90 * 86400 and $t <= now)' ./archive/audit_log.jsonl
 ```
 
 Each `human_approval.granted` entry carries:
@@ -203,25 +199,33 @@ corpus trained the model.
 ### Q4: "Show me the supply chain"
 
 ```bash
-# Download one SBOM from the tag's publish run. They are workflow-run
-# artifacts that expire after 90 days, not GitHub release assets.
-gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch v0.11.0 --status success \
-    --json databaseId,createdAt
-gh run download <databaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11
-
-# Or describe your own environment: run this from a ForgeLM checkout in the
-# environment that trains or serves the model.
-python3 tools/generate_sbom.py > sbom.json
-
-# Diff against last release.
-diff <(jq -S . sbom-prev.json) <(jq -S . sbom.json)
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
 ```
 
-The CycloneDX 1.5 JSON lists every installed package with its purl
-(`pkg:pypi/...`) and version; it has no dependency graph and no licence
-data. The release SBOMs describe the CI runner, so they also name test
-tooling such as `pytest`. Dependency-Track ingests the file natively for
-CVE correlation.
+ForgeLM appears once in `metadata.component`. The flat `components` list contains package URLs and
+versions. Archive SHA-256 digests and declared licenses are included when available. Missing or
+ambiguous license data needs manual review. Model weights, datasets and the dependency graph
+are outside this inventory.
+
+A fixed install report and platform produce stable components. Ignore `serialNumber` and
+`metadata.timestamp` when comparing documents. The tag alone cannot recreate the original
+resolution. Compare the same OS and Python across releases. To inventory a deployed environment,
+run `python3 tools/generate_sbom.py` from a checkout in that environment. This diagnostic mode
+uses `pip list` and includes all installed tools without archive hashes or licenses.
+
+Before `v0.5.5` the release workflow produced no SBOM.
+Tags from `v0.5.5` through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
+including test tools. These can only be downloaded while retained (normally 90 days). If an artifact
+has expired, record the evidence gap. A fresh install can resolve different versions.
+
+```bash
+# For v0.5.5 through v0.11.1, find the successful run and set RUN_ID to its databaseId.
+gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
+gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
+```
 
 ### Q5: "Show me the access controls — how do you prove only authorised reviewers approve models?"
 

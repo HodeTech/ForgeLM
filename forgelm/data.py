@@ -641,6 +641,59 @@ def _shuffle_and_passthrough(dataset, shuffle: bool) -> Dict[str, Any]:
     return out
 
 
+def _grpo_prompt_limit(model_config: Any, max_length: int, completion_length: int) -> int:
+    """Reserve the completion only within a known model context, never within the user prompt cap."""
+    from .config import ConfigError
+
+    text_config = getattr(model_config, "text_config", None)
+    for config in (text_config, model_config):
+        for key in ("max_position_embeddings", "n_positions"):
+            capacity = getattr(config, key, None)
+            if isinstance(capacity, int) and capacity > 0:
+                if capacity <= completion_length:
+                    raise ConfigError(
+                        f"GRPO completion length {completion_length} leaves no prompt space in the model's "
+                        f"{capacity}-token context. Reduce training.grpo_max_completion_length."
+                    )
+                return min(max_length, capacity - completion_length)
+    return max_length
+
+
+def _filter_grpo_prompts(train: Any, tokenizer: PreTrainedTokenizer, max_length: int) -> Any:
+    """Filter intact rows before rollout so prompts and their reward columns stay aligned."""
+    from .config import ConfigError
+
+    def within_limit(prompt):
+        if isinstance(prompt, str):
+            ids = tokenizer(text=[prompt], truncation=False)["input_ids"]
+        elif isinstance(prompt, list) and prompt:
+            ids = tokenizer.apply_chat_template(
+                [prompt], tokenize=True, add_generation_prompt=True, return_dict=True, truncation=False
+            )["input_ids"]
+        else:
+            raise ConfigError("Each GRPO prompt must be text or a non-empty conversation.")
+        # ProcessorMixin returns a one-row batch even for a single conversation.
+        if len(ids) == 1 and hasattr(ids[0], "__len__") and not isinstance(ids[0], str):
+            ids = ids[0]
+        return len(ids) <= max_length
+
+    if isinstance(train, list):
+        selected = [row for row in train if within_limit(row.get("prompt"))]
+    else:
+        selected = train.filter(within_limit, input_columns=["prompt"], desc="Checking GRPO prompt lengths")
+    if not len(selected):
+        raise ConfigError(
+            f"No GRPO training prompts fit the {max_length}-token prompt budget. Shorten prompts or adjust the limits."
+        )
+    if len(selected) != len(train):
+        logger.warning(
+            "Excluded %d GRPO prompts longer than the effective limit of %d tokens.",
+            len(train) - len(selected),
+            max_length,
+        )
+    return selected
+
+
 def _passthrough_for_trainer(trainer_type: str, dataset, shuffle: bool) -> Optional[Dict[str, Any]]:
     """If trainer takes raw preference/KTO/GRPO columns, return splits as-is; else None."""
     if trainer_type in _PREFERENCE_TRAINERS:

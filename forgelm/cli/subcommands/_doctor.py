@@ -104,7 +104,7 @@ _OPTIONAL_EXTRAS: Tuple[Tuple[str, str, str], ...] = (
     ("tracking-mlflow", "mlflow", "MLflow experiment tracking"),
     # NOTE: model merging is implemented natively (peft + torch core deps); the
     # `merging` extra is a no-op and intentionally has no probe row here.
-    ("export", "llama_cpp", "GGUF export via llama-cpp-python (Linux + macOS only)"),
+    ("export", "llama_cpp", "Optional llama.cpp Python runtime bindings"),
     ("ingestion", "pypdf", "PDF / DOCX / EPUB ingestion"),
     ("ingestion-pii-ml", "presidio_analyzer", "Presidio ML-NER PII detection in audit"),
     ("ingestion-scale", "datasketch", "MinHash LSH for >50K-row dedup"),
@@ -415,6 +415,27 @@ def _check_gpu_inventory() -> _CheckResult:
         status=_STATUS_PASS,
         detail=f"{count} GPU(s) — {summary}.",
         extras={"device_count": count, "devices": devices},
+    )
+
+
+def _check_converter() -> _CheckResult:
+    """Inspect the converter files without executing operator-supplied code."""
+    from ...export import _find_converter_script
+
+    try:
+        _find_converter_script()
+    except (OSError, ValueError) as exc:
+        status, detail = _STATUS_WARN, str(exc)
+    else:
+        status, detail = (
+            _STATUS_PASS,
+            "Found the llama.cpp converter and sibling modules. Python dependencies untested.",
+        )
+    return _CheckResult(
+        name="gguf.converter",
+        status=status,
+        detail=detail,
+        extras={"layout_valid": status == _STATUS_PASS},
     )
 
 
@@ -1007,6 +1028,7 @@ def _build_check_plan(*, offline: bool) -> List[Tuple[str, Callable[[], _CheckRe
     ]
     for extra_name, module, purpose in _OPTIONAL_EXTRAS:
         plan.append((f"extras.{extra_name}", _make_extra_probe(extra_name, module, purpose)))
+    plan.append(("gguf.converter", _check_converter))
     # Phase 15 Task 3: pypdf font-fallback normalisation probe sits next to
     # the [ingestion] extras probe so operators can correlate "the extra is
     # missing" with "...so the profile cannot apply" in a single glance.

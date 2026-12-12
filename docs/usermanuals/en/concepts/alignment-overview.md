@@ -5,7 +5,7 @@ description: How SFT, DPO, SimPO, KTO, ORPO, and GRPO fit together — and when 
 
 # The Alignment Stack
 
-Modern LLM fine-tuning is no longer a single algorithm — it's a *stack* of post-training paradigms, each addressing a different problem. ForgeLM gives you all six behind one declarative interface so you can pick the right tool without rewriting your pipeline.
+Choose one of six methods with `training.trainer_type`. ORPO and SimPO use experimental TRL APIs. A dry run checks configuration. A training step also exercises the installed trainer and optimizer.
 
 ```mermaid
 flowchart TD

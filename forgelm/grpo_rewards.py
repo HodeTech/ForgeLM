@@ -20,7 +20,7 @@ The default :func:`combined_format_length_reward` is the linear combination
 ``0.8 * format + 0.2 * length`` — format dominates, length keeps the gradient
 non-flat early in training.
 
-All functions follow TRL's reward-callable contract: ``(completions: list[str],
+All functions follow TRL's reward-callable contract: ``(completions: list,
 **kwargs) -> list[float]``. They are kept at module level (no closures) so
 ``GRPOTrainer`` can pickle them across worker processes without dragging
 trainer state into the spawn.
@@ -53,6 +53,7 @@ reward callables are assembled and passed to ``trl.GRPOTrainer``.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Shared "Answer: <value>" patterns — single source of truth for the two GRPO
@@ -161,7 +162,32 @@ _FORMAT_WEIGHT = 0.8
 _LENGTH_WEIGHT = 0.2
 
 
-def format_match_reward(completions: list[str], **kwargs) -> list[float]:
+def _completion_text(completion: Any) -> str:
+    """Score only the final assistant turn. Keep flat completions unchanged.
+
+    For structured assistant content, concatenate text blocks in order.
+    Missing text, tool calls and non-assistant messages contribute no text.
+    """
+    if isinstance(completion, str):
+        return completion
+    if isinstance(completion, list):
+        for message in reversed(completion):
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                return "".join(
+                    part["text"]
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                )
+            break
+    return ""
+
+
+def format_match_reward(completions: list[Any], **kwargs) -> list[float]:
     """Return 1.0 per completion that ends with ``Answer: <value>``.
 
     The match is case-insensitive, allows trailing whitespace, and accepts an
@@ -180,6 +206,7 @@ def format_match_reward(completions: list[str], **kwargs) -> list[float]:
     """
     rewards: list[float] = []
     for completion in completions:
+        completion = _completion_text(completion)
         if not completion:
             rewards.append(0.0)
             continue
@@ -190,7 +217,7 @@ def format_match_reward(completions: list[str], **kwargs) -> list[float]:
     return rewards
 
 
-def length_shaping_reward(completions: list[str], **kwargs) -> list[float]:
+def length_shaping_reward(completions: list[Any], **kwargs) -> list[float]:
     """Return ``min(len(c) / 200, 1.0)`` per completion, clipped to [0, 1].
 
     Provides early-training gradient signal before the model learns the
@@ -199,12 +226,12 @@ def length_shaping_reward(completions: list[str], **kwargs) -> list[float]:
     """
     rewards: list[float] = []
     for completion in completions:
-        length = len(completion) if completion else 0
+        length = len(_completion_text(completion))
         rewards.append(min(length / _LENGTH_SATURATION_CHARS, 1.0))
     return rewards
 
 
-def combined_format_length_reward(completions: list[str], **kwargs) -> list[float]:
+def combined_format_length_reward(completions: list[Any], **kwargs) -> list[float]:
     """``0.8 * format_match_reward + 0.2 * length_shaping_reward`` per item.
 
     This is the default fallback wired into :class:`forgelm.trainer.ForgeTrainer`

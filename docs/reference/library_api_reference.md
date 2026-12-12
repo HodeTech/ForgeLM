@@ -51,8 +51,8 @@ Tables grouped by concern. Every cell is a real attribute on the live `forgelm` 
 
 | Symbol | Tier | Signature | Description |
 |---|---|---|---|
-| `forgelm.ForgeTrainer` | Stable | `ForgeTrainer(config: ForgeConfig)` | Primary training entry point. Wraps TRL `SFTTrainer` / `DPOTrainer` / `KTOTrainer` / `ORPOTrainer` / `GRPOTrainer` selection. |
-| `forgelm.ForgeTrainer.train` | Stable | `train() -> TrainResult` | Run the configured fine-tune. Returns `TrainResult.success` / `metrics` / `final_model_path`. Heavy deps (`torch`, `transformers`, `trl`) load only when this method is called. |
+| `forgelm.ForgeTrainer` | Stable | `ForgeTrainer(model, tokenizer, config, dataset)` | Pass the loaded model and tokenizer, a validated ForgeConfig and the prepared dataset splits. |
+| `forgelm.ForgeTrainer.train` | Stable | `train(resume_from_checkpoint: Optional[str] = None) -> TrainResult` | Check `published` before deployment. A successful run with `awaiting_approval=True` is staged for review. |
 | `forgelm.TrainResult` | Stable | `dataclass` | Result of `ForgeTrainer.train()`. Canonical fields (per `forgelm/results.py`): `success: bool`, `metrics: Dict[str, float]`, `final_model_path: Optional[str]`, `reverted: bool`, `error: Optional[str]`, `benchmark_scores`, `benchmark_average`, `benchmark_passed`, `safety_passed`, `safety_score`, `safety_categories`, `safety_severity`, `safety_low_confidence`, `judge_score`, `judge_details`, `judge_passed`, `estimated_cost_usd`, `staging_path`, `resource_usage`, `awaiting_approval`, `run_id`, `config_hash`, `evaluation_incomplete: bool`, `safety_evaluation_completed: Optional[bool]`, `safety_empty_response_count: int`, `safety_report_written: Optional[bool]`, `audit_error: Optional[str]`, `cleanup_path: Optional[str]`, `published: bool`, `retention_blocked: bool`. |
 
 ### Data preparation
@@ -158,10 +158,10 @@ print(f"verified {result.entries_count} entries")
 ### 3. Train end-to-end (pure Python, no YAML)
 
 ```python
-from forgelm import ForgeConfig, ForgeTrainer
+from forgelm import ForgeConfig, ForgeTrainer, get_model_and_tokenizer, prepare_dataset
 
 config = ForgeConfig(
-    model={"name_or_path": "TinyLlama/TinyLlama-1.1B-Chat-v1.0"},
+    model={"name_or_path": "TinyLlama/TinyLlama-1.1B-Chat-v1.0", "load_in_4bit": False},
     lora={"r": 8, "alpha": 16, "target_modules": ["q_proj", "v_proj"]},
     data={"dataset_name_or_path": "data/train.jsonl"},
     training={
@@ -172,15 +172,22 @@ config = ForgeConfig(
     },
 )
 
-trainer = ForgeTrainer(config)
+model, tokenizer = get_model_and_tokenizer(config)
+dataset = prepare_dataset(config, tokenizer)
+trainer = ForgeTrainer(model, tokenizer, config, dataset)
 result = trainer.train()
 
-print(f"success={result.success}  output={result.final_model_path}")
-if not result.success and result.reverted:
-    print(f"reverted; reason: {result.error}")
+if result.awaiting_approval:
+    print(f"Approval pending for {result.staging_path}")
+elif not result.success:
+    print(f"Training failed (published={result.published}, reverted={result.reverted}): {result.error}")
+elif result.published:
+    print(f"Published {result.final_model_path}")
+else:
+    print("Training finished without publication.")
 ```
 
-The keys above are the **only** required ones; everything else falls back to `forgelm/config.py` defaults. `model.name_or_path`, the `lora:` block, `data.dataset_name_or_path`, and `training.{trainer_type, output_dir}` are required by the Pydantic schema; `num_epochs` / `batch_size` are not the canonical names and would raise `ValidationError`.
+Supply the `model`, `lora`, `data` and `training` blocks. An empty `training` mapping selects SFT defaults.
 
 ### 4. Emit Article 12 audit events from your own pipeline
 
@@ -239,8 +246,6 @@ assert "torch" not in sys.modules           # contract — pinned in CI
 _ = forgelm.ForgeTrainer                    # imports forgelm.trainer, but
 assert "torch" not in sys.modules           # forgelm.trainer also defers torch
 
-trainer = forgelm.ForgeTrainer(config)      # constructor still cheap
-result = trainer.train()                    # NOW torch loads
 ```
 
 This invariant exists because lightweight CI runners, `forgelm doctor`, and `python -m forgelm.cli --help` must respond instantly. `tests/test_library_api.py::test_lazy_import_no_torch` regression-pins it.

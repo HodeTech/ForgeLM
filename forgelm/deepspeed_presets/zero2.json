@@ -33,7 +33,7 @@
     "contiguous_gradients": true,
     "reduce_scatter": true,
     "reduce_bucket_size": "auto",
-    "allgather_bucket_size": "auto"
+    "allgather_bucket_size": 500000000
   },
   "gradient_accumulation_steps": "auto",
   "gradient_clipping": "auto",

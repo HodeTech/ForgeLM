@@ -1,7 +1,7 @@
 name: Release - Build, cross-OS validate, publish to PyPI
 
 # Tag-driven release pipeline. A pushed v* tag fans out into:
-#   build -> cross-os-tests (3 OS x 4 Python = 12) -> publish
+#   build -> cross-os-tests (3 OS x 4 Python = 12) -> publish -> release-sboms
 # Any matrix combo failure breaks the needs: chain so PyPI publish does
 # not run unless every supported (OS, Python) pair installs the packaged
 # wheel cleanly and runs the test suite green.
@@ -66,15 +66,26 @@ jobs:
           name: dist
           path: dist
 
-      - name: Install packaged wheel (NOT editable)
-        shell: bash  # POSIX shell on Windows runners too
+      - name: Create a clean wheel environment
+        shell: bash
         run: |
-          # Install exactly what PyPI users will pip install. Transitive
-          # dependencies resolve from PyPI; the local dist/ only contains
-          # the forgelm wheel, not its dependency closure (so no
-          # --no-index --find-links here).
+          python -m venv "$RUNNER_TEMP/release-env"
+          python -c "import os, pathlib; print(pathlib.Path(os.environ['RUNNER_TEMP'], 'release-env', 'Scripts' if os.name == 'nt' else 'bin').resolve())" >> "$GITHUB_PATH"
+
+      - name: Install packaged wheel and record the base runtime resolution
+        shell: bash
+        run: |
           python -m pip install --upgrade pip
-          python -m pip install dist/*.whl
+          python -m pip install --ignore-installed --report install-report.json dist/*.whl
+          python -m pip check
+          python tools/generate_sbom.py --install-report install-report.json > sbom-${{ matrix.os }}-py${{ matrix.python }}.json
+
+      - name: Smoke-test the recorded base wheel outside the checkout
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          python -I -m forgelm --version
+          python -I -m forgelm --config "$GITHUB_WORKSPACE/config_template.yaml" --dry-run
 
       - name: Install Linux-only extras (qlora, ingestion, eval)
         if: runner.os == 'Linux'
@@ -82,11 +93,13 @@ jobs:
         # qlora pulls bitsandbytes which only ships Linux wheels.
         # ingestion + eval are cross-platform but bundled here so a single
         # conditional install covers the breadth-test surface on Linux.
-        run: python -m pip install 'forgelm[qlora,ingestion,eval]'
+        run: |
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[qlora,ingestion,eval]"
 
       - name: Install pytest
         shell: bash
-        run: python -m pip install pytest pytest-cov
+        run: python -m pip install pytest pytest-cov markdown 'tomli; python_version < "3.11"'
 
       - name: Test (CPU-only, no-network)
         shell: bash
@@ -105,12 +118,9 @@ jobs:
         #   so the contract itself stays covered in this matrix.
         run: pytest tests/ -q -m 'not fixture_drift and not requires_editable_install'
 
-      - name: Generate SBOM (CycloneDX 1.5)
-        shell: bash
-        run: python tools/generate_sbom.py > sbom-${{ matrix.os }}-py${{ matrix.python }}.json
-
       - uses: actions/upload-artifact@v7
         with:
+          if-no-files-found: error
           name: sbom-${{ matrix.os }}-py${{ matrix.python }}
           path: sbom-${{ matrix.os }}-py${{ matrix.python }}.json
 
@@ -138,3 +148,83 @@ jobs:
         # license expressions) with "Metadata is missing required fields:
         # Name, Version"; v1.14.0 parses 2.4 correctly.
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  release-sboms:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: sbom-*
+          merge-multiple: true
+          path: evidence
+
+      - name: Attach the complete runtime inventory to the published tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=()
+          for os in ubuntu-latest macos-latest windows-latest; do
+            for py in 3.10 3.11 3.12 3.13; do
+              file="evidence/sbom-$os-py$py.json"
+              if [[ ! -s "$file" ]]; then
+                echo "Missing SBOM $file" >&2
+                exit 1
+              fi
+              files+=("$file")
+            done
+          done
+
+          # The tag endpoint hides drafts. A failed list is never evidence of absence.
+          api="repos/$GH_REPO/releases"
+          gh api --paginate --slurp "$api?per_page=100" > releases.json
+          release=$(jq -er --arg tag "$TAG" '
+            if length == 0 or any(.[]; type != "array") then error("Invalid release list") end |
+            [.[][] | select(.tag_name == $tag)] |
+            if length == 0 then "new"
+            elif length == 1 and (.[0].id | type == "number") then .[0].id
+            else error("Ambiguous or invalid release for \($tag)") end' releases.json)
+          if [[ "$release" == new ]]; then
+            flags=(--verify-tag --generate-notes --title "$TAG")
+            if [[ "${TAG#v}" == *[[:alpha:]]* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$TAG" "${flags[@]}" "${files[@]}"
+            exit 0
+          fi
+
+          # Compare every existing file before the first write, including on a draft.
+          gh api --paginate --slurp "$api/$release/assets?per_page=100" > assets.json
+          : > pending.tsv
+          for file in "${files[@]}"; do
+            name="${file##*/}"
+            asset=$(jq -er --arg name "$name" '
+              if length == 0 or any(.[]; type != "array") then error("Invalid asset list") end |
+              [.[][] | select(.name == $name)] |
+              if length == 0 then "missing"
+              elif length != 1 or (.[0].id | type != "number") then error("Ambiguous asset \($name)")
+              elif .[0].state == "uploaded" then "uploaded:\(.[0].id)"
+              elif .[0].state == "starter" and .[0].size == 0 then "starter:\(.[0].id)"
+              else error("Unexpected asset state for \($name)") end' assets.json)
+            if [[ "$asset" == uploaded:* ]]; then
+              gh api -H 'Accept: application/octet-stream' "$api/assets/${asset#*:}" > existing.json
+              cmp "$file" existing.json
+            else
+              printf '%s\t%s\n' "$name" "$asset" >> pending.tsv
+            fi
+          done
+
+          # Reuse the exact release ID and preserve notes, draft status and completed evidence.
+          while IFS=$'\t' read -r name asset; do
+            if [[ "$asset" == starter:* ]]; then
+              gh api --method DELETE "$api/assets/${asset#*:}"
+            fi
+            gh api --method POST "https://uploads.github.com/$api/$release/assets?name=$name" \
+              -H 'Content-Type: application/json' --input "evidence/$name" --silent
+          done < pending.tsv

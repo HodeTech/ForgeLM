@@ -27,7 +27,8 @@ from ._offline import _hf_cache_scope
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
-from .grpo_rewards import ANSWER_EXTRACT_PATTERN
+from .deepspeed_presets import resolve_deepspeed_config
+from .grpo_rewards import ANSWER_EXTRACT_PATTERN, _completion_text
 
 # Re-export: the GRPO reward-model role constant is declared beside the other
 # five roles in ``forgelm.model`` (one registry, one key space, one file to
@@ -276,6 +277,7 @@ def _math_reward_fn(completions, **kwargs):
         # that proposes-then-revises ("Answer: 5 … Answer: 7") would be graded
         # on its discarded candidate while the end-anchored format reward
         # scored its final one — a reward-hacking divergence.
+        completion = _completion_text(completion)
         matches = list(ANSWER_EXTRACT_PATTERN.finditer(completion or ""))
         if not matches:
             rewards.append(0.0)
@@ -287,64 +289,34 @@ def _math_reward_fn(completions, **kwargs):
 
 
 def _dataset_has_gold_answers(dataset: Dict[str, Any]) -> bool:
-    """Return True when the dataset's train split has a ``gold_answer`` field.
+    """Find a usable label after prompt filtering without consuming one-shot datasets.
 
-    Looks at the first row only — ForgeLM's preparation pipeline already
-    enforces a homogeneous schema, so a single probe is sufficient.
-
-    Detection is presence-based: ``0``, ``0.0``, and ``False`` count as
-    real gold answers (a math problem may legitimately have ``"0"`` as the
-    correct answer). Only an empty string ``""`` or ``None`` is treated
-    as "the column exists in name only" and ignored — those typically
-    come from a schema placeholder rather than a real label.
+    Zero and False are valid labels. The first retained row can have a
+    placeholder even when a later row contributes a correctness reward.
     """
     train = dataset.get("train") if isinstance(dataset, dict) else None
     if train is None or len(train) == 0:
         return False
-    # Prefer dict-style row access; fall back to HuggingFace Dataset's
-    # `column_names` attribute when row access isn't supported.
-    try:
-        first = train[0]
-        if isinstance(first, dict):
-            if "gold_answer" not in first:
-                return False
-            val = first["gold_answer"]
-            return val is not None and val != ""
-    except (IndexError, TypeError):
-        # IndexError: row access unsupported (streaming/iterable wrappers).
-        # TypeError: non-subscriptable train object. KeyError is unreachable
-        # here — dict access is guarded by the membership check above and
-        # non-dict rows fall through to the column_names probe.
-        pass
-    cols = getattr(train, "column_names", None)
-    if not (cols and "gold_answer" in cols):
+    columns = getattr(train, "column_names", None)
+    if columns is not None and "gold_answer" not in columns:
         return False
-    # Column is present by name. Prefer a first-row value probe so a
-    # placeholder column (all None/"") isn't wired as real ground truth; if the
-    # wrapper isn't iterable, fall back to presence-only and say so.
     try:
         iterator = iter(train)
-        # A self-iterating / one-shot iterable returns itself from ``iter()``;
-        # consuming it here would silently drop the first training row. Trust
-        # presence-by-name for those and skip the value probe.
-        if iterator is train:
-            logger.debug(
-                "gold_answer column detected by name only (one-shot iterator); "
-                "skipping value probe to avoid consuming a training sample."
-            )
-            return True
-        probe = next(iterator)
-        if isinstance(probe, dict) and "gold_answer" in probe:
-            val = probe["gold_answer"]
-            return val is not None and val != ""
-    except (TypeError, StopIteration):
-        pass
-    logger.debug(
-        "gold_answer column detected by name only (value probe unavailable); "
-        "trusting presence — a placeholder-only column would still wire the "
-        "correctness reward."
-    )
-    return True
+    except TypeError:
+        iterator = None
+    if iterator is not None and iterator is not train:
+        inspected = False
+        for row in iterator:
+            if isinstance(row, dict):
+                inspected = True
+                value = row.get("gold_answer")
+                if value is not None and value != "":
+                    return True
+        if inspected:
+            return False
+    # Some wrappers expose only the schema or cannot be rewound.
+    logger.debug("GRPO label values unavailable without consuming samples. Using the declared columns.")
+    return columns is not None and "gold_answer" in columns
 
 
 class ForgeTrainer:
@@ -600,7 +572,7 @@ class ForgeTrainer:
             self._check_deepspeed_available()
             ds_config = self._resolve_deepspeed_config(dist_cfg.deepspeed_config)
             kwargs["deepspeed"] = ds_config
-            logger.info("DeepSpeed enabled with config: %s", dist_cfg.deepspeed_config or "auto")
+            logger.info("DeepSpeed enabled with config: %s", dist_cfg.deepspeed_config or "zero2")
             # DeepSpeed manages its own optimizer — remove gradient_checkpointing conflict
             kwargs["gradient_checkpointing"] = True
 
@@ -618,63 +590,10 @@ class ForgeTrainer:
         else:
             logger.warning("Unknown distributed strategy: %s. Ignoring.", dist_cfg.strategy)
 
-    def _resolve_deepspeed_config(self, config_ref: Optional[str] = None) -> str:
-        """Resolve a DeepSpeed config reference to a file path.
+    _resolve_deepspeed_config = staticmethod(resolve_deepspeed_config)
 
-        Accepts:
-          - A preset name: "zero2", "zero3", "zero3_offload"
-          - An absolute or relative file path to a JSON file
-          - None: returns the default zero2 preset
-
-        A missing preset or custom-path file is an operator-fixable YAML
-        mistake, so it raises ``ConfigError`` (mapped to ``EXIT_CONFIG_ERROR``
-        / exit 1 at the CLI seam) rather than ``FileNotFoundError`` — the
-        latter reached the generic top-of-CLI catch and exited 2
-        ("training crashed"), telling CI to retry on infra instead of
-        prompting the operator to fix ``distributed.deepspeed_config``
-        """
-        presets = {
-            "zero2": "configs/deepspeed/zero2.json",
-            "zero3": "configs/deepspeed/zero3.json",
-            "zero3_offload": "configs/deepspeed/zero3_offload.json",
-        }
-
-        if not config_ref:
-            config_ref = "zero2"
-
-        # Check if it's a preset name
-        if config_ref in presets:
-            # Resolve relative to the package installation or CWD
-            preset_path = presets[config_ref]
-            # Try package-relative first
-            pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            full_path = os.path.join(pkg_dir, preset_path)
-            if os.path.isfile(full_path):
-                logger.info("Using DeepSpeed preset '%s': %s", config_ref, full_path)
-                return full_path
-            # Fall back to CWD
-            if os.path.isfile(preset_path):
-                return preset_path
-            raise ConfigError(
-                f"DeepSpeed preset '{config_ref}' not found at {full_path}. "
-                f"Ensure ForgeLM configs directory is accessible, or point "
-                f"distributed.deepspeed_config at a valid preset "
-                f"(zero2 / zero3 / zero3_offload) or JSON file."
-            )
-
-        # It's a file path
-        if os.path.isfile(config_ref):
-            logger.info("Using custom DeepSpeed config: %s", config_ref)
-            return config_ref
-
-        raise ConfigError(
-            f"DeepSpeed config not found: {config_ref}. Set "
-            f"distributed.deepspeed_config to an existing JSON file or one of "
-            f"the built-in presets (zero2 / zero3 / zero3_offload)."
-        )
-
-    def _apply_max_length(self, kwargs: Dict[str, Any], param_name: str = "max_length") -> None:
-        """Set ``model.max_length`` on a TRL config under *param_name*.
+    def _apply_max_length(self, kwargs: Dict[str, Any]) -> None:
+        """Set ``model.max_length`` on a TRL preference config.
 
         Without this the preference trainers (DPO / ORPO / SimPO / KTO) silently
         fall back to TRL's own 512/1024 ``max_length`` defaults while the config
@@ -684,7 +603,7 @@ class ForgeTrainer:
         ``max_length`` parameter is stable across the pinned TRL range; a future
         rename surfaces loudly as a ``TypeError`` at construction, never silent.
         """
-        kwargs[param_name] = self.config.model.max_length
+        kwargs["max_length"] = self.config.model.max_length
 
     def _get_training_args_for_type(self):
         """Build the appropriate TRL config based on trainer_type."""
@@ -759,10 +678,7 @@ class ForgeTrainer:
             # TRL >=0.12 expects `max_completion_length`; the older `max_new_tokens`
             # raises TypeError at GRPOConfig construction.
             kwargs["max_completion_length"] = self.config.training.grpo_max_completion_length
-            # Honour model.max_length as the GRPO prompt cap so prompts aren't
-            # silently truncated at TRL's 512 `max_prompt_length` default while
-            # the manifest claims model.max_length applies.
-            self._apply_max_length(kwargs, "max_prompt_length")
+            # TRL 1.x expects prefiltered prompts. Apply model.max_length before rollout.
             # GRPO trains on generation-based rewards, not validation loss, so
             # `_build_grpo_trainer` drops the eval_dataset. The eval-coupled
             # TrainingArguments must be turned off in lockstep: when a validation
@@ -1052,6 +968,21 @@ class ForgeTrainer:
         logger.info("Initializing TRL GRPOTrainer (reasoning RL)...")
         from trl import GRPOTrainer
 
+        from .data import _filter_grpo_prompts, _grpo_prompt_limit
+
+        args = trainer_kwargs["args"]
+        limit = _grpo_prompt_limit(self.model.config, self.config.model.max_length, args.max_completion_length)
+        train = _filter_grpo_prompts(trainer_kwargs["train_dataset"], self.tokenizer, limit)
+        # TRL's RepeatSampler drops partial groups. Its generation batch already includes all ranks.
+        required = args.generation_batch_size // args.num_generations
+        if len(train) < required:
+            raise ConfigError(
+                f"GRPO needs at least {required} prompt rows per generation batch, but only {len(train)} fit. "
+                "Add shorter prompts or reduce the effective generation batch size."
+            )
+        self._grpo_prompts_excluded = len(trainer_kwargs["train_dataset"]) - len(train)
+        trainer_kwargs["train_dataset"] = train
+
         # GRPO doesn't use eval_dataset the same way — remove callbacks that depend on eval
         trainer_kwargs.pop("eval_dataset", None)
         if callbacks:
@@ -1061,10 +992,10 @@ class ForgeTrainer:
                 len(callbacks),
             )
         trainer_kwargs["callbacks"] = []
-        trainer_kwargs["reward_funcs"] = self._resolve_grpo_reward_funcs()
+        trainer_kwargs["reward_funcs"] = self._resolve_grpo_reward_funcs(train)
         return GRPOTrainer(**trainer_kwargs)
 
-    def _resolve_grpo_reward_funcs(self) -> list:
+    def _resolve_grpo_reward_funcs(self, train: Optional[Any] = None) -> list:
         """Pick the GRPO reward callables. trl.GRPOTrainer requires reward_funcs to be set.
 
         TRL sums multiple reward funcs additively, so we can stack signals
@@ -1091,7 +1022,7 @@ class ForgeTrainer:
         from .grpo_rewards import combined_format_length_reward
 
         reward_funcs: list = [combined_format_length_reward]
-        if _dataset_has_gold_answers(self.dataset):
+        if _dataset_has_gold_answers(self.dataset if train is None else {"train": train}):
             reward_funcs.append(_math_reward_fn)
             logger.info(
                 "GRPO reward source: built-in format+length shaping reward "
@@ -1168,7 +1099,8 @@ class ForgeTrainer:
         def _reward_fn(completions, **kwargs):
             import torch as _t
 
-            inputs = _rw_tok(completions, return_tensors="pt", truncation=True, padding=True, max_length=512)
+            texts = [_completion_text(item) for item in completions]
+            inputs = _rw_tok(texts, return_tensors="pt", truncation=True, padding=True, max_length=512)
             inputs = {k: v.to(_rw_model.device) for k, v in inputs.items()}
             with _t.no_grad():
                 logits = _rw_model(**inputs).logits
@@ -1591,6 +1523,8 @@ class ForgeTrainer:
 
         logger.info("Starting training...")
         hf_train_result = self._run_with_oom_recovery(resume_from_checkpoint)
+        if self._trainer_type == "grpo" and not hf_train_result.global_step:
+            raise RuntimeError("GRPO completed without an optimizer step. Refusing to publish an untrained candidate.")
         metrics.update(hf_train_result.metrics)
 
         # GRPO trains on generation-based rewards, not validation loss, so
@@ -2129,6 +2063,8 @@ class ForgeTrainer:
             finally:
                 self.config.training.per_device_train_batch_size = _effective_bs
                 self.config.training.gradient_accumulation_steps = _effective_ga
+            if hasattr(self, "_grpo_prompts_excluded"):
+                manifest["data_provenance"]["grpo_prompts_excluded"] = self._grpo_prompts_excluded
             if _oom_applied:
                 manifest["training_parameters"]["oom_recovery"] = {
                     "applied": True,
@@ -2145,7 +2081,18 @@ class ForgeTrainer:
             # has already been written and is the load-bearing artefact.
             governance_ok = False
             try:
-                governance = generate_data_governance_report(self.config, self.dataset)
+                if hasattr(self, "_grpo_prompts_excluded"):
+                    retained = self.trainer.train_dataset
+                    governance = generate_data_governance_report(self.config, {"train": retained})
+                    governance["grpo"] = {
+                        "input_train_rows": len(self.dataset["train"]),
+                        "retained_train_rows": len(retained),
+                        "excluded_train_rows": self._grpo_prompts_excluded,
+                        "input_validation_rows": len(self.dataset.get("validation") or []),
+                        "validation_used": False,
+                    }
+                else:
+                    governance = generate_data_governance_report(self.config, self.dataset)
                 gov_path = os.path.join(compliance_dir, "data_governance_report.json")
                 with open(gov_path, "w", encoding="utf-8") as fh:
                     fh.write(dumps_strict(governance, indent=2))

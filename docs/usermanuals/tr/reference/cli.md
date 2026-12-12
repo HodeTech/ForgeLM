@@ -331,7 +331,7 @@ Tam kontrat için bkz. [Exit Kodları](#/reference/exit-codes).
 | `FORGELM_OPERATOR` | Audit event'lerinde kaydedilen operatör kimliği (`getpass.getuser()@hostname`'i override eder) |
 | `FORGELM_ALLOW_ANONYMOUS_OPERATOR` | `1` olduğunda audit log'un anonim operatör kaydetmesine izin verir (aksi halde çözülemeyen kimlik hatası) |
 | `FORGELM_AUDIT_SECRET` | Audit log chain için HMAC imza anahtarı (tahrif tespitini açar) |
-| `FORGELM_GGUF_CONVERTER` | Bir llama.cpp checkout'u içindeki `convert_hf_to_gguf.py`'nin yolu. Pratikte zorunlu: hiçbir `llama-cpp-python` wheel'i script'i ForgeLM'in aradığı yere koymaz ([Kurulum](#/getting-started/installation) sayfasına bakın) |
+| `FORGELM_GGUF_CONVERTER` | Dışa aktarma için gereklidir. Tam bir llama.cpp kaynak ağacındaki `convert_hf_to_gguf.py` dosyasını gösterin ([Kurulum](#/getting-started/installation)). |
 
 ## Sık pattern'ler
 
@@ -380,7 +380,7 @@ $ forgelm approve RUN_ID --output-dir ./checkpoints --comment "İnceledim."   # 
 
 ```shell
 $ forgelm --config configs/run.yaml                                             # 1. eğit (./checkpoints/final_model'a yazar)
-$ forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m   # 2. GGUF'a export et
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output model.gguf --quant q8_0   # 2. GGUF'a export et
 $ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile # 3. Ollama Modelfile'ını üret
 ```
 

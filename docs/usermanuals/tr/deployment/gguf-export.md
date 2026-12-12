@@ -5,9 +5,17 @@ description: llama.cpp, Ollama veya LM Studio ile yerel inference için GGUF'a k
 
 # GGUF Export
 
+Dışa aktarmadan önce [llama.cpp dönüştürücüsünü yapılandırıp kontrol edin](#/getting-started/installation).
+
 GGUF (GPT-Generated Unified Format), `llama.cpp` üzerinden yerel CPU/GPU inference için fiili dosya formatıdır. ForgeLM fine-tuned bir checkpoint'i GGUF'a export eder ve dosyanın yanına bir SHA-256 sidecar yazar. `f16` ve `q8_0` tek komutla çıkar; K-quant seviyeleri (`q2_k`, `q3_k_m`, `q4_k_m`, `q5_k_m`) aşağıda anlatılan bir `llama-quantize` adımı daha ister.
 
 ## Hızlı örnek
+
+Aşağıdaki örnekler tam bir yerel model dizini kullanır. Yalnızca LoRA adaptörü kaydettiyseniz eğitimdeki temel modeli ve adaptörü ayrı verin. Önce [dönüştürücüyü kurun](#/getting-started/installation).
+
+```shell
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output merged.gguf --quant q8_0
+```
 
 ```shell
 $ forgelm export ./checkpoints/customer-support \

@@ -161,20 +161,18 @@ data:
 #   dare_drop_rate: 0.3         # DARE: probability each delta is dropped (0.0-1.0)
 #   dare_seed: 42               # DARE: RNG seed for the random drop mask
 
-# Distributed training (multi-GPU). Requires: pip install forgelm[distributed]
+# Distributed training. DeepSpeed needs pip install 'forgelm[distributed]' on non-Windows hosts. FSDP uses PyTorch.
 # Launch with: torchrun --nproc_per_node=N -m forgelm --config my_config.yaml
 # distributed:
 #   strategy: "deepspeed"           # "deepspeed" or "fsdp"
-#   deepspeed_config: "ds.json"     # path to a DeepSpeed JSON (the presets "zero2", "zero3", "zero3_offload" need a source checkout)
+#   deepspeed_config: "zero2"     # packaged default, zero3, zero3_offload or a custom JSON file path
 #   # --- FSDP options (when strategy: "fsdp") ---
 #   # fsdp_strategy: "full_shard"   # "full_shard" or "shard_grad_op" (FSDP2 supports no other)
 #   # fsdp_auto_wrap: true       # FSDP2 wraps transformer layers. false selects NO_WRAP.
 #   # fsdp_offload: false
 
-# Authentication can be provided via HUGGINGFACE_TOKEN env var,
-# an interactive prompt, or hardcoded here (not recommended).
-# auth:
-#   hf_token: "hf_your_token_here"
+# For online training set HUGGINGFACE_TOKEN or use the local Hugging Face login cache.
+# An explicit auth.hf_token takes precedence. ForgeLM does not prompt for a token.
 
 # evaluation:
 #   auto_revert: true  # Attempt candidate deletion on a measured gate failure

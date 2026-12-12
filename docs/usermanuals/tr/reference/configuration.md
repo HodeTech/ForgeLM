@@ -230,7 +230,7 @@ Merge alanı `algorithm` değil `method`'dur, `dare_ties` seçeneği, `base_mode
 ```yaml
 distributed:
   strategy: null                              # null (tek GPU, dağıtık sarmalama yok) | deepspeed | fsdp
-  deepspeed_config: null                      # bir DeepSpeed JSON'a yol (preset adları zero2 | zero3 | zero3_offload kaynak checkout'u ister)
+  deepspeed_config: null                      # JSON yolu veya ön ayar (varsayılan zero2, zero3, zero3_offload)
   fsdp_strategy: "full_shard"                 # full_shard | shard_grad_op
   fsdp_auto_wrap: true  # false selects NO_WRAP
   fsdp_offload: false                         # forward/backward arasında FSDP parametrelerini CPU'ya offload et

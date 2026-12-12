@@ -4,6 +4,7 @@ import importlib
 import logging
 import sys
 import warnings
+from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -146,6 +147,195 @@ class TestConfigTemplateAlignment:
             assert cfg.training.trainer_type == "sft"
 
 
+def _tiny_cpu_model(monkeypatch, positions=64):
+    import torch
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+    from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    torch.manual_seed(42)
+    vocab = {word: index for index, word in enumerate(["<unk>", "<pad>", "<eos>", "Hello", "good", "bad"])}
+    backend = Tokenizer(WordLevel(vocab, unk_token="<unk>"))
+    backend.pre_tokenizer = Whitespace()
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=backend, unk_token="<unk>", pad_token="<pad>", eos_token="<eos>"
+    )
+    model = GPT2LMHeadModel(
+        GPT2Config(
+            vocab_size=len(vocab),
+            n_positions=positions,
+            n_embd=8,
+            n_layer=1,
+            n_head=1,
+            bos_token_id=2,
+            eos_token_id=2,
+            pad_token_id=1,
+        )
+    )
+    return model, tokenizer
+
+
+def _grpo_manual_config(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "docs/usermanuals"
+    examples = [
+        yaml.safe_load(
+            (root / lang / "training/grpo.md").read_text(encoding="utf-8").split("```yaml")[1].split("```")[0]
+        )
+        for lang in ("en", "tr")
+    ]
+    assert examples[0] == examples[1]
+    cfg = ForgeConfig.model_validate(examples[0])
+    cfg.training.output_dir = str(tmp_path)
+    cfg.model.offline = True
+    return cfg
+
+
+def test_grpo_conversation_manual_step_and_effective_governance(tmp_path, monkeypatch):
+    import json
+
+    from datasets import Dataset
+    from peft import LoraConfig, get_peft_model
+
+    from forgelm.results import TrainResult
+    from forgelm.trainer import ForgeTrainer
+
+    cfg = _grpo_manual_config(tmp_path)
+    assert cfg.training.grpo_reward_model is None
+    model, tokenizer = _tiny_cpu_model(monkeypatch)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["c_attn"], task_type="CAUSAL_LM"))
+    tokenizer.chat_template = (
+        "{% for message in messages %}{{ message.content }} {% endfor %}{% if add_generation_prompt %}good{% endif %}"
+    )
+
+    def row(n):
+        return {"prompt": [{"role": "user", "content": "Hello " * n}], "gold_answer": "2"}
+
+    # At the real context boundary keep the prefix and reserve every generated token.
+    limit = model.config.max_position_embeddings - cfg.training.grpo_max_completion_length
+    train = Dataset.from_list([row(limit - 1), row(limit), row(1), row(limit + 1)])
+    wrapper = ForgeTrainer(model, tokenizer, cfg, {"train": train, "validation": train.select([0])})
+    wrapper._build_trainer([])
+    trainer = wrapper.trainer
+    assert len(trainer.train_dataset) == 2
+    assert len(trainer.reward_funcs) == 2
+    assert trainer.train().global_step == 1
+    wrapper._export_compliance_if_needed({}, TrainResult(success=True))
+    gov = json.loads((tmp_path / "compliance/data_governance_report.json").read_text(encoding="utf-8"))
+    assert gov["splits"]["train"]["sample_count"] == 2
+    assert "validation" not in gov["splits"]
+    assert gov["grpo"] == {
+        "input_train_rows": 4,
+        "retained_train_rows": 2,
+        "excluded_train_rows": 2,
+        "input_validation_rows": 1,
+        "validation_used": False,
+    }
+
+
+@pytest.mark.parametrize("case", ["incomplete", "exact", "zero_steps", "no_context"])
+def test_grpo_group_and_publication_boundary(case, tmp_path, monkeypatch):
+    from datasets import Dataset
+    from peft import LoraConfig, get_peft_model
+
+    from forgelm.config import ConfigError
+    from forgelm.trainer import ForgeTrainer
+
+    cfg = _grpo_manual_config(tmp_path)
+    cfg.training.per_device_train_batch_size = 2
+    cfg.training.gradient_accumulation_steps = 4
+    cfg.training.grpo_num_generations = 2
+    cfg.training.grpo_max_completion_length = 8 if case == "no_context" else 4
+    model, tokenizer = _tiny_cpu_model(monkeypatch, positions=8)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["c_attn"], task_type="CAUSAL_LM"))
+    rows = [{"prompt": "Hello " * 4}] * (3 if case == "incomplete" else 4)
+    train = Dataset.from_list(rows + [{"prompt": "Hello " * 5}])
+    wrapper = ForgeTrainer(model, tokenizer, cfg, {"train": train})
+    if case == "exact":
+        wrapper._build_trainer([])
+        assert len(wrapper.trainer.train_dataset) == 4
+        assert wrapper.trainer.train().global_step == 1
+        return
+    if case == "zero_steps":
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(wrapper, "_run_with_oom_recovery", lambda _: SimpleNamespace(global_step=0, metrics={}))
+    expected = {"incomplete": "at least 4", "zero_steps": "optimizer step", "no_context": "context"}
+    with pytest.raises(RuntimeError if case == "zero_steps" else ConfigError, match=expected[case]):
+        wrapper.train()
+    assert not (tmp_path / "final_model").exists()
+    assert not list(tmp_path.rglob("adapter_model.*"))
+    audit = (tmp_path / "audit_log.jsonl").read_text(encoding="utf-8")
+    assert "pipeline.failed" in audit and "pipeline.completed" not in audit
+
+
+@pytest.mark.parametrize("trainer_type", ["sft", "dpo", "kto", "orpo", "simpo", "grpo"])
+def test_real_training_step(tmp_path, minimal_config, monkeypatch, trainer_type):
+    """Exercise each installed trainer and optimizer offline, including LoRA save and reload."""
+    import math
+
+    from datasets import Dataset
+    from peft import LoraConfig, PeftModel, get_peft_model
+    from transformers import GPT2LMHeadModel
+
+    from forgelm.trainer import ForgeTrainer
+
+    model, tokenizer = _tiny_cpu_model(monkeypatch)
+    model = get_peft_model(model, LoraConfig(r=2, target_modules=["c_attn"], task_type="CAUSAL_LM"))
+    cfg = ForgeConfig.model_validate(
+        minimal_config(
+            model={"name_or_path": "local-test-model", "offline": True, "max_length": 32, "load_in_4bit": False},
+            training={
+                "trainer_type": trainer_type,
+                "output_dir": str(tmp_path),
+                "report_to": "none",
+                "per_device_train_batch_size": 2,
+                "gradient_accumulation_steps": 1,
+                "max_steps": 1,
+                "grpo_num_generations": 2,
+                "grpo_max_completion_length": 4,
+                "neftune_noise_alpha": 1.0,
+            },
+        )
+    )
+    rows = {
+        "sft": [{"text": "Hello good"}],
+        "kto": [
+            {"prompt": "Hello", "completion": "good", "label": True},
+            {"prompt": "Hello", "completion": "bad", "label": False},
+        ],
+        "grpo": [{"prompt": "Hello"}, {"prompt": "Hello " * 33}],
+    }.get(trainer_type, [{"prompt": "Hello", "chosen": "good", "rejected": "bad"}])
+    train = Dataset.from_list(rows * 2)
+    wrapper = ForgeTrainer(model, tokenizer, cfg, {"train": train})
+    wrapper._build_trainer(callbacks=[])
+    trainer = wrapper.trainer
+    assert trainer.args.use_cpu
+    assert trainer.args.neftune_noise_alpha == 1.0
+    if trainer_type == "grpo":
+        assert len(trainer.train_dataset) == 2
+        assert trainer.args.max_completion_length == 4
+    else:
+        assert trainer.args.max_length == 32
+    result = trainer.train()
+    assert result.global_step == 1
+    assert math.isfinite(result.training_loss)
+    if trainer_type == "grpo":
+        from forgelm.results import TrainResult
+
+        wrapper._export_compliance_if_needed({}, TrainResult(success=True))
+        manifest = yaml.safe_load((tmp_path / "compliance" / "training_manifest.yaml").read_text(encoding="utf-8"))
+        assert manifest["grpo_prompts_excluded"] == 2
+        provenance = yaml.safe_load((tmp_path / "compliance" / "data_provenance.json").read_text(encoding="utf-8"))
+        assert provenance["grpo_prompts_excluded"] == 2
+    if trainer_type == "sft":
+        adapter_path = tmp_path / "adapter"
+        trainer.model.save_pretrained(adapter_path)
+        restored = PeftModel.from_pretrained(GPT2LMHeadModel(model.config), adapter_path, local_files_only=True)
+        assert restored.peft_config["default"].r == 2
+
+
 @pytest.mark.parametrize(
     ("trainer_type", "config_name", "trainer_name", "beta"),
     [("orpo", "ORPOConfig", "ORPOTrainer", 0.17), ("simpo", "CPOConfig", "CPOTrainer", 2.7)],
@@ -167,35 +357,11 @@ def test_real_preference_trainer_construction(
     No Hub fixtures, fake TRL classes, or importability skips: upstream API
     drift must fail this test on every Python version in the CI matrix.
     """
-    import torch
     from datasets import Dataset
-    from tokenizers import Tokenizer
-    from tokenizers.models import WordLevel
-    from tokenizers.pre_tokenizers import Whitespace
-    from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 
     from forgelm.trainer import ForgeTrainer
 
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    torch.manual_seed(42)
-    vocab = {word: index for index, word in enumerate(["<unk>", "<pad>", "<eos>", "Hello", "good", "bad"])}
-    backend = Tokenizer(WordLevel(vocab, unk_token="<unk>"))
-    backend.pre_tokenizer = Whitespace()
-    tokenizer = PreTrainedTokenizerFast(
-        tokenizer_object=backend, unk_token="<unk>", pad_token="<pad>", eos_token="<eos>"
-    )
-    model = GPT2LMHeadModel(
-        GPT2Config(
-            vocab_size=len(vocab),
-            n_positions=64,
-            n_embd=8,
-            n_layer=1,
-            n_head=1,
-            bos_token_id=2,
-            eos_token_id=2,
-            pad_token_id=1,
-        )
-    )
+    model, tokenizer = _tiny_cpu_model(monkeypatch)
     config = ForgeConfig.model_validate(
         minimal_config(
             model={"name_or_path": "local-test-model", "max_length": 64},

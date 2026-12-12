@@ -80,7 +80,7 @@ ForgeLM's core architectural identity: a YAML file fully describes a training ru
 
 **Profile:** Want to fine-tune models without deep infrastructure knowledge; experimenting with SFT/DPO/GRPO; need sensible defaults.
 
-**Why ForgeLM:** Wizard mode (`forgelm wizard`) guides configuration interactively. Quickstart templates (Phase 10.5) will provide working configs for the most common fine-tuning scenarios. The config-driven approach means runs are reproducible and shareable. 6 trainer methods (SFT/DPO/SimPO/KTO/ORPO/GRPO) in one tool.
+**Why ForgeLM:** `forgelm --wizard` guides setup and quickstart templates provide examples. A single config selects SFT, DPO, SimPO, KTO, ORPO or GRPO. SimPO and ORPO rely on experimental TRL APIs.
 
 ---
 

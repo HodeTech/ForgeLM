@@ -189,13 +189,15 @@ deployment.
 
 1. Build wheel + sdist
 2. Verify with twine
-3. Cross-OS / cross-Python install matrix smoke (3 OS x 4 Python = 12) plus SBOM generation
+3. Record each base wheel installation and smoke-test it before adding extras and running tests (3 OS × 4 Python versions).
 4. Publish to PyPI (OIDC trusted publishing), once a maintainer approves the `pypi` environment deployment
+5. `release-sboms` attaches all 12 inventories after PyPI publication. It creates a release if
+   the tag has none, or reuses the existing release by ID, preserving notes and draft status.
 
-The workflow does **not** create a GitHub Release — it stops at PyPI
-publish. If a GitHub Release is desired, create it manually from the tag
-using `gh release create vX.Y.Z --notes-from-tag` after the publish
-workflow completes.
+Check the 12 assets and the notes. If the release is still a draft, review and publish that
+draft when ready. For an attachment failure retry only `release-sboms` with the original
+artifacts. Investigate conflicting files or duplicate releases before retrying. Never replace
+completed evidence or repeat the PyPI upload to repair an attachment.
 
 **Wait ~5-10 minutes**, then verify:
 

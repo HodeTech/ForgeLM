@@ -5,9 +5,17 @@ description: Quantise to GGUF for local inference with llama.cpp, Ollama, or LM 
 
 # GGUF Export
 
+Before exporting, [configure and check the llama.cpp converter](#/getting-started/installation).
+
 GGUF (GPT-Generated Unified Format) is the de facto file format for local CPU/GPU inference via `llama.cpp`. ForgeLM exports a fine-tuned checkpoint to GGUF and writes a SHA-256 sidecar next to the file. `f16` and `q8_0` come out of a single command; the K-quant levels (`q2_k`, `q3_k_m`, `q4_k_m`, `q5_k_m`) need one more `llama-quantize` step, described below.
 
 ## Quick example
+
+These examples assume a complete local model directory. For a LoRA-only checkpoint supply the training base and adapter separately. [Set up the converter](#/getting-started/installation) first.
+
+```shell
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output merged.gguf --quant q8_0
+```
 
 ```shell
 $ forgelm export ./checkpoints/customer-support \

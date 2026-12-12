@@ -136,7 +136,7 @@ ForgeLM's `forgelm export` does this correctly; if you're loading manually, watc
 :::
 
 :::tip
-**Save adapter only.** Default behaviour: ForgeLM saves only the adapter weights (~50-200 MB) plus a model card pointing at the base. To merge for deployment, run `forgelm export ./checkpoints/run --merge`.
+**Save adapter only.** Default behaviour: ForgeLM saves only the adapter weights (~50-200 MB) plus a model card pointing at the base. To merge for deployment, run `forgelm export ./base_model --adapter ./checkpoints/run --output model.gguf --quant q8_0`.
 :::
 
 ## See also

@@ -6,7 +6,7 @@ Three contracts pinned here:
    same Python environment (modulo timestamp + UUID serial number,
    both intentionally non-deterministic per CycloneDX 1.5 semantics).
 2. ``tools/check_pip_audit.py`` severity-tiering: high/critical → exit 1,
-   medium → warning, low/unknown → silent.
+   medium → warning, low → silent, unknown → exit 1.
 3. ``tools/check_bandit.py`` severity-tiering: high → exit 1, medium →
    warning, low → silent.
 
@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _TOOLS = _REPO_ROOT / "tools"
@@ -139,6 +140,221 @@ class TestGenerateSbomDeterministic:
             "dropped the sort and will cause spurious ordering diffs against the "
             "released artefact"
         )
+
+
+def _install_entry(name, **metadata):
+    return {"metadata": {"name": name, "version": "1.0", **metadata}}
+
+
+def test_runtime_sbom_uses_only_the_clean_install_report(tmp_path):
+    root = _install_entry("ForgeLM", license_expression="Apache-2.0", license="ignored")
+    root["download_info"] = {"url": "file:///private/build.whl", "archive_info": {"hashes": {"sha256": "a" * 64}}}
+    packages = [
+        root,
+        _install_entry("z_pkg", license="BSD"),
+        _install_entry("A", license="long\ntext", classifier=["License :: OSI Approved :: MIT License"]),
+        _install_entry("unknown", license="UNKNOWN"),
+    ]
+    path = tmp_path / "install.json"
+    path.write_text(json.dumps({"version": "1", "install": packages}), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(_SBOM_TOOL), "--install-report", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    doc = json.loads(result.stdout)
+    application = doc["metadata"]["component"]
+    assert application["bom-ref"] == "pkg:pypi/forgelm@1.0"
+    assert application["licenses"] == [{"expression": "Apache-2.0"}]
+    assert application["hashes"] == [{"alg": "SHA-256", "content": "a" * 64}]
+    assert "file:///" not in result.stdout
+    assert [c["name"] for c in doc["components"]] == ["A", "unknown", "z_pkg"]
+    a, unknown, z = doc["components"]
+    assert a["licenses"] == [{"license": {"name": "MIT License"}}]
+    assert "licenses" not in unknown
+    assert z["licenses"] == [{"license": {"name": "BSD"}}]
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"version": "2", "install": []},
+        {"version": "1", "install": [_install_entry("other")]},
+        {"version": "1", "install": [_install_entry("forgelm"), _install_entry("A.B"), _install_entry("a_b")]},
+        {"version": "1", "install": [_install_entry("forgelm"), {"metadata": {}}]},
+        {
+            "version": "1",
+            "install": [
+                {**_install_entry("forgelm"), "download_info": {"archive_info": {"hashes": {"sha256": "bad"}}}}
+            ],
+        },
+    ],
+)
+def test_invalid_install_report_fails_without_falling_back(tmp_path, report):
+    tool = _load_tool_module(_SBOM_TOOL, "generate_sbom_report")
+    path = tmp_path / "install.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError):
+        tool.build_sbom(path)
+
+
+def test_version_in_package_url_is_percent_encoded():
+    tool = _load_tool_module(_SBOM_TOOL, "generate_sbom_version")
+    assert tool._purl("A.b", "1!2.3+cpu") == "pkg:pypi/a-b@1%212.3%2Bcpu"
+
+
+def test_release_inventory_precedes_test_tooling_and_extras():
+    jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
+    script = "\n".join(s.get("run", "") for s in jobs["cross-os-tests"]["steps"])
+    assert script.index("-m venv") < script.index("--report install-report.json dist/*.whl")
+    generate = script.index("tools/generate_sbom.py --install-report install-report.json")
+    assert (
+        script.index("--report install-report.json")
+        < generate
+        < script.index("python -I -m forgelm --version")
+        < script.index('python -I -m forgelm --config "$GITHUB_WORKSPACE/config_template.yaml" --dry-run')
+        < script.index("[qlora,ingestion,eval]")
+        < script.index("install pytest")
+    )
+    [smoke] = [step for step in jobs["cross-os-tests"]["steps"] if "python -I -m forgelm" in step.get("run", "")]
+    assert smoke["working-directory"] == "${{ runner.temp }}"
+    assert "if" not in smoke
+    assert jobs["release-sboms"]["needs"] == "publish"
+    assert jobs["release-sboms"]["permissions"] == {"contents": "write"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Release attachment runs under Bash on Ubuntu")
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "create",
+        "prerelease",
+        "partial",
+        "draft",
+        "missing",
+        "conflict",
+        "draft-conflict",
+        "late-conflict",
+        "retry",
+        "starter",
+        "nonempty",
+        "unexpected",
+        "ambiguous",
+        "404",
+        "503",
+        "asset-failure",
+        "download-failure",
+        "upload-failure",
+    ],
+)
+def test_release_attachment_checks_every_matrix_file_without_replacing_evidence(tmp_path, scenario):
+    jobs = yaml.safe_load((_REPO_ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8"))["jobs"]
+    matrix = jobs["cross-os-tests"]["strategy"]["matrix"]
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    names = [f"sbom-{os}-py{py}.json" for os in matrix["os"] for py in matrix["python"]]
+    for name in names:
+        (evidence / name).write_text("{}", encoding="utf-8")
+    if scenario == "missing":
+        (evidence / names[-1]).unlink()
+    tag = "v1.0.0rc1" if scenario == "prerelease" else "v1.0.0"
+    releases = [{"id": 71, "draft": scenario.startswith("draft"), "tag_name": tag}]
+    if scenario == "ambiguous":
+        releases.append({"id": 72, "draft": True, "tag_name": tag})
+    elif scenario in ("create", "prerelease"):
+        releases = []
+    assets = [{"id": 42 + i, "name": name, "state": "uploaded", "size": 2} for i, name in enumerate(names)]
+    if scenario in ("starter", "nonempty", "unexpected", "late-conflict"):
+        assets[0].update(
+            state="other" if scenario == "unexpected" else "starter", size=2 if scenario == "nonempty" else 0
+        )
+    if scenario == "late-conflict":
+        assets = [assets[0], assets[-1]]
+    elif scenario != "retry":
+        assets = assets[:1]
+    # --slurp encloses the pages in an array. Put the target release and final asset on page two.
+    (tmp_path / "releases").write_text(json.dumps([[{"id": 70, "tag_name": "other"}], releases]))
+    (tmp_path / "assets").write_text(json.dumps([assets[:-1], assets[-1:]]))
+    # Exercise the workflow itself, with no network or credentials.
+    fake = r"""
+    GH_REPO=example/repo
+    gh() {
+      echo "$@" >> calls
+      case "$*" in
+        "api --paginate --slurp repos/example/repo/releases?per_page=100")
+          if [[ $SCENARIO == 404 || $SCENARIO == 503 ]]; then echo "HTTP $SCENARIO" >&2; return 1; fi
+          cat releases ;;
+        "api --paginate --slurp repos/example/repo/releases/71/assets?per_page=100")
+          if [[ $SCENARIO == asset-failure ]]; then return 1; fi
+          cat assets ;;
+        "api -H Accept: application/octet-stream repos/example/repo/releases/assets/"*)
+          case "$SCENARIO" in
+            download-failure) return 1 ;;
+            *conflict) printf 'XX' ;;
+            *) printf '{}' ;;
+          esac ;;
+        "api --method DELETE repos/example/repo/releases/assets/42") [[ $SCENARIO == starter ]] ;;
+        "api --method POST https://uploads.github.com/repos/example/repo/releases/71/assets?name="*)
+          [[ $SCENARIO != upload-failure && "$*" == *"--input evidence/"* ]] ;;
+        "release create "*) return 0 ;;
+        *) return 2 ;;
+      esac
+    }
+    """
+    script = jobs["release-sboms"]["steps"][-1]["run"]
+    result = subprocess.run(
+        ["bash", "-c", f"TAG={tag}\nSCENARIO={scenario}\n" + fake + script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if scenario == "missing":
+        assert result.returncode != 0 and not (tmp_path / "calls").exists()
+        return
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    assert "--clobber" not in calls
+    assert calls.count("--method DELETE") == (1 if scenario == "starter" else 0)
+    assert "release upload" not in calls
+    if scenario in (
+        "conflict",
+        "draft-conflict",
+        "late-conflict",
+        "nonempty",
+        "unexpected",
+        "ambiguous",
+        "404",
+        "503",
+        "asset-failure",
+        "download-failure",
+    ):
+        assert result.returncode != 0
+        assert "--method" not in calls and "release create" not in calls
+        if scenario.endswith("conflict"):
+            assert "releases/assets/" in calls
+        return
+    if scenario == "upload-failure":
+        assert result.returncode != 0 and calls.count("--method POST") == 1
+        return
+    assert result.returncode == 0, result.stderr
+    if scenario in ("create", "prerelease"):
+        assert f"release create {tag} --verify-tag" in calls
+        assert all(name in calls for name in names)
+        assert ("--prerelease" in calls) == (scenario == "prerelease")
+    else:
+        assert "release create" not in calls
+        if scenario == "starter":
+            assert calls.index("--method DELETE") < calls.index("--method POST")
+        completed = len(names) if scenario == "retry" else int(scenario != "starter")
+        assert calls.count("--method POST") == len(names) - completed
+        for i, name in enumerate(names):
+            if i < completed:
+                assert f"releases/assets/{42 + i}\n" in calls
+                assert name not in calls
+            else:
+                assert f"releases/71/assets?name={name} " in calls and f"--input evidence/{name}" in calls
 
 
 # ---------------------------------------------------------------------------

@@ -20,9 +20,11 @@
 ISO / SOC 2 denetçisinin en çok önem verdiği dört sütun, doğrudan
 ForgeLM kanıtına sahip:
 
-1. **Audit trail** — eğitim koşumu başına `audit_log.jsonl`,
-   append-only HMAC + SHA-256 hash chain + genesis manifest sidecar.
-   `forgelm verify-audit` zinciri uçtan uca doğrular.
+1. **Denetim izi** — `audit_log.jsonl` eklemeli bir SHA-256 zinciri ve başlangıç manifesti içerir.
+   HMAC için ilk kayıttan itibaren her yazma işleminde ve doğrulamada aynı `FORGELM_AUDIT_SECRET`
+   değerini sağlayın. `forgelm verify-audit ./archive/audit_log.jsonl --require-hmac` ile tüm satırları denetleyin.
+   Anahtarsız doğrulama zincirin tutarlılığını sınar. Kaynağın kimliğini kanıtlamaz.
+   Bu seçenekle anahtar eksikse çıkış kodu `1`, doğrulamada etiket eksik veya hatalıysa `6` olur.
 2. **Change control** — Madde 14 staging gate (`forgelm approve` /
    `reject`) + `human_approval.required/granted/rejected` audit
    olayları + koşum başına damgalanan `config_hash` (manifest sidecar
@@ -35,12 +37,7 @@ ForgeLM kanıtına sahip:
    Hub commit SHA'sı); `data_governance_report.json`
    (collection_method, annotation_process, known_biases,
    personal_data_included, dpia_completed).
-4. **Supply chain** — yayın etiketi başına yayın matrisinin her (OS
-   × Python-version) hücresi için emit edilen CycloneDX 1.5 SBOM;
-   90 gün boyunca workflow-run artifact olarak saklanır (GitHub
-   release'e eklenmez; CI runner'ının `pip list`'ini, test araçları
-   dahil, lisans verisi olmadan listeler). Wave 4 statik + dinamik güvenlik taraması için `pip-audit`
-   nightly + `bandit` CI ekler.
+4. **Tedarik zinciri** — Sürüm iş akışı 12 işletim sistemi ve Python birleşiminin her biri için CycloneDX 1.5 envanteri üretir. Her görev temel wheel paketini temiz bir sanal ortama kurar. pip kurulum raporu, ek paketlerden ve test araçlarından önce çözümlenen çalışma zamanı bağımlılıklarını kaydeder. PyPI yayınının ardından `release-sboms` tüm dosyaları GitHub sürümüne ekler.
 
 ## Denetim gözlem dönemi öncesi setup checklist'i
 
@@ -90,8 +87,7 @@ Denetçi sormadan **önce** indirmeniz gereken on iki madde.
 ### Supply-chain hijyeni
 
 - [ ] **ForgeLM'i pin'le** CI'da (`pip install forgelm==X.Y.Z`).
-- [ ] **Nightly SBOM diff'lerine abone ol** bağımlı olduğunuz her
-      yayın için.
+- [ ] Her dağıtımda aynı işletim sistemi ve Python sürümünün envanterini karşılaştırın.
 
 ## Denetçiyi kanıt üzerinde gezdirmek
 
@@ -100,13 +96,14 @@ ForgeLM artefaktı + grep / komut ile.
 
 ### S1: "Son 90 günde her model promotion için audit trail göster"
 
-```bash
-# Önce zincir bütünlüğünü doğrula (positional log_path; bu
-# subcommand'ta tasarım gereği --json / --output-dir flag'i yoktur).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+Her tamamlanmış koşum için `audit_log.jsonl` ve `audit_log.jsonl.manifest.json` dosyalarını aynı değişmez arşivden `./archive` altına salt okunur bağlayın. Çalışan sürecin yazdığı günlüğü sorgulamayın. Doğrulama ile sorgu arasında yeni satırlar eklenebilir. Sorgu, ForgeLM'in UTC zaman damgalarını saniye hassasiyetinde karşılaştırır.
 
-# Sonra promotion olaylarını çıkar.
-jq 'select(.event == "human_approval.granted")' ./outputs/audit_log.jsonl
+```bash
+test -s ./archive/audit_log.jsonl.manifest.json && \
+  forgelm verify-audit ./archive/audit_log.jsonl --require-hmac && \
+  jq 'select(.event == "human_approval.granted")
+      | (.timestamp[:19] + "Z" | fromdateiso8601) as $t
+      | select($t >= now - 90 * 86400 and $t <= now)' ./archive/audit_log.jsonl
 ```
 
 Her `human_approval.granted` girişi şunları taşır:
@@ -204,25 +201,32 @@ eğittiğinin kanıtı saymayın.
 ### S4: "Supply chain göster"
 
 ```bash
-# Tag'in publish çalıştırmasından bir SBOM indir. Bunlar workflow-run
-# artifact'larıdır, 90 günde silinir; GitHub release asset'i değildir.
-gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch v0.11.0 --status success \
-    --json databaseId,createdAt
-gh run download <databaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11
-
-# Veya kendi ortamınızı tanımlayın: modeli eğiten ya da sunan ortamda,
-# bir ForgeLM checkout'undan çalıştırın.
-python3 tools/generate_sbom.py > sbom.json
-
-# Son yayınla diff al.
-diff <(jq -S . sbom-prev.json) <(jq -S . sbom.json)
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
 ```
 
-CycloneDX 1.5 JSON kurulu her paketi purl (`pkg:pypi/...`) ve
-sürümle listeler; bağımlılık grafiği ve lisans verisi yoktur.
-Release SBOM'ları CI runner'ını tanımlar, bu yüzden `pytest` gibi
-test araçlarını da adlandırır. Dependency-Track dosyayı CVE
-korelasyonu için doğal olarak içe alır.
+ForgeLM yalnızca `metadata.component` alanında yer alır. `components` listesi paket URL'lerini ve
+sürümleri içerir. Mevcutsa arşivin SHA-256 özeti ve beyan edilen lisanslar da eklenir. Eksik veya
+belirsiz lisansları elle inceleyin. Model ağırlıkları, veri kümeleri ve bağımlılık grafiği kapsam dışındadır.
+
+Aynı kurulum raporu ve platform için bileşenler sabittir. Karşılaştırırken `serialNumber` ve
+`metadata.timestamp` alanlarını dışarıda bırakın. Etiket tek başına özgün bağımlılık sürümlerini
+yeniden üretmez. Sürümler arasında aynı işletim sistemi ve Python sürümünü karşılaştırın. Dağıtım
+ortamını belgelemek için o ortamda kaynak dizininden `python3 tools/generate_sbom.py` çalıştırın.
+Bu tanılama modu `pip list` ile tüm araçları kapsar ve arşiv özeti ya da lisans bilgisi vermez.
+
+`v0.5.5` öncesinde yayın iş akışı SBOM üretmiyordu.
+`v0.5.5` ile `v0.11.1` arasındaki sürümlerde (ikisi dahil) geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
+kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
+
+```bash
+# For v0.5.5 through v0.11.1, find the successful run and set RUN_ID to its databaseId.
+gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
+gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
+```
 
 ### S5: "Erişim kontrolleri göster — yalnız yetkili reviewer'ların model onayladığını nasıl ispatlıyorsunuz?"
 

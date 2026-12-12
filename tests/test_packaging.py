@@ -107,6 +107,7 @@ def test_pyproject_package_data_globs_cover_every_extension() -> None:
         pyproject = tomllib.load(fh)
 
     package_data = pyproject.get("tool", {}).get("setuptools", {}).get("package-data", {})
+    assert "*.json" in package_data["forgelm.deepspeed_presets"]
     assert "forgelm.templates" in package_data, (
         "[tool.setuptools.package-data] is missing the 'forgelm.templates' key; "
         "wheel installs would not bundle quickstart assets."
@@ -343,7 +344,8 @@ def test_nightly_floor_job_pins_the_runtime_dependency_minimums() -> None:
             f"the nightly floor job pins {name}=={version} but pyproject.toml declares {name}>={floors[name]}; "
             "the job would test a minimum nobody documents"
         )
-    assert {"transformers", "huggingface-hub"} <= set(pins), "the floor job must pin transformers and huggingface_hub"
+    assert {"torch", "transformers", "huggingface-hub", "peft", "trl"} <= set(pins)
+    assert Version(pins["torch"]) >= Version("2.7.0"), "Transformers and PEFT require torch.float8_e8m0fnu"
 
 
 def _lint_job_pins() -> dict[str, Requirement]:

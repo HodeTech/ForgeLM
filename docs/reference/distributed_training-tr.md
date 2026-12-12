@@ -6,7 +6,7 @@ ForgeLM, **DeepSpeed** ve **PyTorch FSDP** aracılığıyla çoklu GPU dağıtı
 
 ```bash
 # DeepSpeed
-pip install forgelm[distributed]
+pip install 'forgelm[distributed]'
 
 # FSDP, PyTorch'un içinde yerleşiktir — ek kurulum gerekmez
 ```
@@ -49,17 +49,18 @@ torchrun --nproc_per_node=4 -m forgelm.cli --config my_config.yaml
 
 ## DeepSpeed Yapılandırması
 
-Depo, `configs/deepspeed/` altında üç DeepSpeed ön ayarı barındırır. `deepspeed_config` parametresine bunların adlarından birini veya kendi JSON dosyanızın yolunu verin.
+ForgeLM'in wheel paketinde ve Docker derlemesinde üç ön ayar bulunur. `strategy: deepspeed` seçildiğinde
+`deepspeed_config` verilmezse `zero2` kullanılır. Ön ayar adlarında paket içindeki dosya önceliklidir.
+Özel ayarlar için JSON dosyasının yolunu açıkça belirtin. ForgeLM yalnızca pakette ilgili dosya eksikse
+çalışma dizinindeki `configs/deepspeed/<ad>.json` dosyasına bakar ve o dosyayı kullanırsa uyarı verir.
 
-**Bir ön ayar adı yalnızca `configs/deepspeed/<ad>.json` kurulu paketin yanında ya da geçerli dizinde mevcutsa çalışır.**
-Kaynak checkout'u bu dosyaları sağlar; `pip install forgelm` wheel'i ve Docker imajı sağlamaz, orada bir ön ayar adı
-yapılandırma hatasıyla (exit 1) başarısız olur. Deponun `configs/deepspeed/` klasöründeki JSON dosyalarını kopyalayın
-(çalışma dizinindeki bir `configs/deepspeed/` dizinine ya da `deepspeed_config`'i yoluna yönelttiğiniz herhangi bir yere)
-veya kendinizinkini yazın.
+Yükseltme sırasında eski `configs/deepspeed/zero2.json`, `configs/deepspeed/zero3.json` ve
+`configs/deepspeed/zero3_offload.json` yollarını sırasıyla `zero2`, `zero3` ve `zero3_offload` ile değiştirin.
+Bu yollarda dosya yoksa ForgeLM uyarı vererek paketteki ön ayarı kullanır. Açıkça seçilen mevcut dosya
+önceliklidir. Geçersiz JSON, `NaN` ve sonsuz sayılar yapılandırma hatasıdır.
 
-**Bilinen sorun ([#410](https://github.com/HodeTech/ForgeLM/issues/410)):** `deepspeed_config` ayarlanmadığında da
-kullanılan `zero2` ön ayarı `allgather_bucket_size` değerini `"auto"` yapar; transformers'ın DeepSpeed entegrasyonu bu
-değeri doldurmaz, bu yüzden onunla bir ZeRO-2 koşusu durur. Düzelene kadar kendi ZeRO-2 JSON'unuzu kullanın.
+Modeli yüklemeden önce dosyanın bulunabildiğini ve JSON yapısını `python -m forgelm --config my_config.yaml --dry-run`
+ile denetleyin. Eğitim için Windows dışındaki desteklenen bir sistemde `distributed` ek paketiyle DeepSpeed kurun.
 
 ### Ön Ayarlar (Presets)
 
@@ -75,7 +76,7 @@ değeri doldurmaz, bu yüzden onunla bir ZeRO-2 koşusu durur. Düzelene kadar k
 distributed:
   strategy: "deepspeed"
   deepspeed_config: "./my_ds_config.json"  # Kendi JSON'unuzun yolu (her kurulumda çalışır)
-  # deepspeed_config: "zero2"       # Ön ayar adı: yalnızca kaynak checkout'u
+  # deepspeed_config: "zero2"       # Paketteki varsayılan ön ayar
 ```
 
 ### ZeRO Aşama Karşılaştırması
@@ -215,11 +216,10 @@ torchrun \
 ## Docker + Çoklu GPU
 
 ```bash
-docker run --gpus all \
-  -v $(pwd)/my_config.yaml:/workspace/config.yaml \
-  --shm-size=16g \
-  forgelm:full \
-  torchrun --nproc_per_node=4 -m forgelm.cli --config /workspace/config.yaml
+docker build --build-arg INSTALL_DISTRIBUTED=true -t forgelm:distributed .
+docker run --rm --gpus all --shm-size=16g --entrypoint torchrun \
+  -v "$PWD:/workspace" forgelm:distributed \
+  --nproc_per_node=4 -m forgelm.cli --config /workspace/my_config.yaml
 ```
 
 > **Not**: `--shm-size=16g` çoklu GPU eğitimi için önemlidir. PyTorch, süreçler arası iletişim için paylaşılan bellek kullanır ve Docker'ın varsayılan paylaşılan belleği (64MB) yetersizdir.

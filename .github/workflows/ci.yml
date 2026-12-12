@@ -246,7 +246,7 @@ jobs:
         run: |
           python -c "
           import json, os
-          configs_dir = 'configs/deepspeed'
+          configs_dir = 'forgelm/deepspeed_presets'
           for preset in ['zero2.json', 'zero3.json', 'zero3_offload.json']:
               path = os.path.join(configs_dir, preset)
               assert os.path.isfile(path), f'Missing: {path}'

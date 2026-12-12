@@ -5,42 +5,60 @@ description: Operator surface for ForgeLM's SBOM + pip-audit + bandit pipeline �
 
 # Supply Chain
 
-ForgeLM emits a CycloneDX 1.5 SBOM per release tag (as a workflow-run artifact, not a GitHub release asset), and runs `pip-audit` + `bandit` nightly via the `nightly.yml` workflow (also re-run on every release-tag publish). This page is the operator's mental model: what runs when, where to get the artefacts, and how to mirror the same checks locally.
+Use the release SBOM for the base wheel and the nightly checks for dependency and source scans.
 
 ## What runs when
 
 | Trigger | Tool | Result | Failure policy |
 |---|---|---|---|
-| Release tag (`v*`) | `tools/generate_sbom.py` | One CycloneDX 1.5 JSON per (OS × Python-version) cell, uploaded as a workflow-run artifact of the tag's publish run (kept 90 days; not attached to the GitHub release) | SBOM step is pure-stdlib; cannot silently degrade a green release matrix |
+| Release tag (`v*`) | `tools/generate_sbom.py` | One GitHub Release asset per matrix cell | Missing reports fail generation or attachment |
 | Nightly 03:00 UTC | `pip-audit` (via `tools/check_pip_audit.py`) | PyPI vulnerability-data scan against installed deps | HIGH/CRITICAL or UNKNOWN severity → exit 1 + GitHub issue; MEDIUM → `::warning::`; LOW → silent |
-| Nightly 03:00 UTC + release tag | `bandit` (via `tools/check_bandit.py`) | Static security scan of `forgelm/` (excludes `tests/`) | HIGH → exit 1; MEDIUM → `::warning::`; LOW → silent |
+| Nightly 03:00 UTC + CI | `bandit` (via `tools/check_bandit.py`) | Static security scan of `forgelm/` (excludes `tests/`) | HIGH → exit 1; MEDIUM → `::warning::`; LOW → silent |
 
 ## Where to get the SBOM
 
+The release workflow builds a CycloneDX 1.5 inventory for each of 12 OS and Python combinations.
+Each job installs the base wheel in a clean virtual environment. The pip installation report records
+the resolved runtime dependencies before extras and test tools are installed. After PyPI publication,
+`release-sboms` attaches the complete set to the GitHub Release.
+
+ForgeLM appears once in `metadata.component`. The flat `components` list contains package URLs and
+versions. Archive SHA-256 digests and declared licenses are included when available. Missing or
+ambiguous license data needs manual review. Model weights, datasets and the dependency graph
+are outside this inventory.
+
 ```bash
-# Find the successful publish run for a tag, then download one SBOM into the
-# current directory. Run artifacts expire after 90 days. (--pattern 'sbom-*'
-# would fetch every SBOM instead, one sub-directory per artifact.)
-gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch v<X.Y.Z> --status success \
-    --json databaseId,createdAt
-gh run download <databaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11
-
-# Pretty-print it.
-jq . sbom-ubuntu-latest-py3.11.json | less
-
-# Diff between two releases (lists added/removed dependencies): download the
-# previous release's SBOM into its own directory, then compare.
-gh run download <previousDatabaseId> --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir previous
-diff <(jq -S '.components | sort_by(.purl)' previous/sbom-ubuntu-latest-py3.11.json) \
-     <(jq -S '.components | sort_by(.purl)' sbom-ubuntu-latest-py3.11.json)
-
-# Ingest into Dependency-Track for CVE correlation.
-curl -X POST -H "X-Api-Key: $DT_KEY" -H "Content-Type: application/octet-stream" \
-    --data-binary @sbom-ubuntu-latest-py3.11.json \
-    https://deptrack.example.com/api/v1/bom
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
 ```
 
-The SBOM is determinism-pinned — two consecutive emissions on the same Python environment produce content-identical JSON (modulo `serialNumber` and `metadata.timestamp`, both intentionally varying per CycloneDX semantics). That is a same-environment property: a release SBOM is the CI runner's `pip list` (test tooling such as `pytest` included, no dependency graph, no licence data), so re-emitting it later from the same tag will not reproduce it. To describe your own environment, run `python3 tools/generate_sbom.py` from a ForgeLM checkout there.
+[Dependency-Track upload](https://docs.dependencytrack.org/usage/cicd/) uses a multipart form.
+
+```bash
+# Use an existing Dependency-Track project UUID.
+curl --fail-with-body -H "X-Api-Key: $DT_KEY" \
+  -F "project=$DT_PROJECT_UUID" -F "bom=@$file" \
+  "$DT_URL/api/v1/bom"
+```
+
+Before `v0.5.5` the release workflow produced no SBOM.
+Tags from `v0.5.5` through `v0.11.1` used temporary Actions artifacts with the runner's full package list,
+including test tools. These can only be downloaded while retained (normally 90 days). If an artifact
+has expired, record the evidence gap. A fresh install can resolve different versions.
+
+```bash
+# For v0.5.5 through v0.11.1, find the successful run and set RUN_ID to its databaseId.
+gh run list --repo HodeTech/ForgeLM --workflow publish.yml --branch "$TAG" --status success --json databaseId,createdAt
+gh run download "$RUN_ID" --repo HodeTech/ForgeLM --name sbom-ubuntu-latest-py3.11 --dir "$TAG"
+```
+
+A fixed install report and platform produce stable components. Ignore `serialNumber` and
+`metadata.timestamp` when comparing documents. The tag alone cannot recreate the original
+resolution. Compare the same OS and Python across releases. To inventory a deployed environment,
+run `python3 tools/generate_sbom.py` from a checkout in that environment. This diagnostic mode
+uses `pip list` and includes all installed tools without archive hashes or licenses.
 
 ## Mirror the nightly check locally
 

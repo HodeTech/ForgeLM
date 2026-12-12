@@ -53,15 +53,15 @@ operatör-tarafı eylem.
 | A.5.23 Bulut hizmetleri için bilgi güvenliği | YES | Cloud sağlayıcı güvenlik yapılandırması | Cloud-spesifik kontroller |
 | A.5.24 Bilgi güvenliği olay yönetimi planlaması ve hazırlığı | YES | `sop_incident_response.md`; audit chain durumu korur | IR ekibi kur |
 | A.5.25 Bilgi güvenliği olaylarının değerlendirilmesi ve karara bağlanması | YES | `data.erasure_failed`, `pipeline.failed`, `audit.classifier_load_failed` event'ler `error_class` + `error_message` ile | Triage runbook |
-| A.5.26 Bilgi güvenliği olaylarına yanıt | YES | Audit chain HMAC öncesi/sonrası korur | Runbook dokümante et |
+| A.5.26 Bilgi güvenliği olaylarına yanıt | YES | Olay incelemesi için SHA-256 zinciri ve isteğe bağlı HMAC | Runbook dokümante et |
 | A.5.27 Bilgi güvenliği olaylarından öğrenme | YES | `model.reverted` event'leri post-mortem kanıtı biriktirir | Haftalık post-mortem cadence |
-| A.5.28 Kanıt toplama | YES | `audit_log.jsonl` forensic-grade; `forgelm verify-audit` doğrular | Write-once depolamaya gönder |
-| A.5.29 Aksaklık sırasında bilgi güvenliği | YES | `auto_revert` baseline-flip; `model.reverted` event | Base-model retention dokümante et |
+| A.5.28 Kanıt toplama | YES | `audit_log.jsonl` ve manifestini birlikte arşivleyip kullanmadan önce doğrulayın | Write-once depolamaya gönder |
+| A.5.29 Aksaklık sırasında bilgi güvenliği | YES | `evaluation.auto_revert` reddedilen, yayımlanmamış adayı silmeyi dener. Önceki yayım yerinde kalır. `model.reverted` ve `model.revert_failed` kayıtlarını kontrol edin | Base-model retention dokümante et |
 | A.5.30 İş sürekliliği için ICT hazırlığı | YES | DR planlama | Benimse |
 | A.5.31 Yasal, kanuni, düzenleyici ve sözleşmesel gerekliliklerin tanımlanması | YES | EU AI Act + GDPR mapping'ler; Annex IV bundle | Kural değişikliklerini izle |
-| A.5.32 Fikri mülkiyet hakları | YES | HF model-card metadata (SBOM lisans verisi taşımaz) | Per-model lisans review |
-| A.5.33 Kayıtların korunması | YES | Append-only + HMAC + manifest sidecar; off-site replica | Off-site backup |
-| A.5.34 Gizlilik ve PII korunması | YES | `forgelm reverse-pii` Md. 15; `forgelm purge` Md. 17; `forgelm audit` PII tespiti + maskeleme | DSAR workflow + DPIA |
+| A.5.32 Fikri mülkiyet hakları | YES | Sürüm SBOM dosyasında mevcutsa Python paketlerinin beyan edilen lisansları bulunur. Model ve veri kümesi lisanslarını ayrıca inceleyin. | Per-model lisans review |
+| A.5.33 Kayıtların korunması | YES | Eklemeli kayıt, isteğe bağlı HMAC ve başlangıç manifesti | Off-site backup |
+| A.5.34 Gizlilik ve PII korunması | YES | `forgelm audit` kişisel veriyi tespit eder. `forgelm ingest --pii-mask` alım sırasında maskeler. Veri taleplerinde `reverse-pii` ve `purge` kullanın | DSAR workflow + DPIA |
 | A.5.35 Bilgi güvenliğinin bağımsız incelenmesi | YES | Yıllık external denetim | Benimse |
 | A.5.36 Bilgi güvenliği için politikalara, kurallara ve standartlara uyum | YES | Pydantic validation; CI gate'ler; `forgelm doctor` | Kurum-genelinde uygulama |
 | A.5.37 Dokümante edilmiş işletim prosedürleri | YES | QMS şablonları (5 Wave 0 SOPs + 4 Wave 4 / Faz 23 eklemeleri) | Uyarlama + benimseme |
@@ -111,29 +111,29 @@ ForgeLM-spesifik kontrol envanteriyle ilgilidir.
 | A.8.2 Ayrıcalıklı erişim hakları | YES | Operatör attribution; approval gate onaylayıcı kimliğini kaydeder | IdP'de RBAC |
 | A.8.3 Bilgi erişim kısıtlaması | YES | Salted identifier hashing; `forgelm reverse-pii` Md. 15 | DSAR workflow |
 | A.8.4 Kaynak koduna erişim | YES | `model.trust_remote_code=False` default; `model.revision` temel-model deposunu sabitler ve `trust_remote_code: true` ile çalıştırılacak depo-içi kodu sınırlar.  `_fingerprint_hf_revision` yalnızca **dataset** deposunu kapsar | VCS erişim kontrolü; `trust_remote_code: true` onaylanan her yerde `model.revision` zorunlu tutun |
-| A.8.5 Güvenli kimlik doğrulama | YES | `safe_post` non-HTTPS'de auth header reddeder; webhook secret discipline | MFA + token rotasyonu |
+| A.8.5 Güvenli kimlik doğrulama | YES | HTTPS uç noktaları kullanın ve webhook için `webhook.require_https: true` ayarlayın | MFA + token rotasyonu |
 | A.8.6 Kapasite yönetimi | YES | `forgelm doctor` resource report; `resource_usage` manifest block | Quota / autoscaling |
 | A.8.7 Kötü amaçlı yazılıma karşı koruma | YES | Eğitim host'larında antivirus | Benimse |
 | A.8.8 Teknik zafiyetlerin yönetimi | YES | SBOM; `pip-audit` nightly; `bandit` CI; Pydantic config validation | OS patch yönetimi |
 | A.8.9 Yapılandırma yönetimi | YES | YAML Pydantic ile valide; `forgelm --dry-run` gate; `config_hash` (per-run manifest sidecar field) audit'te | Config'leri sürüm-kontrol |
 | A.8.10 Bilgi silme | YES | `forgelm purge` Md. 17; salted hash audit; `data.erasure_warning_memorisation` flag | DSAR workflow |
-| A.8.11 Veri maskeleme | YES | `forgelm audit` regex + Presidio ML-NER; `_SECRET_PATTERNS` credentials scan | Maskeleme politikası |
+| A.8.11 Veri maskeleme | YES | `forgelm ingest` için `--pii-mask`, `--secrets-mask` ve `--all-mask` seçenekleri | Maskeleme politikası |
 | A.8.12 Veri sızıntısı önleme | YES | `forgelm reverse-pii` plaintext residual scan; webhook asla raw rows taşımaz | Egress DLP |
 | A.8.13 Bilgi yedekleme | YES | `audit_log.jsonl` + `.manifest.json` yedeklenebilir; `forgelm --compliance-export` ZIP | Off-site yedek |
 | A.8.14 Bilgi işlem tesislerinin yedekliliği | YES | Multi-AZ infra | Benimse |
-| A.8.15 Loglama | YES | `audit_log.jsonl` JSON Lines + HMAC + genesis manifest; `forgelm verify-audit` doğrular | SIEM'e gönder |
+| A.8.15 Loglama | YES | Her yazma işleminde ve `forgelm verify-audit --require-hmac` için aynı `FORGELM_AUDIT_SECRET` değerini verin. Anahtarsız zincir yalnızca tutarlılığı sınar | SIEM'e gönder |
 | A.8.16 İzleme aktiviteleri | YES | Webhook lifecycle event'leri; `safety_trend.jsonl` cross-run trend | Alarm eşikleri |
 | A.8.17 Saat senkronizasyonu | YES | Tüm audit girişleri ISO-8601 UTC | Eğitim host'larında NTP |
 | A.8.18 Ayrıcalıklı yardımcı program kullanımı | YES | OS-seviyesi privilege management | Benimse |
 | A.8.19 Operasyonel sistemlerde yazılım kurulumu | YES | `forgelm doctor` paketleri rapor eder; `pyproject.toml` pin'ler; `pip install forgelm==X.Y.Z` | Package allowlist |
-| A.8.20 Ağ güvenliği | YES | `safe_post` HTTPS-only / SSRF guard / no-redirect; `model.trust_remote_code=False` | Egress firewall |
-| A.8.21 Ağ hizmetlerinin güvenliği | YES | TLS-only webhooks (HTTPS-only + SSRF guard); audit-log chain HMAC `FORGELM_AUDIT_SECRET` üzerinden (not: webhook **gövdeleri** HMAC ile imzalanmaz — hedef-tarafı authenticity alıcı sistemin sorumluluğundadır) | TLS 1.2+ enforcement |
+| A.8.20 Ağ güvenliği | YES | `safe_post` hedefleri denetler ve yönlendirmeleri engeller. Webhook varsayılan olarak HTTP kabul eder | Egress firewall |
+| A.8.21 Ağ hizmetlerinin güvenliği | YES | `webhook.require_https: true` HTTPS kullanımını zorunlu tutar. Webhook gövdeleri HMAC imzası taşımaz. Kimliği hedefte doğrulayın | TLS 1.2+ enforcement |
 | A.8.22 Ağ ayrımı | YES | VPC / subnet design | Benimse |
 | A.8.23 Web filtreleme | YES | Egress proxy | Benimse |
-| A.8.24 Kriptografi kullanımı | YES | SHA-256 + HMAC-SHA-256 (audit chain key = `SHA-256(FORGELM_AUDIT_SECRET ‖ run_id)`, bkz. `forgelm/compliance.py` içindeki `AuditLogger.__init__`); ayrıca `forgelm purge` / `forgelm reverse-pii` için salted SHA-256 identifier hashing (`_purge._resolve_salt`, ayrı bir konu — chain-key türetimine katılmaz) | `FORGELM_AUDIT_SECRET` için KMS |
+| A.8.24 Kriptografi kullanımı | YES | SHA-256 + isteğe bağlı HMAC-SHA-256 (audit chain key = `SHA-256(FORGELM_AUDIT_SECRET ‖ run_id)`, bkz. `forgelm/compliance.py` içindeki `AuditLogger.__init__`); ayrıca `forgelm purge` / `forgelm reverse-pii` için salted SHA-256 identifier hashing (`_purge._resolve_salt`, ayrı bir konu — chain-key türetimine katılmaz) | `FORGELM_AUDIT_SECRET` için KMS |
 | A.8.25 Güvenli geliştirme yaşam döngüsü | YES | `docs/standards/code-review.md`, `release.md`, CI gate'leri | SDLC framework |
 | A.8.26 Uygulama güvenliği gereksinimleri | YES | F-compliance-110 strict gate; Pydantic validation; `_reverse_pii`'da ReDoS guard | App-seviyesi tehdit modelleme |
-| A.8.27 Güvenli sistem mimarisi ve mühendislik prensipleri | YES | Append-only audit log mimarisi; HMAC chain; lazy import; SSRF guard | Defence-in-depth |
+| A.8.27 Güvenli sistem mimarisi ve mühendislik prensipleri | YES | Append-only audit log mimarisi; isteğe bağlı HMAC, lazy import; SSRF guard | Defence-in-depth |
 | A.8.28 Güvenli kodlama | YES | `docs/standards/coding.md`; type hints; `_sanitize_md_list`'te CommonMark escaping | Custom-extension review |
 | A.8.29 Geliştirme ve kabul aşamasında güvenlik testi | YES | `pytest` ~1493 test; `bandit` static analysis; `forgelm safety-eval` standalone gate | E2E güvenlik testleri |
 | A.8.30 Dış kaynaklı geliştirme | YES | Üçüncü-taraf-developer güvenliği | Benimse |

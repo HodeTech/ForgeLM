@@ -129,17 +129,28 @@ olarak atfeder.
 
 ### 4.3 SBOM drift tespiti
 
-`tools/generate_sbom.py` (Wave 2 dönemi) her release tag'inde
-(`publish.yml`) (OS × Python-version) başına deterministic CycloneDX
-1.5 SBOM üretir. Wave 4 bir determinism contract testi ekler
-(`tests/test_supply_chain_security.py::TestGenerateSbomDeterministic`).
+Sürüm iş akışı 12 işletim sistemi ve Python birleşiminin her biri için CycloneDX 1.5 envanteri üretir.
+Her görev temel wheel paketini temiz bir sanal ortama kurar. pip kurulum raporu, ek paketlerden ve test
+araçlarından önce çözümlenen çalışma zamanı bağımlılıklarını kaydeder. PyPI yayınının ardından
+`release-sboms` tüm dosyaları GitHub sürümüne ekler.
 
-Drift tespiti: SBOM, release'in build edildiği ortamın kaydıdır (matris runner'ında
-`pip list`); tag'in `publish.yml` çalıştırmasının workflow-run artifact'ı olarak 90 gün
-saklanır, GitHub release'e eklenmez. Bağımlılıklar build anında PyPI'dan çözüldüğü için
-yalnızca `git tag`'den tekrarlanamaz. İki release'in SBOM'unu `diff` ile karşılaştırın;
-dağıtılmış bir ortamı kanıtlamak için orada `python3 tools/generate_sbom.py` ile yeni
-bir tane üretin.
+Aynı kurulum raporu ve platform için bileşenler sabittir. Karşılaştırırken `serialNumber` ve
+`metadata.timestamp` alanlarını dışarıda bırakın. Etiket tek başına özgün bağımlılık sürümlerini
+yeniden üretmez. Sürümler arasında aynı işletim sistemi ve Python sürümünü karşılaştırın. Dağıtım
+ortamını belgelemek için o ortamda kaynak dizininden `python3 tools/generate_sbom.py` çalıştırın.
+Bu tanılama modu `pip list` ile tüm araçları kapsar ve arşiv özeti ya da lisans bilgisi vermez.
+
+`v0.5.5` öncesinde yayın iş akışı SBOM üretmiyordu.
+`v0.5.5` ile `v0.11.1` arasındaki sürümlerde (ikisi dahil) geçici Actions dosyaları test araçları dahil koşucunun tüm paketlerini
+listeler. Bu dosyalar yalnızca saklama süresi içinde (genellikle 90 gün) indirilebilir. Süresi dolan
+kanıtları eksik olarak kaydedin. Yeni bir kurulumda farklı sürümler çözümlenebilir.
+
+```bash
+# Set TAG to a release published with the runtime inventory workflow.
+gh release download "$TAG" --repo HodeTech/ForgeLM --pattern 'sbom-*.json' --dir "$TAG"
+file="$TAG/sbom-ubuntu-latest-py3.11.json"
+jq '.metadata.component, .components[]' "$file"
+```
 
 ## 5. Versiyon İzleme
 

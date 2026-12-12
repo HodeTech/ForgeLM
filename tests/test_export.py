@@ -131,6 +131,67 @@ class TestSha256Sidecar:
         assert not os.path.exists(gguf + ".sha256") and not os.path.exists(gguf + ".sha256.tmp")
 
 
+@pytest.fixture
+def converter_checkout(tmp_path_factory, monkeypatch):
+    """Match the llama-cpp-python sdist's vendor/llama.cpp layout, outside the bindings package."""
+    root = tmp_path_factory.mktemp("converter") / "llama.cpp"
+    for module in ("conversion/__init__.py", "gguf-py/gguf/__init__.py"):
+        path = root / module
+        path.parent.mkdir(parents=True)
+        path.touch()
+    script = root / "convert_hf_to_gguf.py"
+    script.write_text("raise AssertionError('doctor must not run me')\nfrom conversion import Model")
+    monkeypatch.setenv("FORGELM_GGUF_CONVERTER", str(script))
+    return script
+
+
+def test_converter_probe_matches_export(converter_checkout, monkeypatch):
+    from forgelm.cli.subcommands._doctor import _build_check_plan
+    from forgelm.export import _find_converter_script
+
+    checks = dict(_build_check_plan(offline=True))
+    probe = checks["gguf.converter"]
+    assert probe().extras == {"layout_valid": True}
+    with patch("importlib.util.find_spec", return_value=None):
+        assert checks["extras.export"]().extras == {"extra": "export", "module": "llama_cpp", "installed": False}
+    assert probe().status == "pass"
+    assert _find_converter_script() == str(converter_checkout)
+    (converter_checkout.parent / "gguf-py/gguf/__init__.py").unlink()
+    assert "gguf-py" in probe().detail
+    assert probe().status == "warn"
+    monkeypatch.setenv("FORGELM_GGUF_CONVERTER", "invalid.exe")
+    assert probe().status == "warn"
+    monkeypatch.delenv("FORGELM_GGUF_CONVERTER")
+    assert probe().extras == {"layout_valid": False}
+    with patch("importlib.util.find_spec", return_value=object()):
+        assert checks["extras.export"]().extras["installed"] is True
+
+
+@pytest.mark.parametrize("script", ["import gguf", "import conversion.models", "from conversion import Model"])
+def test_converter_requires_only_its_own_layout(converter_checkout, script):
+    from forgelm.export import _find_converter_script
+
+    (converter_checkout.parent / "conversion/__init__.py").unlink()
+    (converter_checkout.parent / "conversion").rmdir()
+    converter_checkout.write_text(script)
+    if script == "import gguf":
+        assert _find_converter_script() == str(converter_checkout.resolve())
+    else:
+        with pytest.raises(FileNotFoundError, match="conversion"):
+            _find_converter_script()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Symlinks require privileges on Windows")
+def test_converter_resolves_script_link_before_probing(converter_checkout, monkeypatch, tmp_path):
+    from forgelm.export import _find_converter_script
+
+    link = tmp_path / "converter"
+    link.symlink_to(converter_checkout)
+    monkeypatch.setenv("FORGELM_GGUF_CONVERTER", str(link))
+    assert _find_converter_script() == str(converter_checkout.resolve())
+
+
+@pytest.mark.usefixtures("converter_checkout")
 class TestExportWritesTheSidecar:
     def _run_export(self, tmp_path, quant, content=b"GGUF-mock-bytes"):
         output_path = str(tmp_path / "model.gguf")
@@ -143,11 +204,7 @@ class TestExportWritesTheSidecar:
             result.returncode, result.stderr, result.stdout = 0, "", ""
             return result
 
-        stub = MagicMock()
-        os.makedirs(str(tmp_path / "llama_cpp"), exist_ok=True)
-        stub.__file__ = str(tmp_path / "llama_cpp" / "__init__.py")
-        open(str(tmp_path / "llama_cpp" / "convert_hf_to_gguf.py"), "w").close()
-        with patch.dict(sys.modules, {"llama_cpp": stub}), patch("subprocess.run", side_effect=fake_run):
+        with patch("subprocess.run", side_effect=fake_run):
             return output_path, export_model(str(tmp_path / "model"), output_path, quant=quant, update_integrity=False)
 
     def test_sidecar_sits_next_to_the_file_with_the_reported_digest(self, tmp_path):
@@ -222,6 +279,7 @@ class TestUpdateIntegrityManifest:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("converter_checkout")
 class TestExportModel:
     def _mock_successful_conversion(self, tmp_path, content=b"mock gguf data"):
         """Return a mock that simulates successful subprocess conversion."""
@@ -253,33 +311,23 @@ class TestExportModel:
         assert "q99_k" in result.error
         assert result.error_kind == "config"
 
-    def test_missing_llama_cpp_returns_failure(self, tmp_path):
-        with patch.dict(sys.modules, {"llama_cpp": None}):
-            result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
+    def test_unset_converter_returns_failure(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("FORGELM_GGUF_CONVERTER")
+        result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
         assert result.success is False
-        assert "forgelm[export]" in result.error
+        assert "FORGELM_GGUF_CONVERTER" in result.error
         assert result.error_kind == "runtime"
 
     def test_successful_export_returns_sha256(self, tmp_path):
         output_path, fake_run = self._mock_successful_conversion(tmp_path)
-        converter_path = str(tmp_path / "convert_hf_to_gguf.py")
-        open(converter_path, "w").close()  # empty placeholder
 
-        llama_cpp_stub = MagicMock()
-        llama_cpp_stub.__file__ = str(tmp_path / "llama_cpp" / "__init__.py")
-        # Put converter next to the package
-        os.makedirs(str(tmp_path / "llama_cpp"), exist_ok=True)
-        converter_in_pkg = str(tmp_path / "llama_cpp" / "convert_hf_to_gguf.py")
-        open(converter_in_pkg, "w").close()
-
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(
-                    str(tmp_path / "model"),
-                    output_path,
-                    quant="q8_0",
-                    update_integrity=False,
-                )
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(
+                str(tmp_path / "model"),
+                output_path,
+                quant="q8_0",
+                update_integrity=False,
+            )
 
         assert result.success is True
         assert result.sha256 is not None
@@ -291,19 +339,14 @@ class TestExportModel:
         """K-quant requests must yield result.quant='f16' and a .f16.gguf path
         so the integrity manifest never claims a SHA-256 it can't back."""
         output_path, fake_run = self._mock_successful_conversion(tmp_path)
-        llama_cpp_stub = MagicMock()
-        os.makedirs(str(tmp_path / "llama_cpp"), exist_ok=True)
-        llama_cpp_stub.__file__ = str(tmp_path / "llama_cpp" / "__init__.py")
-        open(str(tmp_path / "llama_cpp" / "convert_hf_to_gguf.py"), "w").close()
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(
-                    str(tmp_path / "model"),
-                    output_path,
-                    quant="q4_k_m",
-                    update_integrity=False,
-                )
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(
+                str(tmp_path / "model"),
+                output_path,
+                quant="q4_k_m",
+                update_integrity=False,
+            )
 
         assert result.success is True
         # Actual file written must reflect f16, not q4_k_m
@@ -312,10 +355,6 @@ class TestExportModel:
         assert os.path.isfile(result.output_path)
 
     def test_converter_exit_nonzero_returns_failure(self, tmp_path):
-        llama_cpp_stub = MagicMock()
-        os.makedirs(str(tmp_path / "llama_cpp"), exist_ok=True)
-        llama_cpp_stub.__file__ = str(tmp_path / "llama_cpp" / "__init__.py")
-        open(str(tmp_path / "llama_cpp" / "convert_hf_to_gguf.py"), "w").close()
 
         def failing_run(cmd, **kwargs):
             m = MagicMock()
@@ -324,24 +363,19 @@ class TestExportModel:
             m.stdout = ""
             return m
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=failing_run):
-                result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
+        with patch("subprocess.run", side_effect=failing_run):
+            result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
 
         assert result.success is False
         assert "1" in result.error  # exit code in message
 
-    def test_converter_not_found_in_package(self, tmp_path):
-        llama_cpp_stub = MagicMock()
-        os.makedirs(str(tmp_path / "llama_cpp"), exist_ok=True)
-        llama_cpp_stub.__file__ = str(tmp_path / "llama_cpp" / "__init__.py")
-        # Do NOT create convert_hf_to_gguf.py — simulate missing script
+    def test_converter_missing_in_checkout(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("FORGELM_GGUF_CONVERTER", str(tmp_path / "missing.py"))
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
+        result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
 
         assert result.success is False
-        assert "not found" in result.error.lower() or "0.2.90" in result.error
+        assert "does not exist" in result.error
 
     def test_integrity_manifest_updated_on_success(self, tmp_path):
         output_path = str(tmp_path / "model.gguf")
@@ -353,12 +387,6 @@ class TestExportModel:
         with open(integrity_path, "w") as f:
             json.dump({"artifacts": []}, f)
 
-        llama_cpp_stub = MagicMock()
-        pkg_dir = str(tmp_path / "llama_cpp")
-        os.makedirs(pkg_dir, exist_ok=True)
-        llama_cpp_stub.__file__ = os.path.join(pkg_dir, "__init__.py")
-        open(os.path.join(pkg_dir, "convert_hf_to_gguf.py"), "w").close()
-
         def fake_run(cmd, **kwargs):
             actual = cmd[cmd.index("--outfile") + 1] if "--outfile" in cmd else output_path
             with open(actual, "wb") as f:
@@ -368,9 +396,8 @@ class TestExportModel:
             m.stderr = ""
             return m
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(model_dir, output_path, quant="q8_0", update_integrity=True)
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(model_dir, output_path, quant="q8_0", update_integrity=True)
 
         assert result.success is True
         with open(integrity_path) as f:
@@ -387,16 +414,10 @@ class TestExportModel:
         assert result.error_kind == "config"
         assert ".py" in result.error
 
-    def test_missing_converter_script_in_package_is_runtime_error(self, tmp_path):
-        """FileNotFoundError from _find_converter_script (missing .py) must produce error_kind='runtime'."""
-        llama_cpp_stub = MagicMock()
-        pkg_dir = str(tmp_path / "llama_cpp")
-        os.makedirs(pkg_dir, exist_ok=True)
-        llama_cpp_stub.__file__ = os.path.join(pkg_dir, "__init__.py")
-        # Do NOT create convert_hf_to_gguf.py so _find_converter_script raises FileNotFoundError.
+    def test_incomplete_checkout_is_runtime_error(self, tmp_path, converter_checkout):
+        (converter_checkout.parent / "conversion" / "__init__.py").unlink()
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
+        result = export_model(str(tmp_path / "model"), str(tmp_path / "out.gguf"))
 
         assert result.success is False
         assert result.error_kind == "runtime"
@@ -407,10 +428,6 @@ class TestExportModel:
 
     def test_all_supported_quants_accepted(self, tmp_path):
         """Every quant in SUPPORTED_QUANTS must pass format/quant validation."""
-        llama_cpp_stub = MagicMock()
-        pkg_dir = str(tmp_path / "llama_cpp")
-        os.makedirs(pkg_dir, exist_ok=True)
-        llama_cpp_stub.__file__ = os.path.join(pkg_dir, "__init__.py")
 
         output_gguf = str(tmp_path / "model.gguf")
 
@@ -423,25 +440,13 @@ class TestExportModel:
             m.stderr = ""
             return m
 
-        open(os.path.join(pkg_dir, "convert_hf_to_gguf.py"), "w").close()
-
         for quant in SUPPORTED_QUANTS:
-            with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-                with patch("subprocess.run", side_effect=fake_run):
-                    result = export_model(str(tmp_path), output_gguf, quant=quant, update_integrity=False)
+            with patch("subprocess.run", side_effect=fake_run):
+                result = export_model(str(tmp_path), output_gguf, quant=quant, update_integrity=False)
             # Quant validation must not reject any SUPPORTED_QUANTS entry
             assert "Unsupported quantisation" not in (result.error or ""), (
                 f"Export failed quant validation for {quant}: {result.error}"
             )
-
-    def _stub_llama_cpp(self, tmp_path):
-        """Place a converter script inside a stub llama_cpp package + return it."""
-        llama_cpp_stub = MagicMock()
-        pkg_dir = str(tmp_path / "llama_cpp")
-        os.makedirs(pkg_dir, exist_ok=True)
-        llama_cpp_stub.__file__ = os.path.join(pkg_dir, "__init__.py")
-        open(os.path.join(pkg_dir, "convert_hf_to_gguf.py"), "w").close()
-        return llama_cpp_stub
 
     def test_kquant_request_carries_structured_substitution_signal(self, tmp_path):
         """F2 (HIGH) regression: a K-quant request (incl. the CLI default
@@ -450,16 +455,14 @@ class TestExportModel:
         detect it did not get the artifact it asked for without scraping the
         warning out of the log stream."""
         output_path, fake_run = self._mock_successful_conversion(tmp_path)
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(
-                    str(tmp_path / "model"),
-                    output_path,
-                    quant="q4_k_m",
-                    update_integrity=False,
-                )
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(
+                str(tmp_path / "model"),
+                output_path,
+                quant="q4_k_m",
+                update_integrity=False,
+            )
 
         assert result.success is True
         # The file actually written is f16 …
@@ -476,16 +479,14 @@ class TestExportModel:
         """A quant convert_hf_to_gguf.py emits directly (q8_0) must report no
         substitution: requested_quant == quant, no manual step, no follow-up."""
         output_path, fake_run = self._mock_successful_conversion(tmp_path)
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(
-                    str(tmp_path / "model"),
-                    output_path,
-                    quant="q8_0",
-                    update_integrity=False,
-                )
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(
+                str(tmp_path / "model"),
+                output_path,
+                quant="q8_0",
+                update_integrity=False,
+            )
 
         assert result.success is True
         assert result.quant == "q8_0"
@@ -497,7 +498,6 @@ class TestExportModel:
         """F6: the converter subprocess timeout is configurable via
         export_model(timeout_seconds=...) instead of a hardcoded 3600s."""
         output_path = str(tmp_path / "model.gguf")
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
         captured = {}
 
         def fake_run(cmd, **kwargs):
@@ -511,15 +511,14 @@ class TestExportModel:
             m.stdout = ""
             return m
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(
-                    str(tmp_path / "model"),
-                    output_path,
-                    quant="q8_0",
-                    update_integrity=False,
-                    timeout_seconds=123,
-                )
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(
+                str(tmp_path / "model"),
+                output_path,
+                quant="q8_0",
+                update_integrity=False,
+                timeout_seconds=123,
+            )
 
         assert result.success is True
         assert captured["timeout"] == 123
@@ -531,7 +530,6 @@ class TestExportModel:
         stderr failure."""
         nested_output = str(tmp_path / "exports" / "sub" / "model.gguf")
         assert not os.path.isdir(os.path.dirname(nested_output))
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
 
         def fake_run(cmd, **kwargs):
             actual = cmd[cmd.index("--outfile") + 1]
@@ -545,9 +543,8 @@ class TestExportModel:
             m.stdout = ""
             return m
 
-        with patch.dict(sys.modules, {"llama_cpp": llama_cpp_stub}):
-            with patch("subprocess.run", side_effect=fake_run):
-                result = export_model(str(tmp_path / "model"), nested_output, quant="q8_0", update_integrity=False)
+        with patch("subprocess.run", side_effect=fake_run):
+            result = export_model(str(tmp_path / "model"), nested_output, quant="q8_0", update_integrity=False)
 
         assert result.success is True
         assert os.path.isfile(nested_output)
@@ -558,19 +555,12 @@ class TestExportModel:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("converter_checkout")
 class TestExportModelAdapter:
     """The adapter-merge export path — ``_merge_adapter``, the ``merged_dir``
     construction/cleanup, and the merge-failure ``except`` branch — had zero
     test coverage. Mirrors the mocked-peft/transformers pattern used in
     tests/test_inference.py::TestLoadModel.test_adapter_is_merged."""
-
-    def _stub_llama_cpp(self, tmp_path):
-        llama_cpp_stub = MagicMock()
-        pkg_dir = str(tmp_path / "llama_cpp")
-        os.makedirs(pkg_dir, exist_ok=True)
-        llama_cpp_stub.__file__ = os.path.join(pkg_dir, "__init__.py")
-        open(os.path.join(pkg_dir, "convert_hf_to_gguf.py"), "w").close()
-        return llama_cpp_stub
 
     def test_adapter_merged_then_converted_and_cleaned_up(self, tmp_path):
         model_dir = tmp_path / "model"
@@ -580,7 +570,6 @@ class TestExportModelAdapter:
         output_path = str(tmp_path / "out.gguf")
         merged_dir = str(model_dir) + "_merged_for_export"
 
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
         torch_stub = MagicMock()
         transformers_stub = MagicMock()
         peft_stub = MagicMock()
@@ -600,7 +589,6 @@ class TestExportModelAdapter:
             return m
 
         mods = {
-            "llama_cpp": llama_cpp_stub,
             "torch": torch_stub,
             "transformers": transformers_stub,
             "peft": peft_stub,
@@ -628,9 +616,7 @@ class TestExportModelAdapter:
         output_path = str(tmp_path / "out.gguf")
         merged_dir = str(model_dir) + "_merged_for_export"
 
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
         mods = {
-            "llama_cpp": llama_cpp_stub,
             "torch": MagicMock(),
             "transformers": MagicMock(),
             "peft": MagicMock(),
@@ -680,7 +666,6 @@ class TestExportModelAdapter:
         transformers = MagicMock()
         peft = MagicMock()
         mods = {
-            "llama_cpp": self._stub_llama_cpp(tmp_path),
             "torch": MagicMock(),
             "transformers": transformers,
             "peft": peft,
@@ -771,11 +756,9 @@ class TestExportModelAdapter:
         adapter_dir.mkdir()
         output_path = str(tmp_path / "out.gguf")
 
-        llama_cpp_stub = self._stub_llama_cpp(tmp_path)
         transformers_stub = MagicMock()
         transformers_stub.AutoModelForCausalLM.from_pretrained.side_effect = RuntimeError("dtype mismatch")
         mods = {
-            "llama_cpp": llama_cpp_stub,
             "torch": MagicMock(),
             "transformers": transformers_stub,
             "peft": MagicMock(),

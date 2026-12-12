@@ -330,7 +330,7 @@ See [Exit Codes](#/reference/exit-codes) for the full contract.
 | `FORGELM_OPERATOR` | Operator identity recorded in audit events (overrides `getpass.getuser()@hostname`) |
 | `FORGELM_ALLOW_ANONYMOUS_OPERATOR` | When `1`, permit the audit log to record an anonymous operator (otherwise an unresolved identity is an error) |
 | `FORGELM_AUDIT_SECRET` | HMAC signing key for the audit log chain (enables tamper-detection) |
-| `FORGELM_GGUF_CONVERTER` | Path to `convert_hf_to_gguf.py` inside a llama.cpp checkout. In practice required: no `llama-cpp-python` wheel installs the script where ForgeLM searches (see [Installation](#/getting-started/installation)) |
+| `FORGELM_GGUF_CONVERTER` | Required for export. Point to `convert_hf_to_gguf.py` in a complete llama.cpp checkout (see [Installation](#/getting-started/installation)). |
 
 ## Common patterns
 
@@ -379,7 +379,7 @@ There is no `output:` or `deployment:` top-level YAML key — `ForgeConfig` reje
 
 ```shell
 $ forgelm --config configs/run.yaml                                    # 1. train (writes ./checkpoints/final_model)
-$ forgelm export ./checkpoints/final_model --output model.gguf --quant q4_k_m   # 2. export to GGUF
+$ forgelm export ./base_model --adapter ./checkpoints/final_model --output model.gguf --quant q8_0   # 2. export to GGUF
 $ forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile # 3. generate the Ollama Modelfile
 ```
 

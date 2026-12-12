@@ -5,7 +5,7 @@ Runs llama.cpp's ``convert_hf_to_gguf.py`` conversion script to
 produce quantised GGUF files that can be served by Ollama, llama.cpp, and
 compatible runtimes.
 
-Optional dependency: ``pip install forgelm[export]``
+Set ``FORGELM_GGUF_CONVERTER`` to the script inside a trusted llama.cpp checkout.
 
 Usage (programmatic):
     from forgelm.export import export_model
@@ -17,6 +17,7 @@ Usage (CLI):
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import logging
@@ -33,7 +34,6 @@ logger = logging.getLogger("forgelm.export")
 SUPPORTED_FORMATS = frozenset({"gguf"})
 SUPPORTED_QUANTS = frozenset({"q2_k", "q3_k_m", "q4_k_m", "q5_k_m", "q8_0", "f16"})
 
-# Name of the HF→GGUF conversion script (it lives in a llama.cpp checkout; no released llama-cpp-python wheel installs it where it is searched).
 _CONVERTER_SCRIPT = "convert_hf_to_gguf.py"
 
 # Quant types supported directly by convert_hf_to_gguf.py via --outtype.
@@ -89,67 +89,39 @@ class ExportResult:
 # ---------------------------------------------------------------------------
 
 
-def _find_converter_script() -> str:
-    """Locate the HF → GGUF conversion script.
-
-    Checks the ``FORGELM_GGUF_CONVERTER`` environment variable first.  In practice
-    that is the supported route: the script is not part of the llama-cpp-python
-    wheels (0.2.90 puts it in ``bin/``, 0.3.x does not ship it), so the
-    ``llama_cpp`` directories searched below are only a fallback for a layout that
-    no current wheel has.  Point the variable at the copy inside a llama.cpp checkout.
-
-    Raises:
-        ImportError: When llama-cpp-python is not installed.
-        FileNotFoundError: When the conversion script cannot be found.
-    """
-    env_override = os.environ.get("FORGELM_GGUF_CONVERTER")
-    if env_override:
-        # Validate: must be an existing .py file. The override is operator-
-        # controlled; a non-.py path would be passed as cmd[1] to the Python
-        # interpreter — accepting arbitrary executables here would let any
-        # process that can write env vars escalate privileges.
-        # Use casefold() so case-variations like CONVERTER.PY are accepted on
-        # case-insensitive filesystems (Windows, macOS HFS+).
-        if not env_override.casefold().endswith(".py"):
-            raise ValueError(
-                f"FORGELM_GGUF_CONVERTER must point to a Python (.py) script, "
-                f"got: '{env_override}'. The converter is always a Python file; "
-                "arbitrary executables are not accepted."
-            )
-        if os.path.isfile(env_override):
-            logger.warning(
-                "GGUF converter overridden via FORGELM_GGUF_CONVERTER: %s — ensure this path is from a trusted source.",
-                env_override,
-            )
-            return env_override
-        raise FileNotFoundError(f"FORGELM_GGUF_CONVERTER is set to '{env_override}' but the file does not exist.")
-
+def _imports_conversion(script: Path) -> bool:
+    """Distinguish split converters from older single-file scripts without executing them."""
     try:
-        import llama_cpp
-    except ImportError as e:
-        raise ImportError(
-            "llama-cpp-python is required for GGUF export.  Install the export extra: pip install 'forgelm[export]'"
-        ) from e
+        tree = ast.parse(script.read_bytes(), filename=str(script))
+    except SyntaxError as exc:
+        raise OSError(f"Cannot parse the GGUF converter {script}: {exc}") from exc
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").partition(".")[0] == "conversion":
+            return True
+        if isinstance(node, ast.Import) and any(alias.name.partition(".")[0] == "conversion" for alias in node.names):
+            return True
+    return False
 
-    pkg_root = os.path.dirname(os.path.abspath(llama_cpp.__file__))
 
-    candidates = [
-        os.path.join(pkg_root, _CONVERTER_SCRIPT),
-        os.path.join(pkg_root, "scripts", _CONVERTER_SCRIPT),
-        # Some versions place it one level up
-        os.path.join(os.path.dirname(pkg_root), _CONVERTER_SCRIPT),
-    ]
-
-    for path in candidates:
-        if os.path.isfile(path):
-            logger.debug("Found converter at %s", path)
-            return path
-
-    raise FileNotFoundError(
-        f"{_CONVERTER_SCRIPT} not found inside the llama-cpp-python installation (no released wheel installs it "
-        "where ForgeLM looks).  "
-        f"Set FORGELM_GGUF_CONVERTER=/path/to/llama.cpp/{_CONVERTER_SCRIPT}, the script inside a llama.cpp checkout."
-    )
+def _find_converter_script() -> str:
+    """Validate the external converter layout without importing or running it."""
+    configured = os.environ.get("FORGELM_GGUF_CONVERTER")
+    hint = f"Set FORGELM_GGUF_CONVERTER=/path/to/llama.cpp/{_CONVERTER_SCRIPT} inside a trusted llama.cpp checkout."
+    if not configured:
+        raise FileNotFoundError(f"GGUF converter not found. {hint}")
+    try:
+        script = Path(os.path.expanduser(configured)).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise OSError(f"Cannot resolve the GGUF converter: {exc}. {hint}") from exc
+    if script.suffix.casefold() != ".py":
+        raise ValueError(f"FORGELM_GGUF_CONVERTER must point to a Python (.py) script. {hint}")
+    if not script.is_file():
+        raise FileNotFoundError(f"GGUF converter file does not exist: {script}. {hint}")
+    if not (script.parent / "gguf-py/gguf/__init__.py").is_file():
+        raise FileNotFoundError(f"GGUF converter is missing gguf-py/gguf/__init__.py beside the script. {hint}")
+    if not (script.parent / "conversion/__init__.py").is_file() and _imports_conversion(script):
+        raise FileNotFoundError(f"GGUF converter is missing conversion/__init__.py beside the script. {hint}")
+    return str(script)
 
 
 # ---------------------------------------------------------------------------
@@ -343,7 +315,7 @@ def _resolve_kquant_path(quant: str, output_path: str) -> Tuple[str, str]:
 def _build_converter_command(
     converter: str, source_path: str, actual_output_path: str, requested_quant: str, extra_args: Optional[List[str]]
 ) -> List[str]:
-    """Compose the argv for the bundled HF→GGUF converter."""
+    """Compose the argv for the configured HF→GGUF converter."""
     cmd: List[str] = [
         sys.executable,
         converter,
@@ -362,8 +334,7 @@ def _run_converter(cmd: List[str], fmt: str, actual_quant: str, timeout_seconds:
     """Run the converter and return an ExportResult on failure (None on success)."""
     logger.info("Running GGUF conversion (timeout %ds): %s", timeout_seconds, " ".join(cmd))
     # Bandit B603 / ruff S603: cmd[0] is sys.executable (absolute), cmd[1] comes
-    # from _find_converter_script (resolved against an installed package or an
-    # FORGELM_GGUF_CONVERTER env-var the user supplied), and the remaining
+    # from the operator's trusted FORGELM_GGUF_CONVERTER path, and the remaining
     # argv entries are paths the caller already controls. No shell=True, no
     # user-supplied executable. The suppression covers the multi-line call.
     try:
@@ -479,8 +450,8 @@ def export_model(
         # A malformed FORGELM_GGUF_CONVERTER (non-.py path) is operator input,
         # so it is a config error (exit 1), not a runtime failure (F-P7-OPUS-36).
         return ExportResult(success=False, format=fmt, quant=quant, error=str(e), error_kind="config")
-    except (ImportError, FileNotFoundError) as e:
-        # Missing llama-cpp / converter script is an environment/infra failure.
+    except OSError as e:
+        # A missing converter or incomplete checkout is a runtime prerequisite failure.
         return ExportResult(success=False, format=fmt, quant=quant, error=str(e))
 
     actual_quant, actual_output_path = _resolve_kquant_path(quant, output_path)
