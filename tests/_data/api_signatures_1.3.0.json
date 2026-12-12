@@ -96,7 +96,8 @@
         "safety_report_written",
         "audit_error",
         "cleanup_path",
-        "published"
+        "published",
+        "retention_blocked"
       ],
       "kind": "dataclass"
     },

@@ -52,7 +52,7 @@ def _publication_worker(rank, root):
             trainer.notifier = MagicMock()
             trainer.dataset = {"train": ["sample"]}
             trainer.tokenizer = MagicMock()
-            trainer.trainer = SimpleNamespace(is_fsdp_enabled=False)
+            trainer.trainer = SimpleNamespace(is_fsdp_enabled=False, model=None)
             trainer._run_with_oom_recovery = lambda _: SimpleNamespace(metrics={})
             trainer._apply_resource_usage = MagicMock(return_value=None)
 
@@ -103,9 +103,18 @@ def _publication_worker(rank, root):
 
 def _check_collective_retention(root, rank):
     """Real Gloo workers must all see the primary's decision, even on an I/O error."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
 
+    import torch.distributed as dist
+
     from forgelm._retention import _retention_preflight
+    from forgelm.cli._exit_codes import EXIT_EVAL_FAILURE
+    from forgelm.cli._pipeline import PipelineOrchestrator
+    from forgelm.cli._training import _run_training_pipeline
+    from forgelm.config import PipelineConfig
 
     cfg = ForgeConfig(
         model={"name_or_path": "org/model"},
@@ -114,6 +123,35 @@ def _check_collective_retention(root, rank):
         training={"output_dir": str(root / "policy")},
         retention={"enforce": "block_on_excess"},
     )
+    if rank == 0:
+        old = root / "policy" / "data_audit_report.json"
+        old.parent.mkdir()
+        old.write_text("{}")
+        os.utime(old, (1, 1))
+    dist.barrier()
+    stdout = StringIO()
+    with redirect_stdout(stdout), pytest.raises(SystemExit) as stopped:
+        _run_training_pipeline(cfg, SimpleNamespace(output_format="json"), True)
+    assert stopped.value.code == EXIT_EVAL_FAILURE
+    if rank == 0:
+        assert json.loads(stdout.getvalue())["retention_blocked"] is True
+    else:
+        assert stdout.getvalue() == ""
+
+    pipeline = PipelineConfig(output_dir=str(root / "pipeline"), stages=[{"name": "first"}])
+    orchestrator = PipelineOrchestrator(cfg.model_copy(update={"pipeline": pipeline}), b"yaml", output_format="json")
+    stdout = StringIO()
+    with redirect_stdout(stdout):
+        assert orchestrator.run() == EXIT_EVAL_FAILURE
+    if rank == 0:
+        result = json.loads(stdout.getvalue())
+        assert result["stages"][0]["gate_decision"] == "retention_blocked"
+        events = [json.loads(line) for line in (root / "pipeline" / "audit_log.jsonl").read_text().splitlines()]
+        assert {event["run_id"] for event in events} == {result["pipeline_run_id"]}
+        assert sum(event["event"] == "pipeline.started" for event in events) == 1
+    else:
+        assert stdout.getvalue() == ""
+
     audit = MagicMock(run_id=f"rank-{rank}")
     with patch("forgelm._retention._scan_retention_violations") as scan:
         scan.return_value = [{"artefact_kind": "staging_dir"}] if rank == 0 else []

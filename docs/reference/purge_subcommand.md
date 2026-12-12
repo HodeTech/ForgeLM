@@ -57,11 +57,12 @@ Erases a single row identified by its `id` (or `row_id`) field from a JSONL trai
 
 ### Retention-policy report (`--check-policy`)
 
-Use the first matching audit event for run-specific staging. Otherwise use the older of the log's first event
-and the artefact's `mtime`, or `mtime` alone without a log. Shared directories may flag newly written files.
+The audit log ages from its first valid event. An empty log has no records to expire.
+A run-specific staging directory uses the first event with its own `run_id`, falling back to its own
+`mtime` if unmatched. Other files and directories use their own modification time.
 Pass `--config` with a full training config or a retention-only file. The latter scans staging for `final_model`.
 
-**Shared output directories.** Check the modification time of each flagged file before deleting it. A new bundle in a reused directory can exceed its horizon because the first audit event predates the bundle.
+A directory's `mtime` does not establish the age of every document inside it. Review the contents before deleting anything.
 
 **Successful policy reports always exit 0** (report-not-gate semantic per design §10 Q5). Config-load failures exit `EXIT_CONFIG_ERROR` (1) — an explicit `--config` that is missing, unreadable, or fails Pydantic validation surfaces as a non-zero so the operator does not mistake "loader failed" for "no violations". Operators wiring a CI gate use `--output-format json` and test the report themselves, for example `jq -e '.success == true and has("count") and .count == 0'` under `set -o pipefail`: `count` is absent when no `retention:` block was loaded, so the gate fails instead of passing on a directory that was never checked, and `--output-dir` must be the real training output directory (a missing one reports `count: 0`).
 
@@ -153,7 +154,7 @@ With `--output-format json` every invocation that gets past argument parsing pri
       "path": "<output_dir>/compliance",
       "age_days": 121.4,
       "horizon_days": 90,
-      "age_source": "audit"
+      "age_source": "mtime"
     },
     {
       "artefact_kind": "staging_dir[fg-old]",
@@ -167,7 +168,7 @@ With `--output-format json` every invocation that gets past argument parsing pri
 }
 ```
 
-`artefact_kind` is one of `audit_log`, `staging_dir`, `staging_dir[<run_id>]`, `compliance_bundle`, `data_audit_report` or `raw_documents[<dir>]`. `age_source` ∈ `{audit, mtime}` — `audit` is the age counted from the audit log (the run's first event for a staging directory, else the log's first event); `mtime` means the file modification time determined the age. When no `retention:` block was loaded (no `--config`, or a config without one) the envelope is `{"success": true, "violations": [], "note": "..."}` with no `count`: nothing was checked.
+`artefact_kind` is one of `audit_log`, `staging_dir`, `staging_dir[<run_id>]`, `compliance_bundle`, `data_audit_report` or `raw_documents[<dir>]`. `age_source` ∈ `{audit, mtime}` — `audit` is the age counted from the audit log (the matching run’s first event for staging or the first event for the log itself); `mtime` means the file modification time determined the age. When no `retention:` block was loaded (no `--config`, or a config without one) the envelope is `{"success": true, "violations": [], "note": "..."}` with no `count`: nothing was checked.
 
 **Failure envelope (any mode)** — `_output_error_and_exit`:
 

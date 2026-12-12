@@ -69,8 +69,9 @@ $ forgelm purge --run-id fg-abc123def456 --kind artefacts --output-dir ./outputs
 $ forgelm purge --check-policy --config configs/run.yaml --output-dir ./outputs
 ```
 
-Use the first matching audit event for run-specific staging. Otherwise use the older of the log's first event
-and the artefact's `mtime`, or `mtime` alone without a log. Shared directories may flag newly written files.
+The audit log ages from its first valid event. An empty log has no records to expire.
+A run-specific staging directory uses the first event with its own `run_id`, falling back to its own
+`mtime` if unmatched. Other files and directories use their own modification time.
 Pass a full config to include a custom `training.final_model_dir`. A retention-only file uses `final_model`.
 
 **Successful policy reports exit 0** (report-not-gate semantic per design §10 Q5). Config-load failures exit with `EXIT_CONFIG_ERROR` (non-zero): an explicit `--config` that is missing, unreadable, or fails Pydantic validation surfaces as `EXIT_CONFIG_ERROR` so the operator does not mistake "loader failed" for "no violations". Operators wiring a CI gate use `--output-format json` and test the report themselves, for example `jq -e '.success == true and has("count") and .count == 0'` under `set -o pipefail`: `count` is absent when no `retention:` block was loaded, so the gate fails instead of passing on a directory that was never checked, and `--output-dir` must be the real training output directory (a missing one reports `count: 0`). This keeps the public exit-code contract consistent across every ForgeLM subcommand.
@@ -90,7 +91,7 @@ With `retention:` set, training scans each run's `training.output_dir`. The CLI 
 before loading the model or dataset. `ForgeTrainer.train()` checks again before training. In distributed training, rank zero shares the decision or scan error with all workers. The audit log records
 `data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
 `block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
-`--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.
+`--dry-run` validates settings only. `forgelm purge --check-policy --config CONFIG --output-dir OUTPUT_DIR` lists violations and exits 0 on a successful scan.
 
 Omit the block to skip retention checks or set `retention: {}` for defaults. Zero disables a horizon.
 The scan covers staging beside `training.final_model_dir` and the default `final_model`.

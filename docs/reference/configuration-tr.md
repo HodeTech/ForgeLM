@@ -138,7 +138,7 @@ training:
 
 | Alan | Tip | Varsayılan | Açıklama |
 |------|-----|-----------|----------|
-| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE ölçekleme yöntemi sözlüğü (`{"type": "linear", "factor": 2.0}` vs.). Desteklenen tipler: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. `model.backend: unsloth` ile desteklenmez (reddedilir, exit 1). `longrope` aynı uzunlukta, pozitif ve sonlu çarpan listeleri gerektirir. |
+| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE ölçekleme yöntemi sözlüğü (`{"type": "linear", "factor": 2.0}` vs.). Desteklenen tipler: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. `model.backend: unsloth` ile desteklenmez (reddedilir, exit 1). `longrope` her döner frekans için bir değer içeren, eşit uzunlukta, pozitif ve sonlu çarpan listeleri gerektirir. ForgeLM ağırlıkları yüklemeden önce sayıyı metin yapılandırmasıyla karşılaştırır. |
 | `neftune_noise_alpha` | float | `null` | NEFTune gürültü enjeksiyonu alpha değeri (ör. `5.0`) |
 | `sliding_window_attention` | int | `null` | Kayan pencere dikkat boyutu (token). `model.backend: unsloth` ile desteklenmez (reddedilir, exit 1). |
 | `sample_packing` | bool | `false` | **Kullanımdan kaldırıldı** — `packing` için takma ad (TRL tek bir packing düğmesi sunar). `true` ayarlamak `DeprecationWarning` ile `packing: true`'ya yönlendirir; v1.0.0'da kaldırılacak. Bunun yerine `packing` kullanın. |
@@ -280,7 +280,7 @@ veri setini yüklemeden önce kontrol yapar. `ForgeTrainer.train()` eğitim baş
 `data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
 `warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
 Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.
-`forgelm purge --check-policy` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
+`forgelm purge --check-policy --config CONFIG --output-dir OUTPUT_DIR` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
 
 Kontrolü atlamak için bloğu kaldırın. `retention: {}` varsayılanları etkinleştirir. Sıfır, ilgili süreyi devre dışı bırakır.
 Tarama, `training.final_model_dir` ve varsayılan `final_model` yanındaki staging dizinlerini kapsar.
@@ -294,9 +294,9 @@ Tarama, `training.final_model_dir` ve varsayılan `final_model` yanındaki stagi
 | `raw_documents_retention_days` | int | `90` | Yalnızca `raw_documents/` veya `ingestion_output/` içinde tuttuğunuz kaynaklara uygulanır. |
 | `enforce` | string | `"log_only"` | Sayıları kaydet, uyar (`warn_on_excess`) veya eğitimi engelle (`block_on_excess`). |
 
-Koşuma özel staging dizini için koşumun ilk denetim kaydı esas alınır. Diğer durumlarda ilk kayıt ile
-artefaktın `mtime` değerinden daha eski olanı, kayıt yoksa yalnızca `mtime` kullanılır. Paylaşılan dizinlerde
-yeni dosyalar da süreyi aşmış görünebilir.
+Denetim günlüğünün yaşı ilk geçerli kayıttan başlar. Boş günlükte saklama süresi başlamaz.
+Koşuma özel staging dizininde aynı `run_id` için ilk kayıt esas alınır. Eşleşme yoksa dizinin kendi
+`mtime` değeri kullanılır. Diğer dosya ve dizinlerde de kendi son değişiklik zamanları geçerlidir.
 
 > **Kaldırıldı:** `evaluation.staging_ttl_days` (v0.5.5 itibarıyla kullanımdan
 > kaldırılmıştı) v0.8.0'da kaldırılmıştır. Artık geçerli tek form

@@ -999,7 +999,7 @@ class TestArtefactPrefixMatcher:
 class TestAuditAgeLookup:
     """F-21-T-02: the per-`run_id` audit-age lookup added in Round-5
     (F-W2B-PURGE) must discriminate ages across runs, fall back to
-    genesis (not mtime) for orphaned staging dirs, and honour the
+    mtime for orphaned staging dirs, and honour the
     append-only first-write invariant for retried run_ids."""
 
     def _write_audit_log(self, path: Path, events: list[dict]) -> None:
@@ -1033,7 +1033,7 @@ class TestAuditAgeLookup:
         # Genesis age tracks the *first* event (fg-old's, ten days ago).
         assert ages[None] == ages["fg-old"]
 
-    def test_orphaned_staging_falls_back_to_genesis_not_mtime(self, tmp_path: Path) -> None:
+    def test_orphaned_staging_uses_own_mtime(self, tmp_path: Path) -> None:
         from forgelm._retention import _build_audit_age_lookup, _resolve_artefact_age
 
         log = tmp_path / "audit_log.jsonl"
@@ -1045,13 +1045,12 @@ class TestAuditAgeLookup:
 
         now = datetime(2026, 4, 25, tzinfo=timezone.utc).timestamp()
         ages = _build_audit_age_lookup(str(log), now)
-        # An orphaned staging dir whose run_id is NOT in the log:
-        # must fall back to genesis (source = "audit"), not to mtime.
         orphan = tmp_path / "final_model.staging.fg-orphan"
         orphan.mkdir()
+        os.utime(orphan, (now - 3600, now - 3600))
         age, source = _resolve_artefact_age(str(orphan), ages, "fg-orphan", now)
-        assert source == "audit", "orphaned run_id must fall back to genesis (audit), not mtime"
-        assert age == ages[None]
+        assert source == "mtime"
+        assert age == 3600
 
     def test_retried_run_id_honours_first_timestamp(self, tmp_path: Path) -> None:
         from forgelm._retention import _build_audit_age_lookup

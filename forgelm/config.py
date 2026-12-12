@@ -1615,7 +1615,7 @@ class RetentionConfig(BaseModel):
         default=7,
         ge=0,
         description=(
-            "Days after which `forgelm purge --check-policy` reports a `<final_model_dir>.staging.<run_id>/` (or legacy `<final_model_dir>.staging/`) directory as overdue (aged from the run's first audit event, else the older of log genesis and mtime); nothing is deleted. "
+            "Days after which `forgelm purge --check-policy` reports a `<final_model_dir>.staging.<run_id>/` (or legacy `<final_model_dir>.staging/`) directory as overdue (aged from the run's first audit event, else its own mtime); nothing is deleted. "
             "Set to 0 to stop reporting it. This is the canonical staging-retention field; "
             "the legacy `evaluation.staging_ttl_days` alias was removed in v0.8.0."
         ),
@@ -1625,7 +1625,7 @@ class RetentionConfig(BaseModel):
         ge=0,
         description=(
             "Age in days after which `forgelm purge --check-policy` reports `<output_dir>/compliance/` and "
-            "`<output_dir>/data_audit_report.json` as overdue (aged from the older of log genesis and mtime); nothing is deleted. Set to 0 to stop reporting it."
+            "`<output_dir>/data_audit_report.json` as overdue (aged from its own mtime); nothing is deleted. Set to 0 to stop reporting it."
         ),
     )
     raw_documents_retention_days: int = Field(
@@ -1633,7 +1633,7 @@ class RetentionConfig(BaseModel):
         ge=0,
         description=(
             "Age in days after which `forgelm purge --check-policy` reports `<output_dir>/raw_documents/` or "
-            "`<output_dir>/ingestion_output/` (ingested PDF / DOCX / EPUB / TXT / Markdown) as overdue (aged from the older of log genesis and mtime); nothing is deleted.  Set to 0 to stop reporting it. "
+            "`<output_dir>/ingestion_output/` (ingested PDF / DOCX / EPUB / TXT / Markdown) as overdue (aged from its own mtime); nothing is deleted.  Set to 0 to stop reporting it. "
             "ForgeLM does not create these directories; the horizon applies only to source documents you keep there."
         ),
     )
@@ -1691,6 +1691,7 @@ class ForgeConfig(BaseModel):
     synthetic: Optional[SyntheticConfig] = Field(
         default=None, description="Teacher→student synthetic-data generation block."
     )
+    _pipeline_output_dirs: Tuple[str, ...] = ()
     retention: Optional[RetentionConfig] = Field(
         default=None,
         description="Retention horizons (GDPR Article 5(1)(e) storage limitation), checked before training and reported by `forgelm purge --check-policy`.",
@@ -2232,16 +2233,9 @@ def merge_pipeline_stage_config(
 ) -> "ForgeConfig":
     """Materialise a flat :class:`ForgeConfig` for a single pipeline stage.
 
-    Implements the section-wholesale inheritance rule documented in
-    ``docs/roadmap/phase-14-pipeline-chains.md`` Task 2:
-
-    - For each of ``model`` / ``lora`` / ``training`` / ``data`` /
-      ``evaluation``: if the stage sets the block, the stage's block
-      replaces the root's; otherwise the root's block is preserved.
-    - The pipeline-level sections (``distributed``, ``webhook``,
-      ``compliance``, ``risk_assessment``, ``monitoring``, ``retention``,
-      ``synthetic``, ``merge``, ``auth``) are kept from the root unchanged
-      — they cannot be overridden per stage.
+    Stage model, lora, training, data and evaluation blocks replace the corresponding
+    root sections wholesale. Root offline mode applies to every stage. Retain the
+    sibling output paths privately for retention checks, outside the YAML and hash.
 
     Auto-chain resolution (in priority order):
 
@@ -2302,7 +2296,11 @@ def merge_pipeline_stage_config(
     # else: keep whatever is already in ``base["model"]["name_or_path"]``
     # (either the stage's explicit value or the root's).
 
-    return ForgeConfig(**base)
+    from ._retention import _pipeline_roots
+
+    merged = ForgeConfig(**base)
+    merged._pipeline_output_dirs = _pipeline_roots(root_cfg)
+    return merged
 
 
 # Resolve the ``pipeline: Optional["PipelineConfig"]`` forward reference in

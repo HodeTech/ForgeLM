@@ -58,3 +58,4 @@ class TrainResult:
     audit_error: Optional[str] = None
     cleanup_path: Optional[str] = None
     published: bool = False
+    retention_blocked: bool = False

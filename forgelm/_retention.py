@@ -29,7 +29,15 @@ def _training_trees(config_loaded: Optional[Any]) -> List[Tuple[str, str]]:
 def _final_model_names(config_loaded: Optional[Any]) -> List[str]:
     """Model directory names a run may have left a staging sibling for: the config's, then the default."""
     names = [model_dir for _output_dir, model_dir in _training_trees(config_loaded)]
-    return list(dict.fromkeys([*names, _DEFAULT_FINAL_MODEL_DIR]))
+    return list(dict.fromkeys(os.path.normpath(name) for name in [*names, _DEFAULT_FINAL_MODEL_DIR]))
+
+
+def _pipeline_roots(config: Any) -> Tuple[str, ...]:
+    """Keep stage output roots distinct from similarly named staging siblings."""
+    pipeline = getattr(config, "pipeline", None)
+    if not pipeline:
+        return getattr(config, "_pipeline_output_dirs", ())
+    return (pipeline.output_dir, *((stage.training or config.training).output_dir for stage in pipeline.stages))
 
 
 def _retention_preflight(config: Any, audit: Optional[Any] = None) -> Optional[TrainResult]:
@@ -41,25 +49,10 @@ def _retention_preflight(config: Any, audit: Optional[Any] = None) -> Optional[T
     policy = getattr(config, "retention", None)
     if policy is None or (audit is None and policy.enforce != "block_on_excess"):
         return None
-    from torch import distributed
-
     from ._model_publication import _PublicationWorkers
 
-    # A launcher may not have created the process group yet. Initialize it
-    # before the early CLI check, otherwise ranks could disagree before TRL starts.
-    strategy = getattr(getattr(config, "distributed", None), "strategy", None)
-    if (
-        distributed.is_available()
-        and not distributed.is_initialized()
-        and (strategy or distributed.is_torchelastic_launched())
-    ):
-        from accelerate import PartialState
-        from torch import accelerator
-
-        # Gloo uses CPU tensors for control messages. MPS cannot broadcast them.
-        device = accelerator.current_accelerator() if accelerator.is_available() else None
-        PartialState(cpu=device is None or device.type in {"cpu", "mps"})
-    return _PublicationWorkers().on_primary(lambda: _check_on_primary(config, policy, audit))
+    workers = _PublicationWorkers.from_launcher(config)
+    return workers.on_primary(lambda: _check_on_primary(config, policy, audit))
 
 
 def _check_on_primary(config: Any, policy: Any, audit: Optional[Any]) -> Optional[TrainResult]:
@@ -67,7 +60,9 @@ def _check_on_primary(config: Any, policy: Any, audit: Optional[Any]) -> Optiona
     from .compliance import AuditLogger, compute_config_hash
 
     output_dir = config.training.output_dir
-    violations = _scan_retention_violations(policy, output_dir, _final_model_names(config))
+    violations = _scan_retention_violations(
+        policy, output_dir, _final_model_names(config), pipeline_roots=_pipeline_roots(config)
+    )
     blocked = bool(violations) and policy.enforce == "block_on_excess"
     if audit is None:
         if not blocked:
@@ -80,7 +75,7 @@ def _check_on_primary(config: Any, policy: Any, audit: Optional[Any]) -> Optiona
     )
     if violations and policy.enforce == "warn_on_excess":
         logger.warning(
-            "retention.enforce=warn_on_excess count=%d by_kind=%s. Review with forgelm purge --check-policy.",
+            "retention.enforce=warn_on_excess count=%d by_kind=%s. Review with forgelm purge --check-policy --config CONFIG --output-dir OUTPUT_DIR.",
             len(violations),
             dict(counts),
         )
@@ -92,11 +87,21 @@ def _check_on_primary(config: Any, policy: Any, audit: Optional[Any]) -> Optiona
     )
     logger.error(reason)
     audit.log_event("pipeline.failed", error=reason)
-    return TrainResult(success=False, error=reason, run_id=audit.run_id, config_hash=compute_config_hash(config))
+    return TrainResult(
+        success=False,
+        retention_blocked=True,
+        error=reason,
+        run_id=audit.run_id,
+        config_hash=compute_config_hash(config),
+    )
 
 
 def _scan_retention_violations(
-    retention, output_dir: str, model_names: Sequence[str] = (_DEFAULT_FINAL_MODEL_DIR,)
+    retention,
+    output_dir: str,
+    model_names: Sequence[str] = (_DEFAULT_FINAL_MODEL_DIR,),
+    *,
+    pipeline_roots: Sequence[str] = (),
 ) -> List[Dict[str, Any]]:
     """Walk ``output_dir`` and report artefacts past their retention horizon.
 
@@ -104,20 +109,16 @@ def _scan_retention_violations(
     are reported (see :func:`_final_model_names`).  ``checkpoint-*`` directories are
     deliberately not walked: no ``retention:`` horizon covers them.
 
-    Belt-and-suspenders age resolution (design §3.3):
-
-    1. **Belt** (preferred):  for run-scoped artefacts, the canonical
-       age is the ``timestamp`` of the run's ``audit_log.jsonl`` genesis
-       event (HMAC-signed when the operator opted in).
-    2. With no matching run, use the older of genesis and filesystem mtime.
-       This keeps a fresh preflight event from rejuvenating orphaned artefacts.
+    The log's first event dates only the log. An empty log holds no
+    records to retain. A staging directory with a known run uses that
+    run's first event. All other artefacts use their own mtime.
     """
     violations: List[Dict[str, Any]] = []
     now = time.time()
-
+    model_names = list(dict.fromkeys(os.path.normpath(name) for name in model_names))
+    roots = {os.path.normcase(os.path.abspath(root)) for root in pipeline_roots}
     audit_log_path = os.path.join(output_dir, "audit_log.jsonl")
-    # Only per-run staging carries an owning run ID. Other artefacts share the log.
-    audit_ages = _build_audit_age_lookup(audit_log_path, now)
+    audit_ages = {}
 
     # 4-tuples: (kind, path, horizon_days, run_id_or_None).  The
     # discovery helpers tag entries with the owning run_id so the
@@ -143,11 +144,20 @@ def _scan_retention_violations(
     ]
     horizons.extend(_discover_per_run_staging_horizons(output_dir, retention.staging_ttl_days, model_names))
     horizons.extend(_discover_raw_documents_horizons(output_dir, retention.raw_documents_retention_days))
+    if retention.audit_log_retention_days or any(run_id for _, _, _, run_id in horizons):
+        audit_ages = _build_audit_age_lookup(audit_log_path, now)
     for kind, path, horizon_days, run_id in horizons:
         if horizon_days == 0 or not _exists(path):
             continue
         try:
-            age_seconds, age_source = _resolve_artefact_age(path, audit_ages, run_id, now)
+            if kind.startswith("staging_dir") and os.path.normcase(os.path.abspath(path)) in roots:
+                continue
+            if kind == "audit_log":
+                if None not in audit_ages:
+                    continue
+                age_seconds, age_source = audit_ages[None], "audit"
+            else:
+                age_seconds, age_source = _resolve_artefact_age(path, audit_ages, run_id, now)
         except FileNotFoundError:
             continue  # concurrently promoted or removed
         age_days = age_seconds / 86400.0
@@ -287,11 +297,7 @@ def _resolve_artefact_age(
     """Prefer the owning run. A new audit log must never reset an older artefact's age."""
     if run_id is not None and run_id in audit_ages:
         return audit_ages[run_id], "audit"
-    genesis = audit_ages.get(None)
-    age = now - os.path.getmtime(path)
-    if genesis is not None and genesis >= age:
-        return genesis, "audit"
-    return age, "mtime"
+    return now - os.path.getmtime(path), "mtime"
 
 
 def _exists(path: str) -> bool:

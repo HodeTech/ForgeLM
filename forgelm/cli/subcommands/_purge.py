@@ -64,6 +64,7 @@ from typing import Any, Dict, List, NoReturn, Optional, Sequence, Tuple
 from ..._retention import (
     _DEFAULT_FINAL_MODEL_DIR,
     _final_model_names,
+    _pipeline_roots,
     _scan_retention_violations,
     _training_trees,
 )
@@ -1250,7 +1251,9 @@ def _run_purge_check_policy(args, output_format: str) -> None:
 
     output_dir = args.output_dir or "."
     try:
-        violations = _scan_retention_violations(retention, output_dir, _final_model_names(config_loaded))
+        violations = _scan_retention_violations(
+            retention, output_dir, _final_model_names(config_loaded), pipeline_roots=_pipeline_roots(config_loaded)
+        )
     except (OSError, UnicodeError) as exc:
         msg = (
             f"Cannot complete retention scan ({type(exc).__name__}). Check output directory access and audit encoding."

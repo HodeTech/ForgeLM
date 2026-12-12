@@ -140,7 +140,7 @@ across retries. Each retry attempt is logged to the audit trail.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE scaling method dict (`{"type": "linear", "factor": 2.0}` etc.). Supported types: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. Not supported with `model.backend: unsloth` (rejected, exit 1). `longrope` requires equal-length lists of positive finite factors. |
+| `rope_scaling` | `Optional[Dict[str, Any]]` | `null` | RoPE scaling method dict (`{"type": "linear", "factor": 2.0}` etc.). Supported types: `"linear"`, `"dynamic"`, `"yarn"`, `"longrope"`. Not supported with `model.backend: unsloth` (rejected, exit 1). `longrope` requires equal-length lists of positive finite factors, one per rotary frequency. ForgeLM checks the count against the text configuration before loading weights. |
 | `neftune_noise_alpha` | float | `null` | NEFTune noise injection alpha (e.g., `5.0`) |
 | `sliding_window_attention` | int | `null` | Sliding window attention size in tokens. Not supported with `model.backend: unsloth` (rejected, exit 1). |
 | `sample_packing` | bool | `false` | **Deprecated** alias for `packing` (TRL exposes a single packing knob). Setting `true` forwards to `packing: true` with a `DeprecationWarning`; will be removed in v1.0.0. Use `packing` instead. |
@@ -278,7 +278,7 @@ With `retention:` set, training scans each run's `training.output_dir`. The CLI 
 before loading the model or dataset. `ForgeTrainer.train()` checks again before training. The audit log records
 `data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
 `block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
-`--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.
+`--dry-run` validates settings only. `forgelm purge --check-policy --config CONFIG --output-dir OUTPUT_DIR` lists violations and exits 0 on a successful scan.
 
 Omit the block to skip retention checks or set `retention: {}` for defaults. Zero disables a horizon.
 The scan covers staging beside `training.final_model_dir` and the default `final_model`.
@@ -292,8 +292,9 @@ The scan covers staging beside `training.final_model_dir` and the default `final
 | `raw_documents_retention_days` | int | `90` | Applies only to sources you keep in `raw_documents/` or `ingestion_output/`. |
 | `enforce` | string | `"log_only"` | Record counts, warn (`warn_on_excess`) or block training (`block_on_excess`). |
 
-Use the first matching audit event for run-specific staging. Otherwise use the older of the log's first event
-and the artefact's `mtime`, or `mtime` alone without a log. Shared directories may flag newly written files.
+The audit log ages from its first valid event. An empty log has no records to expire.
+A run-specific staging directory uses the first event with its own `run_id`, falling back to its own
+`mtime` if unmatched. Other files and directories use their own modification time.
 
 > **Removed:** `evaluation.staging_ttl_days` (deprecated as of v0.5.5) was
 > removed in v0.8.0. `retention.staging_ttl_days` is now the only accepted form.

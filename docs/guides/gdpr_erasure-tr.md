@@ -70,9 +70,9 @@ $ forgelm purge --run-id fg-abc123def456 --kind artefacts --output-dir ./outputs
 $ forgelm purge --check-policy --config configs/run.yaml --output-dir ./outputs
 ```
 
-Koşuma özel staging dizini için koşumun ilk denetim kaydı esas alınır. Diğer durumlarda ilk kayıt ile
-artefaktın `mtime` değerinden daha eski olanı, kayıt yoksa yalnızca `mtime` kullanılır. Paylaşılan dizinlerde
-yeni dosyalar da süreyi aşmış görünebilir.
+Denetim günlüğünün yaşı ilk geçerli kayıttan başlar. Boş günlükte saklama süresi başlamaz.
+Koşuma özel staging dizininde aynı `run_id` için ilk kayıt esas alınır. Eşleşme yoksa dizinin kendi
+`mtime` değeri kullanılır. Diğer dosya ve dizinlerde de kendi son değişiklik zamanları geçerlidir.
 Özel `training.final_model_dir` için tam yapılandırmayı verin. Yalnızca saklama ayarları içeren dosyada `final_model` kullanılır.
 
 **Başarılı policy raporları 0 ile çıkar** (rapor-değil-gate semantiği — design §10 Q5). Config-load başarısızlıkları `EXIT_CONFIG_ERROR` (sıfır olmayan) ile çıkar: eksik / okunamayan / Pydantic validation'ı geçemeyen explicit `--config`, "loader failed" durumunu "ihlal yok" sanmamak için `EXIT_CONFIG_ERROR` olarak yüzeye çıkar. CI gate isteyen operatörler `--output-format json` kullanır ve raporu kendileri sınar, örneğin `set -o pipefail` altında `jq -e '.success == true and has("count") and .count == 0'`: `count`, hiçbir `retention:` bloğu yüklenmediğinde yoktur; böylece gate hiç kontrol edilmemiş bir dizinde geçmek yerine başarısız olur, ve `--output-dir` gerçek eğitim çıktı dizini olmalıdır (olmayan bir dizin `count: 0` raporlar). Bu, public exit-code kontratını her ForgeLM subcommand'ında tutarlı tutar.
@@ -94,7 +94,7 @@ Dağıtık eğitimde ilk süreç denetim kararını veya hatayı diğer süreçl
 `data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
 `warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
 Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.
-`forgelm purge --check-policy` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
+`forgelm purge --check-policy --config CONFIG --output-dir OUTPUT_DIR` ihlalleri listeler ve tarama başarılıysa 0 ile çıkar.
 
 Kontrolü atlamak için bloğu kaldırın. `retention: {}` varsayılanları etkinleştirir. Sıfır, ilgili süreyi devre dışı bırakır.
 Tarama, `training.final_model_dir` ve varsayılan `final_model` yanındaki staging dizinlerini kapsar.

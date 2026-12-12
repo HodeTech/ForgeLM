@@ -220,6 +220,10 @@ Training writes the result envelope to **stdout**. Read `success`, `awaiting_app
 
 When training keeps the weights after an incomplete evaluation and exits `2`, the envelope includes `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` and an `error` with the reason. The `safety` block carries `evaluation_completed` and `empty_response_count` when the safety evaluation ran. Both `final_model_path` and `staging_path` point to that candidate directory.
 
+A retention block returns exit code `3` and `retention_blocked: true`. A pipeline stage records
+`gate_decision: retention_blocked` and leaves `evaluation_passed` and `training_manifest` unset
+because this attempt produced no evaluation. Only rank 0 prints the distributed training result.
+
 A measured gate breach exits `3`. When the candidate remains on disk, the envelope reports `reverted: false` and `staging_path`. A failed run has no human approval request.
 
 Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran. In the `safety` block, `report_written` reports whether `safety_results.json` was saved. It is `null` if no write was attempted.
