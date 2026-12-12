@@ -279,6 +279,7 @@ include = ["forgelm*"]
 # `mypy --strict` / pyright consumers see in-source type hints without
 # a separate stubs package.  Empty file at forgelm/py.typed.
 "forgelm" = ["py.typed"]
+"forgelm.deepspeed_presets" = ["*.json"]
 # Phase 36: bundled default safety probes so `forgelm safety-eval
 # --default-probes` works after a wheel install.
 "forgelm.safety_prompts" = ["*.jsonl"]

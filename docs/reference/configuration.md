@@ -323,7 +323,7 @@ A run-specific staging directory uses the first event with its own `run_id`, fal
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `strategy` | string | `null` | `"deepspeed"` or `"fsdp"` (null = single GPU) |
-| `deepspeed_config` | string | `null` | JSON path, or a preset name (`"zero2"`, `"zero3"`, `"zero3_offload"`) that resolves only from a source checkout, not from a pip or Docker install |
+| `deepspeed_config` | string | `null` | JSON file path or a packaged preset. DeepSpeed defaults to `zero2`. Other presets are `zero3` and `zero3_offload`. |
 | `fsdp_strategy` | string | `"full_shard"` | `"full_shard"` or `"shard_grad_op"` (`"hybrid_shard"` and `"no_shard"` are rejected: FSDP2 does not support them) |
 | `fsdp_auto_wrap` | bool | `true` | `true` → `TRANSFORMER_BASED_WRAP`, `false` → `NO_WRAP` |
 | `fsdp_offload` | bool | `false` | Offload parameters to CPU |

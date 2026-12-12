@@ -412,7 +412,7 @@ kaynağı kaydedilmemiştir.
 | Alan | Tip | Varsayılan | Açıklama |
 |------|-----|-----------|----------|
 | `strategy` | string | `null` | `"deepspeed"` veya `"fsdp"` (null = tek GPU) |
-| `deepspeed_config` | string | `null` | JSON yolu ya da yalnızca kaynak checkout'unda çözülen (pip veya Docker kurulumunda çözülmeyen) bir ön ayar adı (`"zero2"`, `"zero3"`, `"zero3_offload"`) |
+| `deepspeed_config` | string | `null` | JSON dosyasının yolu veya paketle gelen ön ayarlardan biri. DeepSpeed varsayılan olarak `zero2` kullanır. Diğer seçenekler `zero3` ve `zero3_offload`. |
 | `fsdp_strategy` | string | `"full_shard"` | `"full_shard"` veya `"shard_grad_op"` (`"hybrid_shard"` ve `"no_shard"` reddedilir: FSDP2 bunları desteklemez) |
 | `fsdp_auto_wrap` | bool | `true` | `true` → `TRANSFORMER_BASED_WRAP`, `false` → `NO_WRAP` |
 | `fsdp_offload` | bool | `false` | Parametreleri CPU'ya taşı |

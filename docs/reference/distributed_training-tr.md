@@ -6,7 +6,7 @@ ForgeLM, **DeepSpeed** ve **PyTorch FSDP** aracılığıyla çoklu GPU dağıtı
 
 ```bash
 # DeepSpeed
-pip install forgelm[distributed]
+pip install 'forgelm[distributed]'
 
 # FSDP, PyTorch'un içinde yerleşiktir — ek kurulum gerekmez
 ```
@@ -49,13 +49,13 @@ torchrun --nproc_per_node=4 -m forgelm.cli --config my_config.yaml
 
 ## DeepSpeed Yapılandırması
 
-Depo, `configs/deepspeed/` altında üç DeepSpeed ön ayarı barındırır. `deepspeed_config` parametresine bunların adlarından birini veya kendi JSON dosyanızın yolunu verin.
+ForgeLM'in wheel paketinde ve Docker derlemesinde üç ön ayar bulunur. `strategy: deepspeed` seçildiğinde
+`deepspeed_config` verilmezse `zero2` kullanılır. Ön ayar adlarında paket içindeki dosya önceliklidir.
+Özel ayarlar için JSON dosyasının yolunu açıkça belirtin. ForgeLM yalnızca pakette ilgili dosya eksikse
+çalışma dizinindeki `configs/deepspeed/<ad>.json` dosyasına bakar ve o dosyayı kullanırsa uyarı verir.
 
-**Bir ön ayar adı yalnızca `configs/deepspeed/<ad>.json` kurulu paketin yanında ya da geçerli dizinde mevcutsa çalışır.**
-Kaynak checkout'u bu dosyaları sağlar; `pip install forgelm` wheel'i ve Docker imajı sağlamaz, orada bir ön ayar adı
-yapılandırma hatasıyla (exit 1) başarısız olur. Deponun `configs/deepspeed/` klasöründeki JSON dosyalarını kopyalayın
-(çalışma dizinindeki bir `configs/deepspeed/` dizinine ya da `deepspeed_config`'i yoluna yönelttiğiniz herhangi bir yere)
-veya kendinizinkini yazın.
+Modeli yüklemeden önce dosyanın bulunabildiğini ve JSON yapısını `python -m forgelm --config my_config.yaml --dry-run`
+ile denetleyin. Eğitim için Windows dışındaki desteklenen bir sistemde `distributed` ek paketiyle DeepSpeed kurun.
 
 ### Ön Ayarlar (Presets)
 
@@ -71,7 +71,7 @@ veya kendinizinkini yazın.
 distributed:
   strategy: "deepspeed"
   deepspeed_config: "./my_ds_config.json"  # Kendi JSON'unuzun yolu (her kurulumda çalışır)
-  # deepspeed_config: "zero2"       # Ön ayar adı: yalnızca kaynak checkout'u
+  # deepspeed_config: "zero2"       # Packaged default
 ```
 
 ### ZeRO Aşama Karşılaştırması

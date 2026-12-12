@@ -22,6 +22,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Wheel and Docker installs include the three DeepSpeed presets. Training and `--dry-run` check the selected JSON before model loading (#110, #115, CR-A02-004, CR-MISC-002).
+
 - The default DeepSpeed ZeRO-2 preset now uses a numeric all-gather bucket size so Accelerate can finish startup (#410, CR-A16-007).
 
 - Offline training skips webhooks and rejects API teachers, API judges, W&B and MLflow before dispatch.

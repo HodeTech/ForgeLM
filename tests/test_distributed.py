@@ -393,46 +393,72 @@ class TestLoadConfigDistributed:
 
 
 class TestDeepSpeedConfigResolution:
-    def test_preset_files_exist(self):
-        """Verify that all DeepSpeed preset JSON files are valid."""
-        configs_dir = os.path.join(os.path.dirname(__file__), "..", "configs", "deepspeed")
-        for preset in ["zero2.json", "zero3.json", "zero3_offload.json"]:
-            path = os.path.join(configs_dir, preset)
-            assert os.path.isfile(path), f"Missing preset: {path}"
-            with open(path) as f:
-                data = json.load(f)
-            assert "zero_optimization" in data
-            assert "stage" in data["zero_optimization"]
+    @pytest.mark.parametrize("preset,stage", [(None, 2), ("zero2", 2), ("zero3", 3), ("zero3_offload", 3)])
+    def test_packaged_presets_take_precedence(self, preset, stage, tmp_path, monkeypatch):
+        from pathlib import Path
 
-    def test_zero2_is_stage_2(self):
-        path = os.path.join(os.path.dirname(__file__), "..", "configs", "deepspeed", "zero2.json")
-        with open(path) as f:
-            data = json.load(f)
-        assert data["zero_optimization"]["stage"] == 2
+        from forgelm.trainer import ForgeTrainer
 
-    def test_zero3_is_stage_3(self):
-        path = os.path.join(os.path.dirname(__file__), "..", "configs", "deepspeed", "zero3.json")
-        with open(path) as f:
-            data = json.load(f)
-        assert data["zero_optimization"]["stage"] == 3
+        monkeypatch.chdir(tmp_path)
+        shadow = tmp_path / "configs" / "deepspeed" / f"{preset or 'zero2'}.json"
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text("{}")
+        path = Path(ForgeTrainer._resolve_deepspeed_config(preset))
+        assert path.parent.name == "deepspeed_presets"
+        data = json.loads(path.read_text())
+        zero = data["zero_optimization"]
+        assert zero["stage"] == stage
+        if preset == "zero3_offload":
+            assert zero["offload_optimizer"]["device"] == zero["offload_param"]["device"] == "cpu"
+        for field in ("train_batch_size", "train_micro_batch_size_per_gpu", "gradient_accumulation_steps"):
+            assert data[field] == "auto"
 
-    def test_zero3_offload_has_cpu_offload(self):
-        path = os.path.join(os.path.dirname(__file__), "..", "configs", "deepspeed", "zero3_offload.json")
-        with open(path) as f:
-            data = json.load(f)
-        assert data["zero_optimization"]["stage"] == 3
-        assert data["zero_optimization"]["offload_optimizer"]["device"] == "cpu"
-        assert data["zero_optimization"]["offload_param"]["device"] == "cpu"
+    def test_missing_resource_uses_legacy_directory_only_as_fallback(self, monkeypatch, tmp_path, caplog):
+        from forgelm.config import ConfigError
+        from forgelm.deepspeed_presets import resolve_deepspeed_config
 
-    def test_all_presets_use_auto_values(self):
-        """Ensure presets use 'auto' so HF Trainer resolves values from TrainingArguments."""
-        configs_dir = os.path.join(os.path.dirname(__file__), "..", "configs", "deepspeed")
-        for preset in ["zero2.json", "zero3.json", "zero3_offload.json"]:
-            with open(os.path.join(configs_dir, preset)) as f:
-                data = json.load(f)
-            assert data["train_batch_size"] == "auto"
-            assert data["train_micro_batch_size_per_gpu"] == "auto"
-            assert data["gradient_accumulation_steps"] == "auto"
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("importlib.resources.files", lambda package: tmp_path)
+        with pytest.raises(ConfigError, match="DeepSpeed preset 'zero2' not found"):
+            resolve_deepspeed_config()
+        fallback = tmp_path / "configs" / "deepspeed" / "zero2.json"
+        fallback.parent.mkdir(parents=True)
+        fallback.write_text("{}")
+        assert (tmp_path / resolve_deepspeed_config()) == fallback
+        assert "working directory" in caplog.text
+
+    def test_zip_resources_do_not_return_expired_paths(self, monkeypatch, tmp_path):
+        import zipfile
+
+        from forgelm.deepspeed_presets import resolve_deepspeed_config
+
+        with zipfile.ZipFile(tmp_path / "data.zip", "w") as bundle:
+            bundle.writestr("zero3.json", '{"zero_optimization":{"stage":3}}')
+            monkeypatch.setattr("importlib.resources.files", lambda package: zipfile.Path(bundle))
+            result = resolve_deepspeed_config("zero3")
+        assert result == {"zero_optimization": {"stage": 3}}
+
+    @pytest.mark.parametrize("content", [None, "[", "[]", "{}"])
+    def test_custom_json_preflight(self, content, tmp_path, minimal_config, capsys):
+        from forgelm.cli._config_load import _load_config_or_exit
+        from forgelm.cli._exit_codes import EXIT_CONFIG_ERROR
+        from forgelm.deepspeed_presets import resolve_deepspeed_config
+
+        path = tmp_path / "ds.json"
+        if content is not None:
+            path.write_text(content)
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            yaml.safe_dump(minimal_config(distributed={"strategy": "deepspeed", "deepspeed_config": str(path)}))
+        )
+        if content == "{}":
+            assert _load_config_or_exit(str(config), True).distributed.deepspeed_config == str(path)
+            assert resolve_deepspeed_config(str(path)) == str(path)
+        else:
+            with pytest.raises(SystemExit) as exc:
+                _load_config_or_exit(str(config), True)
+            assert exc.value.code == EXIT_CONFIG_ERROR
+            assert "distributed.deepspeed_config" in json.loads(capsys.readouterr().out)["error"]
 
     @pytest.mark.parametrize("preset", ["zero2", "zero3", "zero3_offload"])
     def test_auto_values_have_a_trainer_substitution(self, preset):

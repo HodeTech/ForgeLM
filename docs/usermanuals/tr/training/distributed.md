@@ -66,7 +66,7 @@ ZeRO-2 optimizer state'i sharder (Adam gibi adaptif optimizer'larda en ağır VR
 ```yaml
 distributed:
   strategy: "deepspeed"
-  deepspeed_config: "./ds_zero2.json"   # bir DeepSpeed JSON dosya yolu ("zero2" gibi preset adları kaynak checkout'u ister)
+  deepspeed_config: "zero2"             # Packaged default or path to a custom DeepSpeed JSON
 
 training:
   gradient_accumulation_steps: 4
@@ -95,7 +95,7 @@ training:
   gradient_accumulation_steps: 8
 ```
 
-`zero3_offload` preset'i optimizer state ve parametreleri CPU'ya boşaltır, hızdan GPU belleği kazandırır; belirli bir modelin sığıp sığmayacağı GPU belleğinize ve CPU RAM'inize bağlıdır. `zero2`, `zero3` ve `zero3_offload` preset adları yalnızca kaynak checkout'unda çözülür (JSON dosyaları pip wheel'inde ya da Docker imajında değil, deponun `configs/deepspeed/` klasöründedir). ZeRO-Infinity'nin NVMe offload'u bir preset değildir — bunun için `deepspeed_config`'i, `offload_param`/`offload_optimizer` alanları `device: nvme` olarak ayarlanmış özel bir DeepSpeed JSON dosyasına yönlendirin.
+`zero3_offload` preset'i optimizer state ve parametreleri CPU'ya boşaltır, hızdan GPU belleği kazandırır; belirli bir modelin sığıp sığmayacağı GPU belleğinize ve CPU RAM'inize bağlıdır. Wheel paketi ve Docker derlemesi üç ön ayarı da içerir. `deepspeed_config` belirtilmezse `zero2` kullanılır. ZeRO-Infinity'nin NVMe offload'u bir preset değildir — bunun için `deepspeed_config`'i, `offload_param`/`offload_optimizer` alanları `device: nvme` olarak ayarlanmış özel bir DeepSpeed JSON dosyasına yönlendirin.
 
 | Model | GPU | ZeRO-3 + offload? |
 |---|---|---|

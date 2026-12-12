@@ -3,4 +3,5 @@ include README.md
 include CHANGELOG.md
 include CITATION.cff
 include config_template.yaml
-recursive-include configs *.json *.jsonl
+recursive-include configs *.jsonl
+recursive-include forgelm/deepspeed_presets *.json

@@ -763,7 +763,7 @@ class DistributedConfig(BaseModel):
     )
     deepspeed_config: Optional[str] = Field(
         default=None,
-        description="DeepSpeed config: filesystem path to a DS JSON.  The preset names (`zero2`, `zero3`, `zero3_offload`) resolve only from a source checkout, not a pip or Docker install.",
+        description="DeepSpeed JSON path or packaged preset (`zero2` by default, `zero3`, `zero3_offload`).",
     )
     fsdp_strategy: Literal["full_shard", "shard_grad_op"] = Field(
         default="full_shard",

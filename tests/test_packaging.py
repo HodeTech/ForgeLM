@@ -107,6 +107,7 @@ def test_pyproject_package_data_globs_cover_every_extension() -> None:
         pyproject = tomllib.load(fh)
 
     package_data = pyproject.get("tool", {}).get("setuptools", {}).get("package-data", {})
+    assert "*.json" in package_data["forgelm.deepspeed_presets"]
     assert "forgelm.templates" in package_data, (
         "[tool.setuptools.package-data] is missing the 'forgelm.templates' key; "
         "wheel installs would not bundle quickstart assets."

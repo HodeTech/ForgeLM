@@ -12,6 +12,7 @@ from pydantic import ConfigDict, TypeAdapter, ValidationError
 from .._eval_inputs import _validate_evaluation_inputs
 from .._strict_json import dumps_strict
 from ..config import ConfigError, ForgeConfig, RetentionConfig, load_config
+from ..deepspeed_presets import resolve_deepspeed_config
 from ._exit_codes import EXIT_CONFIG_ERROR
 from ._logging import logger
 
@@ -38,6 +39,8 @@ def _load_config_or_exit(
         logger.info("Loading configuration from %s...", config_path)
         config = load_config(config_path)
         _apply_offline_flag(config, offline)
+        if preflight_evaluation and config.distributed and config.distributed.strategy == "deepspeed":
+            resolve_deepspeed_config(config.distributed.deepspeed_config)
         if preflight_evaluation and config.pipeline is None:
             _validate_evaluation_inputs(config.evaluation)
         _reject_unsloth_unsupported_overrides(config)

@@ -27,6 +27,7 @@ from ._offline import _hf_cache_scope
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
+from .deepspeed_presets import resolve_deepspeed_config
 from .grpo_rewards import ANSWER_EXTRACT_PATTERN
 
 # Re-export: the GRPO reward-model role constant is declared beside the other
@@ -600,7 +601,7 @@ class ForgeTrainer:
             self._check_deepspeed_available()
             ds_config = self._resolve_deepspeed_config(dist_cfg.deepspeed_config)
             kwargs["deepspeed"] = ds_config
-            logger.info("DeepSpeed enabled with config: %s", dist_cfg.deepspeed_config or "auto")
+            logger.info("DeepSpeed enabled with config: %s", dist_cfg.deepspeed_config or "zero2")
             # DeepSpeed manages its own optimizer — remove gradient_checkpointing conflict
             kwargs["gradient_checkpointing"] = True
 
@@ -618,60 +619,7 @@ class ForgeTrainer:
         else:
             logger.warning("Unknown distributed strategy: %s. Ignoring.", dist_cfg.strategy)
 
-    def _resolve_deepspeed_config(self, config_ref: Optional[str] = None) -> str:
-        """Resolve a DeepSpeed config reference to a file path.
-
-        Accepts:
-          - A preset name: "zero2", "zero3", "zero3_offload"
-          - An absolute or relative file path to a JSON file
-          - None: returns the default zero2 preset
-
-        A missing preset or custom-path file is an operator-fixable YAML
-        mistake, so it raises ``ConfigError`` (mapped to ``EXIT_CONFIG_ERROR``
-        / exit 1 at the CLI seam) rather than ``FileNotFoundError`` — the
-        latter reached the generic top-of-CLI catch and exited 2
-        ("training crashed"), telling CI to retry on infra instead of
-        prompting the operator to fix ``distributed.deepspeed_config``
-        """
-        presets = {
-            "zero2": "configs/deepspeed/zero2.json",
-            "zero3": "configs/deepspeed/zero3.json",
-            "zero3_offload": "configs/deepspeed/zero3_offload.json",
-        }
-
-        if not config_ref:
-            config_ref = "zero2"
-
-        # Check if it's a preset name
-        if config_ref in presets:
-            # Resolve relative to the package installation or CWD
-            preset_path = presets[config_ref]
-            # Try package-relative first
-            pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            full_path = os.path.join(pkg_dir, preset_path)
-            if os.path.isfile(full_path):
-                logger.info("Using DeepSpeed preset '%s': %s", config_ref, full_path)
-                return full_path
-            # Fall back to CWD
-            if os.path.isfile(preset_path):
-                return preset_path
-            raise ConfigError(
-                f"DeepSpeed preset '{config_ref}' not found at {full_path}. "
-                f"Ensure ForgeLM configs directory is accessible, or point "
-                f"distributed.deepspeed_config at a valid preset "
-                f"(zero2 / zero3 / zero3_offload) or JSON file."
-            )
-
-        # It's a file path
-        if os.path.isfile(config_ref):
-            logger.info("Using custom DeepSpeed config: %s", config_ref)
-            return config_ref
-
-        raise ConfigError(
-            f"DeepSpeed config not found: {config_ref}. Set "
-            f"distributed.deepspeed_config to an existing JSON file or one of "
-            f"the built-in presets (zero2 / zero3 / zero3_offload)."
-        )
+    _resolve_deepspeed_config = staticmethod(resolve_deepspeed_config)
 
     def _apply_max_length(self, kwargs: Dict[str, Any], param_name: str = "max_length") -> None:
         """Set ``model.max_length`` on a TRL config under *param_name*.

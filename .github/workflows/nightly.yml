@@ -195,6 +195,17 @@ jobs:
           echo "=== python -m forgelm --version (from the wheel) ==="
           /tmp/wheel-test/bin/python -m forgelm --version
 
+          /tmp/wheel-test/bin/python -I - <<'PY'
+          import json
+          from pathlib import Path
+          from forgelm.deepspeed_presets import resolve_deepspeed_config
+
+          for preset, stage in [(None, 2), ("zero2", 2), ("zero3", 3), ("zero3_offload", 3)]:
+              path = Path(resolve_deepspeed_config(preset))
+              assert path.parent.name == "deepspeed_presets", path
+              assert json.loads(path.read_text())["zero_optimization"]["stage"] == stage, path
+          PY
+
           echo "=== forgelm quickstart --list ==="
           /tmp/wheel-test/bin/forgelm quickstart --list | tee /tmp/qs-list.txt
 

@@ -169,6 +169,7 @@ never silent — they ship as a coherent series with regression tests.
 | `ingestion.py` | Raw docs (PDF/DOCX/EPUB/TXT) → SFT-ready JSONL; chunking strategies | Audit logic; trainer dispatch |
 | `data_audit/` (package) | Dataset quality + governance audit: length, language, simhash + LSH dedup, MinHash LSH dedup, cross-split leakage, regex PII, ML-NER PII, secrets, quality heuristics, Croissant emission, summary truncation, streaming reader | Ingestion logic; trainer dispatch |
 | `_http.py` | Outbound HTTP chokepoint: SSRF guard, scheme allowlist, timeout floor, secret masking, redirect refusal | Caller decisions (just transport) |
+| `deepspeed_presets/` | Bundled ZeRO JSON and configuration resolution for preflight and training | DeepSpeed execution |
 | `_offline.py` | Validate offline integrations across training stages | Network transport |
 | `_retention.py` | Shared retention scan and training decision | Erasure |
 | `_version.py` | `__version__` (CLI) + `__api_version__` (Library API) constants | Anything else |

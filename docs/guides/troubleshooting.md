@@ -344,16 +344,16 @@ nvidia-smi
 ### DeepSpeed Config Not Found
 
 ```text
-DeepSpeed preset 'zero2' not found at <path>/configs/deepspeed/zero2.json
+DeepSpeed preset 'zero2' not found. Reinstall ForgeLM or set distributed.deepspeed_config to an existing JSON file.
 ```
 
-The preset names resolve only from a source checkout (a `configs/deepspeed/` directory beside the package or in the
-current directory); a `pip install` or the Docker image does not contain them. Run from the ForgeLM project root, or
-use the path of a DeepSpeed JSON file:
+A missing preset indicates an incomplete installation. Reinstall the wheel or provide a custom JSON file.
+Check the path from the directory where you run `--dry-run`. A missing file or invalid JSON exits with code 1.
 
 ```yaml
 distributed:
-  deepspeed_config: "/path/to/ForgeLM/configs/deepspeed/zero2.json"
+  strategy: "deepspeed"
+  deepspeed_config: "./ds_zero2.json"
 ```
 
 ### QLoRA + ZeRO-3 Issues

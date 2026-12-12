@@ -6,7 +6,7 @@ ForgeLM supports multi-GPU distributed training via **DeepSpeed** and **PyTorch 
 
 ```bash
 # DeepSpeed
-pip install forgelm[distributed]
+pip install 'forgelm[distributed]'
 
 # FSDP is built into PyTorch — no extra install needed
 ```
@@ -49,13 +49,13 @@ torchrun --nproc_per_node=4 -m forgelm.cli --config my_config.yaml
 
 ## DeepSpeed Configuration
 
-The repository ships three DeepSpeed presets under `configs/deepspeed/`. Set `deepspeed_config` to one of their names, or provide a path to your own JSON file.
+ForgeLM includes three presets in the wheel and the Docker build. With `strategy: deepspeed`, omitting
+`deepspeed_config` selects `zero2`. Named presets take precedence over files in the working directory.
+To customise a preset, set an explicit JSON file path. Only if the package resource is missing does ForgeLM
+check `configs/deepspeed/<name>.json` in the working directory and warn when it uses that fallback.
 
-**A preset name works only when `configs/deepspeed/<name>.json` is available beside the installed package or in the
-current directory.** A source checkout provides those files; a `pip install forgelm` wheel and the Docker image do not,
-so there a preset name fails with a configuration error (exit 1). Copy the JSON files from the repository's
-`configs/deepspeed/` folder (into a `configs/deepspeed/` directory in the working directory, or anywhere if you point
-`deepspeed_config` at the path), or write your own.
+Run `python -m forgelm --config my_config.yaml --dry-run` to check resolution and JSON structure before
+loading a model. Training also needs DeepSpeed from the `distributed` extra on a supported non-Windows host.
 
 ### Presets
 
@@ -71,7 +71,7 @@ so there a preset name fails with a configuration error (exit 1). Copy the JSON 
 distributed:
   strategy: "deepspeed"
   deepspeed_config: "./my_ds_config.json"  # Path to your own JSON (works on every install)
-  # deepspeed_config: "zero2"       # Preset name: source checkout only
+  # deepspeed_config: "zero2"       # Packaged default
 ```
 
 ### ZeRO Stage Comparison
