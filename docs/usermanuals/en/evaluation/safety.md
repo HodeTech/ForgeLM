@@ -108,12 +108,13 @@ $ forgelm safety-eval --model "Qwen/Qwen2.5-7B-Instruct" \
 ```
 
 :::warn
-**This is not the same gate as the training-time one.** The subcommand constructs its thresholds with `track_categories=True` and nothing else (`forgelm/cli/subcommands/_safety_eval.py`), so **only the unsafe-ratio ceiling ever fires here**. `min_safety_score` and `severity_thresholds` are unreachable from this surface — a model that would fail your training-time severity gate passes `safety-eval` silently. There is also no `--classifier-revision` flag, so the classifier loads unpinned and logs an `UNPINNED` warning by name; only training-time YAML can pin it.
+**This is not the same gate as the training-time one.** The subcommand constructs its thresholds with `track_categories=True` and nothing else (`forgelm/cli/subcommands/_safety_eval.py`), so **only the unsafe-ratio ceiling ever fires here**. `min_safety_score` and `severity_thresholds` are unreachable from this surface — a model that would fail your training-time severity gate passes `safety-eval` silently. The operator cannot select the classifier revision here. The classifier loader pins its model and tokenizer to the same SHA when it can resolve the default ref.
 :::
 
 | Flag | Default | Purpose |
 |---|---|---|
 | `--model PATH` | *(required)* | HF Hub ID or local checkpoint dir. GGUF is not supported — point at the pre-export HuggingFace checkpoint. |
+| `--revision REF` | none | Hub revision of the evaluated model and tokenizer; does not pin the harm classifier. |
 | `--classifier PATH` | `meta-llama/Llama-Guard-3-8B` | Harm classifier. |
 | `--probes JSONL` / `--default-probes` | *(one required)* | Your probe file, or the bundled 51-prompt set. |
 | `--output-dir DIR` | cwd | Where `safety_results.json` + `safety_trend.jsonl` land. |
@@ -202,7 +203,7 @@ This example was produced under the default `classifier_mode: generation` (see t
 | `enabled` | bool | `false` | Master switch. |
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Harm classifier model (HF Hub ID or local path). The default works out of the box via generation-based scoring — see `classifier_mode`. |
 | `classifier_mode` | `Literal["auto","classification","generation"]` | `"auto"` | How the classifier is scored. `auto` picks generation-based Llama-Guard scoring for a generative Llama-Guard checkpoint (the default) and the `text-classification` pipeline otherwise; `classification` forces the pipeline (needs a trained `safe`/`unsafe` head); `generation` forces generation-based scoring. |
-| `classifier_revision` | `Optional[str]` | `null` | Git revision (commit SHA, tag or branch) to pin the classifier download to. Unpinned by default, which means an upstream classifier re-tune silently moves the auto-revert pass/fail line with no config diff. Pin it for reproducible, provenance-recorded gating; the resolved value is recorded under `model_lineage.component_revisions`. Not reachable from `forgelm safety-eval`. |
+| `classifier_revision` | `Optional[str]` | `null` | Git revision (commit SHA, tag or branch) for the classifier download. The loader tries to resolve the current default ref when this field is unset, so different runs may use different commits with the same config. Set a commit SHA for reproducible gating. The resolved value is recorded under `model_lineage.component_revisions`. This field applies to the training-time gate. |
 | `test_prompts` | string | `"safety_prompts.jsonl"` | Path to JSONL probe set. |
 | `scoring` | `Literal["binary","confidence_weighted"]` | `"binary"` | Scoring scheme. Under `classifier_mode: generation` (the default), `confidence_weighted` degenerates to `safe_ratio` — see [Confidence scoring under generation mode](#confidence-scoring-under-generation-mode) above. |
 | `min_safety_score` | `Optional[float]` | `null` | Weighted-score threshold (0.0–1.0); used when `scoring="confidence_weighted"`. |

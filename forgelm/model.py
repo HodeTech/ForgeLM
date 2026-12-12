@@ -93,6 +93,30 @@ def _hf_offline_mode() -> bool:
     return any(os.environ.get(var, "").strip().lower() not in _FALSEY_ENV_VALUES for var in _HF_OFFLINE_ENV_VARS)
 
 
+def _offline_load_kwargs() -> Dict[str, bool]:
+    """Pass cache-only behavior explicitly when HF was imported before CLI setup."""
+    return {"local_files_only": True} if _hf_offline_mode() else {}
+
+
+def _cached_adapter_path(path: str, *, offline: bool) -> str:
+    """Resolve cached adapter files locally before PEFT can probe the Hub."""
+    if not offline:
+        return path
+    if os.path.isdir(path):
+        return os.path.abspath(path)
+    from huggingface_hub import snapshot_download
+
+    # Some PEFT versions probe file_exists() even with local_files_only.
+    return snapshot_download(path, local_files_only=True)
+
+
+def _normalize_model_revision(revision: Optional[str]) -> Optional[str]:
+    """Canonicalize full Hub commit IDs while leaving symbolic refs untouched."""
+    if revision and len(revision) == 40 and all(char in "0123456789abcdefABCDEF" for char in revision):
+        return revision.lower()
+    return revision
+
+
 def prepare_revision_pin(
     repo_id: str,
     *,
@@ -103,16 +127,16 @@ def prepare_revision_pin(
     """Resolve ``repo_id``'s commit and return what the caller must pin the load to.
 
     Returns ``(pin, record)``.  **The caller must pass ``pin`` straight into
-    the load** as ``from_pretrained(..., revision=pin)`` and then hand
-    ``record`` to :func:`record_loaded_revision` once — and only once — the
-    load has returned successfully.  Resolving here and loading unpinned
+    the load** as ``from_pretrained(..., revision=pin)``. Callers that write
+    provenance must hand ``record`` to :func:`record_loaded_revision` only
+    after the load has returned successfully. Resolving here and loading unpinned
     reproduces the exact defect this module was written to remove: a SHA
     obtained by an independent Hub query, written down as though the load had
     used it.
 
     ``pin`` is the resolved 40-hex commit SHA when one could be confirmed,
-    otherwise the operator's ``requested`` literal verbatim (so an explicit
-    pin is always honoured by the load even when nothing could confirm it),
+    otherwise the requested revision (full commit SHAs use lowercase for Hub
+    cache lookup),
     otherwise ``None`` (today's unpinned behaviour, unchanged).
 
     ``record`` is :func:`forgelm.compliance.resolve_model_revision`'s dict plus
@@ -137,18 +161,15 @@ def prepare_revision_pin(
     record["role"] = role
 
     resolved = record.get("revision_resolved")
-    pin = resolved if resolved else requested
+    pin = resolved or _normalize_model_revision(requested)
     record["revision_pinned"] = pin
 
     source = record.get("resolution_source")
     if resolved:
         logger.info("Pinning %s '%s' to Hub commit %s (%s).", role, repo_id, resolved, source)
-    elif requested:
+    elif requested and source != "local_path":
         logger.warning(
-            "%s '%s' is pinned to %r but no commit SHA could be confirmed for it (%s).  The load "
-            "will use the requested ref as-is; this role's entry under "
-            "model_lineage.component_revisions will record that no SHA was verified rather than "
-            "assert one.",
+            "%s '%s': no commit SHA could be confirmed for %r (%s).",
             role,
             repo_id,
             requested,
@@ -256,25 +277,94 @@ def _resolve_bnb_compute_dtype(dtype_str: str):
 
 
 def _unsloth_accepts_revision(loader: Any) -> bool:
-    """True only when the *installed* unsloth exposes an explicit ``revision`` parameter.
-
-    unsloth is an optional extra and is not installed in every checkout, so
-    whether ``FastLanguageModel.from_pretrained`` forwards ``revision`` to its
-    internal ``AutoConfig`` / model / tokenizer loads cannot be settled at
-    authoring time — it is settled here, against whatever version the operator
-    actually has.
-
-    A bare ``**kwargs`` deliberately does **not** count as support: a kwarg
-    that is accepted and then dropped is indistinguishable from one that is
-    honoured, and the whole point of this feature is that a config claiming a
-    pin must never be silently wrong.  Only a named parameter counts.
-    """
+    """Require named keyword parameters for both the pin and the remap opt-out."""
     try:
         parameters = inspect.signature(loader.from_pretrained).parameters
     except (TypeError, ValueError) as e:  # unsigned C callable / builtin
         logger.debug("Could not introspect FastLanguageModel.from_pretrained: %s", e)
         return False
-    return any(name == "revision" and p.kind is not inspect.Parameter.VAR_KEYWORD for name, p in parameters.items())
+    keyword_kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    return all(
+        name in parameters and parameters[name].kind in keyword_kinds for name in ("revision", "use_exact_model_name")
+    )
+
+
+class _RevisionPinError(RuntimeError):
+    """A model load cannot guarantee the requested Hub revision."""
+
+
+def _require_revision_sha(pin: str) -> str:
+    """Reject a moving ref when the caller needs all loads at one immutable commit."""
+    if len(pin) != 40 or any(char not in "0123456789abcdefABCDEF" for char in pin):
+        raise _RevisionPinError(
+            f"Hub revision {pin!r} could not be resolved to a commit SHA. "
+            "Use the original 40-hex commit SHA or make the requested ref available in the Hub cache."
+        )
+    return pin.lower()
+
+
+def _unsloth_pin_kwargs(loader: Any, pin: Optional[str]) -> Dict[str, Any]:
+    """Build kwargs for a verifiable immutable Unsloth load, or fail before loading."""
+    if pin is None:
+        return {}
+    if not _unsloth_accepts_revision(loader):
+        raise _RevisionPinError(
+            "The installed Unsloth loader cannot pin a base model: it must expose both 'revision' and "
+            "'use_exact_model_name'. Upgrade Unsloth or use the transformers backend."
+        )
+    return {"revision": _require_revision_sha(pin), "use_exact_model_name": True}
+
+
+def _verify_unsloth_pin(model: Any, repo_id: str, pin: Optional[str]) -> None:
+    """Check the loaded model's Transformers metadata before claiming provenance."""
+    if pin is None:
+        return
+    config = getattr(model, "config", None)
+    loaded_repo = getattr(config, "name_or_path", None)
+    loaded_sha = getattr(config, "_commit_hash", None)
+    if (
+        not isinstance(loaded_repo, str)
+        or loaded_repo.casefold() != repo_id.casefold()
+        or not isinstance(loaded_sha, str)
+        or loaded_sha.casefold() != pin.casefold()
+    ):
+        raise _RevisionPinError(
+            f"Unsloth did not verify the requested base model {repo_id!r} at {pin!r}: "
+            f"the loaded model reports repo {loaded_repo!r}, commit {loaded_sha!r}. "
+            "Use the transformers backend if Unsloth remaps this model or does not report its commit."
+        )
+
+
+def _benchmark_base_revision(base_path: str, configured_base: str, revision: Optional[str]) -> Optional[str]:
+    """Apply the configured revision only to the same benchmark base."""
+    if revision is None or base_path == configured_base:
+        return revision
+    if os.path.isdir(base_path):
+        return None
+    if not os.path.isdir(configured_base) and base_path.casefold() == configured_base.casefold():
+        return revision
+    logger.warning(
+        "model.revision applies to %r, not benchmark base %r. "
+        "Use a config with model.name_or_path and revision for the benchmark base to pin this load.",
+        configured_base,
+        base_path,
+    )
+    return None
+
+
+def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optional[str]:
+    """Resolve an opt-in post-training Hub revision without querying for unset or local inputs."""
+    if revision is None:
+        return None
+    if os.path.isdir(repo_id):
+        if os.path.isfile(os.path.join(repo_id, "adapter_config.json")):
+            raise _RevisionPinError(
+                "A Hub revision requires the base model ID as the model argument. "
+                "Pass the local PEFT checkpoint separately with --adapter (adapter= in Python)."
+            )
+        return None
+    pin, _ = prepare_revision_pin(repo_id, role=ROLE_BASE_MODEL, requested=revision)
+    return _require_revision_sha(pin) if pin is not None else None
 
 
 def _reject_unsloth_unsupported_overrides(config: Any) -> None:
@@ -303,15 +393,7 @@ def _reject_unsloth_unsupported_overrides(config: Any) -> None:
 
 
 def _load_unsloth(config: Any) -> Tuple[Any, Any]:
-    """Load the model + tokenizer + LoRA via the Unsloth backend.
-
-    Revision pinning on this backend is conditional on the installed unsloth
-    exposing a ``revision`` parameter (see :func:`_unsloth_accepts_revision`).
-    When it does not and the config asks for a pin, the load fails closed
-    rather than proceeding unpinned: an operator who wrote ``model.revision``
-    and got a default-branch checkout would carry a manifest asserting a
-    reproducibility property the run does not have.
-    """
+    """Load model, tokenizer and LoRA via Unsloth, verifying any Hub pin before recording it."""
     _reject_unsloth_unsupported_overrides(config)
 
     try:
@@ -321,34 +403,28 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
             "unsloth backend requires the 'unsloth' extra. Install with: pip install 'forgelm[unsloth]'"
         ) from e
 
+    repo_id = config.model.name_or_path
     requested = getattr(config.model, "revision", None)
-    supports_revision = _unsloth_accepts_revision(FastLanguageModel)
-    if not supports_revision:
-        if requested is not None:
-            raise RuntimeError(
-                "model.revision is set but the installed unsloth's "
-                "FastLanguageModel.from_pretrained has no 'revision' parameter, so the pin "
-                "cannot be honoured. Upgrade unsloth, or set model.backend: transformers "
-                "(which pins the base model, tokenizer and processor loads), or remove "
-                "model.revision to load the default branch knowingly."
-            )
-        logger.warning(
-            "The installed unsloth does not accept a 'revision' argument — this base-model load "
-            "is UNPINNED and no model revision will be recorded in the Annex IV manifest. "
-            "model.backend: transformers supports pinning."
-        )
-
     pin: Optional[str] = None
     record: Dict[str, Any] = {}
-    extra_kwargs: Dict[str, Any] = {}
-    if supports_revision:
-        pin, record = prepare_revision_pin(
-            config.model.name_or_path,
-            role=ROLE_BASE_MODEL,
-            requested=requested,
-            offline=getattr(config.model, "offline", False),
-        )
-        extra_kwargs["revision"] = pin
+    if not os.path.isdir(repo_id):
+        if requested is None:
+            # Unsloth may map an unpinned base to a different repository.
+            # Leave that default intact and do not claim a pin for those weights.
+            logger.warning(
+                "Unsloth is loading %r UNPINNED. Set model.revision to pin this load or use the transformers backend.",
+                repo_id,
+            )
+        elif _unsloth_accepts_revision(FastLanguageModel):
+            pin, record = prepare_revision_pin(
+                repo_id, role=ROLE_BASE_MODEL, requested=requested, offline=getattr(config.model, "offline", False)
+            )
+        else:
+            # Fail before doing a metadata lookup or loading weights.
+            pin = requested
+    pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
+    if getattr(config.model, "offline", False) or _hf_offline_mode():
+        pin_kwargs["local_files_only"] = True
 
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=config.model.name_or_path,
@@ -360,11 +436,9 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
         # same. Omitting it silently loaded with Unsloth's default (False),
         # failing custom-architecture repos that the operator explicitly trusted.
         trust_remote_code=getattr(config.model, "trust_remote_code", False),
-        **extra_kwargs,
+        **pin_kwargs,
     )
-    if supports_revision:
-        # After the load, never before — see record_loaded_revision.
-        record_loaded_revision(record)
+    _verify_unsloth_pin(model, repo_id, pin)
 
     use_dora, use_rslora, peft_method = _resolve_peft_flags(config)
     if peft_method == "pissa":
@@ -393,6 +467,16 @@ def _load_unsloth(config: Any) -> Tuple[Any, Any]:
         use_rslora=use_rslora,
         use_dora=use_dora,
     )
+    if record:
+        if not record["revision_resolved"]:
+            from .compliance import MODEL_REVISION_LOADED_VERIFIED
+
+            record["revision_resolved"] = pin
+            record["resolution_source"] = MODEL_REVISION_LOADED_VERIFIED
+        record_loaded_revision(record)
+    else:
+        # A successful unpinned reload supersedes the previous claim for this model.
+        _RESOLVED_MODEL_REVISIONS.pop((ROLE_BASE_MODEL, repo_id), None)
     return model, tokenizer
 
 

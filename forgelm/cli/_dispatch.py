@@ -10,7 +10,13 @@ from __future__ import annotations
 import sys
 
 from .._strict_json import dumps_strict
-from ._config_load import _apply_offline_flag, _disable_hub_telemetry, _load_config_or_exit, _warn_inert_fsdp_options
+from ._config_load import (
+    _apply_offline_flag,
+    _disable_hub_telemetry,
+    _load_config_or_exit,
+    _warn_inert_fsdp_options,
+    enable_hf_offline,
+)
 from ._exit_codes import EXIT_CONFIG_ERROR, EXIT_SUCCESS, EXIT_TRAINING_ERROR, _clamp_exit_code
 from ._logging import _setup_logging, logger
 from ._no_train_modes import _maybe_run_no_train_mode
@@ -223,6 +229,8 @@ def _main_inner() -> None:
         json_output = getattr(args, "output_format", "text") == "json"
         log_level = "WARNING" if getattr(args, "quiet", False) else getattr(args, "log_level", "INFO")
         _setup_logging(log_level, json_format=json_output)
+        if command in {"chat", "export", "safety-eval"} and getattr(args, "offline", False):
+            enable_hf_offline()
         _dispatch_subcommand(command, args)
 
     # (The legacy ``forgelm --data-audit PATH`` flag was removed in v0.8.0;

@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Dict, NoReturn
+from typing import Any, Dict, NoReturn, Optional
 
 from ..._strict_json import dumps_strict
 from .._exit_codes import EXIT_CONFIG_ERROR, EXIT_EVAL_FAILURE, EXIT_SUCCESS, EXIT_TRAINING_ERROR
@@ -97,13 +97,11 @@ def _resolve_probes_path(args, output_format: str) -> str:
     )
 
 
-def _load_model_for_safety(model_path: str, output_format: str):
+def _load_model_for_safety(model_path: str, output_format: str, *, revision: Optional[str] = None):
     """Load the model + tokenizer for evaluation.
 
-    Routes through the existing :mod:`forgelm.model` loader for
-    ``.safetensors`` / HF Hub paths and through :mod:`forgelm.inference`
-    for ``.gguf`` (the standalone subcommand mirrors what training-time
-    safety evaluation does).
+    Uses :func:`forgelm.inference.load_model` for HF Hub and local Transformers
+    checkpoints. GGUF checkpoints are not supported.
     """
     # GGUF safety-eval is not yet wired.  ``forgelm.inference`` exposes
     # :func:`load_model` / :func:`generate` for HF + Unsloth backends but
@@ -155,7 +153,7 @@ def _load_model_for_safety(model_path: str, output_format: str):
     try:
         from forgelm.inference import load_model
 
-        return load_model(model_path, trust_remote_code=False)
+        return load_model(model_path, trust_remote_code=False, revision=revision)
     except ImportError as exc:
         # F-36-02: transformers is a *core* ForgeLM dependency, not an
         # optional extra.  Its ImportError is "your environment is
@@ -239,18 +237,10 @@ def _run_safety_eval_cmd(args, output_format: str) -> None:
         max_safety_regression = DEFAULT_MAX_SAFETY_REGRESSION
     max_safety_regression = float(max_safety_regression)
 
-    model, tokenizer = _load_model_for_safety(model_path, output_format)
+    model, tokenizer = _load_model_for_safety(model_path, output_format, revision=getattr(args, "revision", None))
 
-    # No ``classifier_revision=`` here, deliberately.  ``run_safety_evaluation``
-    # accepts one and the training path passes
-    # ``evaluation.safety.classifier_revision``, but this standalone surface
-    # takes no ``--config`` and the parser exposes no ``--classifier-revision``
-    # flag, so there is no operator-supplied value to forward.  Passing
-    # ``getattr(args, "classifier_revision", None)`` would read as wired while
-    # being a permanent ``None`` — the same silently-dead-pin defect this round
-    # fixed on the training path.  The classifier therefore loads unpinned and
-    # ``prepare_revision_pin`` logs the UNPINNED warning by name.  Adding the
-    # flag is a parser change and is tracked as follow-up work.
+    # The classifier uses default-ref resolution. The standalone revision
+    # option applies to the model under evaluation.
     try:
         result = run_safety_evaluation(
             model=model,

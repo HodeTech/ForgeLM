@@ -48,6 +48,7 @@ CLI çıktısı yalnızca İngilizcedir; yukarıdaki banner ve köşeli parantez
 | Ayar | Flag | Varsayılan |
 |---|---|---|
 | Sohbetten önce birleştirilecek adapter | `--adapter DIR` (`--backend unsloth` ile desteklenmez) | yok |
+| Hub temel model revision'ı ve seçildiğinde temel modelin tokenizer'ı | `--revision REF` (eğitimdeki 40 karakterli commit SHA önerilir) | yok |
 | Başlangıç system prompt'u | `--system PROMPT` (sonra `/system` ile değiştirin) | yok |
 | Sampling temperature | `--temperature` (sonra `/temperature` ile değiştirin) | `0.7` |
 | Yanıt başına maksimum token | `--max-new-tokens` | `512` |
@@ -73,6 +74,13 @@ LoRA checkpoint'lerinde base modeli pozisyonel argüman olarak verin ve adapter 
 ```shell
 $ forgelm chat "Qwen/Qwen2.5-7B" --adapter ./checkpoints/run/
 ```
+
+Hub temel modelini sabitlemek için konumsal argüman olarak Hub kimliğini,
+adaptör dizini için `--adapter` ve eğitim commit'i için `--revision` verin.
+Adaptör dizininde `tokenizer_config.json` varsa chat yerel tokenizer'ı
+kullanır. `--revision` temel modelin tokenizer'ını yalnızca chat onu
+seçtiğinde sabitler. Konumsal argüman olarak yerel bir adaptör dizini ile
+`--revision` birlikte verilirse komut hata verir.
 
 ## Güvenlik routing'i
 

@@ -122,10 +122,15 @@ def _apply_offline_flag(config, offline_arg: bool) -> None:
     if offline_arg:
         config.model.offline = True
     if config.model.offline:
-        os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["TRANSFORMERS_OFFLINE"] = "1"
-        os.environ["HF_DATASETS_OFFLINE"] = "1"
-        logger.info("Offline mode enabled. All HF Hub network calls are disabled.")
+        enable_hf_offline()
+
+
+def enable_hf_offline() -> None:
+    """Apply the CLI's cache-only policy before Hugging Face libraries load."""
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["HF_DATASETS_OFFLINE"] = "1"
+    logger.info("Offline mode enabled. All HF Hub network calls are disabled.")
 
 
 def _warn_inert_fsdp_options(config) -> None:

@@ -224,7 +224,7 @@ across retries. Each retry attempt is logged to the audit trail.
 | `enabled` | bool | `false` | Enable safety classifier evaluation |
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Safety classifier model. The shipped default works out of the box: under `classifier_mode: auto` it is scored via generation-based Llama-Guard scoring |
 | `classifier_mode` | string | `"auto"` | How the classifier is scored: `auto` (generation for a known generative Llama-Guard checkpoint, `text-classification` otherwise), `classification` (force the pipeline — needs a trained `safe`/`unsafe` head), or `generation` (force generation-based Llama-Guard scoring) |
-| `classifier_revision` | string | `null` | Pin the harm classifier to an HF Hub commit SHA or ref. **Honoured today by the training-loop safety gate** — pins the classifier tokenizer and weights at the same commit. Standalone `forgelm safety-eval` takes no config and still loads its classifier unpinned. See [Hub revision pinning](#hub-revision-pinning) |
+| `classifier_revision` | string | `null` | Pin the harm classifier's tokenizer and weights to the same HF Hub commit in the training-loop safety gate. Standalone `forgelm safety-eval` resolves the classifier's default ref and uses its SHA when available. See [Hub revision pinning](#hub-revision-pinning) |
 | `test_prompts` | string | `"safety_prompts.jsonl"` | Adversarial test prompts file. Built-in sets in `configs/safety_prompts/` |
 | `max_safety_regression` | float | `0.05` | Max allowed unsafe ratio (binary gate). Absolute ceiling, not baseline-relative. Also settable on the standalone subcommand via `forgelm safety-eval --max-safety-regression` — the one `evaluation.safety.*` value reachable from that CLI. See [`safety_eval_subcommand.md`](safety_eval_subcommand.md#the-threshold-this-subcommand-gates-on) |
 | `scoring` | string | `"binary"` | Scoring mode: `"binary"` or `"confidence_weighted"` |
@@ -573,7 +573,7 @@ upstream artefact was used rather than only naming the repo.
 
 | Field | Pins | Honoured today? |
 |-------|------|-----------------|
-| `model.revision` | Base model + tokenizer (and the VLM processor, and the `--fit-check` config probe) | **Yes** |
+| `model.revision` | Base model + tokenizer (training, `--merge`, matching `--benchmark-only` base); VLM processor and `--fit-check` config probe | **Yes** |
 | `synthetic.teacher_revision` | Local teacher model + its tokenizer (`teacher_backend: local`) | **Yes** |
 | `evaluation.llm_judge.judge_model_revision` | Local judge model + its tokenizer | **Yes** |
 | `training.grpo_reward_model_revision` | GRPO reward model + its tokenizer | **Yes** |
@@ -585,30 +585,35 @@ auto-revert gate loaded off a moving default branch regardless. The
 training-loop gate now honours it and records the resolved commit under
 `model_lineage.component_revisions`.
 
-One scope limit remains. Standalone `forgelm safety-eval` takes no `--config`
-and has no `--classifier-revision` flag, so its classifier load is unpinned and
-logs an UNPINNED warning naming the repo. A safety verdict produced by that
-subcommand is not pinned evidence; one produced by the training-time gate is.
-This is unchanged by the `--max-safety-regression` flag, which exposes the
-unsafe-ratio ceiling only; neither `--config` nor `--classifier-revision` was
-added and neither is planned.
+Standalone `forgelm safety-eval --revision` pins the evaluated model. The
+operator cannot select a classifier revision on this command. The classifier
+loader uses the same SHA for its model and tokenizer when it can resolve the
+default ref. It otherwise loads unpinned. Standalone evaluation does not
+produce a training manifest.
 
-For each honoured field the value is resolved to a commit SHA first, and that
-exact SHA is passed as `revision=` to **every** `from_pretrained` for that repo
-— tokenizer and model alike — so the two can never come from different commits.
+When resolution succeeds, the same confirmed commit SHA is passed to the model
+and its tokenizer or processor. If resolution fails in Transformers training,
+the loader may use the requested ref as-is with a warning. Post-training loads
+described below reject an explicitly requested branch or tag that cannot be
+resolved, instead of letting the model and tokenizer fetch it independently.
+Use the original training commit SHA to reproduce the base weights of an adapter.
+
+`--merge` applies `model.revision` to the Hub base model and tokenizer, not the
+adapters. When the field is unset, it resolves the Hub's default ref and pins
+it if possible; if it cannot resolve a SHA, it loads unpinned. The direct
+`merge_peft_adapters(..., revision=None)` call does not resolve or pin the
+default ref. `--benchmark-only` passes the configured revision only when its
+base model (including a base read from a PEFT checkpoint) matches
+`model.name_or_path`. Standalone `chat`, `safety-eval`, and `export --adapter`
+take `--revision` instead of a training config. Omitting it leaves those loads
+unpinned. An adapter's local tokenizer is not subject to the base revision.
+None of these standalone loads writes a training manifest.
 
 `judge_model_revision` pins the **local** judge only; the schema rejects it
 alongside `judge_api_key_env`, because an API judge is loaded by the provider,
 not from the Hub. `grpo_reward_model_revision` pins the GRPO reward tokenizer
 and sequence-classification model, and the schema rejects it without
 `grpo_reward_model`.
-
-When a SHA cannot be confirmed — offline, no `huggingface_hub`, an unreachable
-or gated repo — the operator's literal (a tag, a branch, a short SHA) is still
-passed to `revision=` verbatim, so the pin is never silently dropped, and a
-`WARNING` says that no SHA was verified. Leaving either field unset is unchanged
-behaviour and logs a `WARNING` that the load is unpinned and that the run is not
-byte-reproducible from the config alone.
 
 Why these two matter beyond tidiness: the reward model **is** the objective GRPO
 optimises against, so an unpinned upstream re-tune changes what the run was
@@ -619,8 +624,8 @@ two runs of identical YAML can promote and block the same model.
 ### What counts as a pin
 
 A **40-hex commit SHA** is the only value that actually pins. Upper- and
-lower-case are both accepted and the value is stored verbatim — ForgeLM never
-normalises or case-folds it.
+lower-case are both accepted. `revision_requested` preserves the original
+spelling. ForgeLM uses lowercase for Hub and cache lookups and loader calls.
 
 A **branch, tag, or ref** (`main`, `v1.0`, `refs/pr/7`) is accepted, but it is
 not a pin: upstream can repoint it at any time, so two runs of the same YAML can
@@ -660,11 +665,12 @@ to what it resolved. What reaches `revision=` is:
 1. A confirmed 40-hex commit SHA, when one could be resolved — including when
    the configured value was a branch or tag, in which case the load is pinned to
    the specific commit that ref pointed at.
-2. Otherwise the configured value verbatim, so an explicit pin is always
-   honoured even when nothing could confirm it.
+2. Otherwise the lowercase full SHA or the configured symbolic ref. Callers
+   that require a commit reject an unresolved symbolic ref.
 3. Otherwise nothing — the historical unpinned behaviour, unchanged.
 
-Resolution is best-effort and never fails a run. `model.offline: true` (or
+The resolver itself is best-effort; callers that require a commit can reject
+an unresolved symbolic ref. `model.offline: true` (or
 `HF_HUB_OFFLINE` / `HF_DATASETS_OFFLINE` / `TRANSFORMERS_OFFLINE`)
 short-circuits before any Hub client is imported: no network attempt is made,
 and the commit-addressed local cache answers instead. All three env vars now
@@ -675,27 +681,25 @@ and never pinned.
 Every Hub metadata lookup is bounded at **10 seconds**. These calls previously
 had no timeout at all, so a firewall that drops packets silently could hang a
 run indefinitely before training started — including on a fully-cached machine
-where the load itself needed no network. On timeout the run continues and the
-provenance record degrades to `unresolved`; it never fails the run.
+where the load itself needed no network. On timeout the resolver checks the
+cache, then returns without a confirmed commit if unavailable. An explicit
+symbolic ref may still fail the caller's commit requirement.
 
 ### The `unsloth` backend
 
-`model.backend: unsloth` is an optional extra, so whether
-`FastLanguageModel.from_pretrained` accepts a `revision` argument is decided at
-runtime by inspecting its signature. A bare `**kwargs` deliberately does *not*
-count — a kwarg that is accepted and then dropped is indistinguishable from one
-that is honoured.
+Unsloth must expose both `revision` and `use_exact_model_name` as named
+keyword parameters for pinned Hub loads. A bare `**kwargs` does not count.
+ForgeLM uses `use_exact_model_name=True` to disable name mapping and checks
+the loaded model's repository and commit metadata against the Hub ID and SHA.
+It aborts on a mismatch or missing metadata rather than claiming a pin the
+loader may have dropped. The same check applies to Unsloth inference.
 
-- Named `revision` parameter present → the pin is applied and recorded exactly
-  as on the transformers backend.
-- Absent **and** `model.revision` is set → the run fails with a `RuntimeError`
-  before any weights load (CLI exit `2`). The message names three remedies:
-  upgrade unsloth, switch to `model.backend: transformers`, or remove
-  `model.revision` to load the default branch knowingly. It fails rather than
-  proceeding because an operator holding a manifest that asserts a pin the run
-  never applied is worse off than one with no pin at all.
-- Absent and no pin set → the load proceeds as before, with a `WARNING` that it
-  is unpinned and that no model revision will be recorded.
+If the installed loader cannot pin, an explicit request fails before loading
+weights (CLI exit `2`); upgrade Unsloth or switch to Transformers. Unsloth also
+rejects a symbolic ref that cannot be resolved to a SHA. When
+`model.revision` is unset, training preserves Unsloth's default repository
+selection, warns that the load is unpinned, and does not record a verified
+base revision. Local checkpoints have no Hub revision.
 
 ### Where the record lands
 
@@ -712,7 +716,7 @@ See [`compliance_summary.md`](compliance_summary.md#annex-iv-bundle-provenance-f
 for the field-by-field meaning of every `resolution_source` and
 `hf_revision_source` value.
 
-**Every pinned load reaches an artefact.** Alongside
+**Training records pinned loads in the Annex IV artefact.** Alongside
 `model_lineage.base_model_revision` — unchanged, and still the base model's
 dedicated block — the manifest carries `model_lineage.component_revisions`, a
 list with one entry per completed pinned load in that process. Six role names
@@ -742,12 +746,8 @@ registers no provenance and no `fit_check` entry ever appears.
 - `forgelm cache-models` has no `--revision` flag, so an air-gapped workflow
   stages the repo's default branch. A pinned run on the disconnected host will
   then miss its snapshot.
-- `export`, `inference` and `merging` are unpinned by design: they load local
-  artefacts this run produced, and a directory has no Hub commit.
 - Merge-source models (`merge.models[]`) cannot be pinned.
-- `forgelm safety-eval` takes no `--config` and has no `--classifier-revision`
-  flag, so its classifier load is unpinned regardless of
-  `evaluation.safety.classifier_revision` and logs an UNPINNED warning naming
-  the repo. Only the training-time safety gate honours that field.
+- Standalone `forgelm safety-eval` has no classifier revision selector.
+  The training-time safety gate honours `evaluation.safety.classifier_revision`.
 - The `fit_check` role is reserved but never emitted — the VRAM probe is pinned
   by `model.revision` yet registers no provenance.

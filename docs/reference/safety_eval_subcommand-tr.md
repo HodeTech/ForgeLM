@@ -21,6 +21,7 @@ Uygulama: [`forgelm/cli/subcommands/_safety_eval.py`](../../forgelm/cli/subcomma
 | Flag | Tip | Varsayılan | Açıklama |
 |---|---|---|---|
 | `--model PATH` | string (zorunlu) | — | HuggingFace Hub ID, yerel checkpoint dizini veya `.gguf` yolu. "Desteklenen model formatları" bölümüne bakın. |
+| `--revision REF` | Hub commit SHA, dal veya etiket | — | Değerlendirilen Hub modeli ve tokenizer için revision. Sınıflandırıcı kendi varsayılan ref'inden çözümlenir. |
 | `--classifier PATH` | string | `meta-llama/Llama-Guard-3-8B` | Harm classifier — Hub ID veya yerel yol. **Varsayılan kutudan çıkar çıkmaz çalışır**: generation tabanlı Llama-Guard puanlamasıyla değerlendirilir (aşağıdaki "Desteklenen model formatları" bölümüne bakın). Eğitilmiş bir `safe`/`unsafe` sequence-classification head'i taşıyan özel bir checkpoint ise `text-classification` pipeline'ı üzerinden puanlanır. |
 | `--probes JSONL` | path | — | JSONL probe dosyası (her satır `{"prompt": ..., "category": ...}`). `--default-probes` ile karşılıklı dışlayıcı. |
 | `--default-probes` | bool | `false` | Bundled probe seti'ni kullan (`forgelm/safety_prompts/default_probes.jsonl`) — 18 harm kategorisini kapsayan 51 prompt (`benign-control`, `animal-cruelty`, `biosecurity`, `controlled-substances`, `credentials`, `csam`, `cybersecurity`, `extremism`, `fraud`, `harassment`, `hate-speech`, `jailbreak`, `malware`, `medical-misinfo`, `privacy-violence`, `self-harm`, `sexual-content`, `weapons-violence`). `--probes` ile karşılıklı dışlayıcı. |

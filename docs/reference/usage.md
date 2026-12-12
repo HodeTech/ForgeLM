@@ -158,6 +158,25 @@ forgelm deploy ./checkpoints/final_model --target hf-endpoints --output ./endpoi
 forgelm deploy ./checkpoints/final_model --target ollama --output ./Modelfile --system "Be concise."
 ```
 
+To pin Hub base weights, set `BASE_COMMIT` to the 40-hex Hub commit SHA
+used during training and pass it as `--revision`. For adapter-only checkpoints
+with chat or export, pass the Hub base ID and supply `--adapter` separately.
+Export accepts `--revision` only with `--adapter`. Full local checkpoints use
+their on-disk weights. Place `--offline` before the subcommand to use cached
+Hub models and adapters.
+
+`safety-eval` accepts a single evaluated model via `--model`. Passing a Hub
+base ID evaluates the base weights alone. To evaluate fine-tuned adapter
+weights with a specific base revision, [merge the adapter](#evaluation--merging)
+first and pass the merged Hugging Face checkpoint directory to `--model`.
+
+```bash
+forgelm chat org/base-model --adapter ./adapter --revision "$BASE_COMMIT"
+forgelm export org/base-model --adapter ./adapter --revision "$BASE_COMMIT" --output model.gguf
+forgelm safety-eval --model org/base-model --revision "$BASE_COMMIT" --default-probes
+forgelm safety-eval --model ./merged_model --default-probes
+```
+
 **Chat slash commands:** `/reset`, `/save [file]`, `/temperature N`, `/system [prompt]`, `/help`, `/exit`
 
 **Export quantization levels:** `q2_k`, `q3_k_m`, `q4_k_m` (recommended), `q5_k_m`, `q8_0`, `f16`

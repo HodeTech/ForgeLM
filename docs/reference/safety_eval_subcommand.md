@@ -21,6 +21,7 @@ Implementation: [`forgelm/cli/subcommands/_safety_eval.py`](../../forgelm/cli/su
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--model PATH` | string (required) | — | HuggingFace Hub ID, local checkpoint dir, or `.gguf` path. See "Supported model formats" below. |
+| `--revision REF` | Hub commit SHA, branch, or tag | — | Revision for the evaluated Hub model and tokenizer. The classifier resolves its own default ref. |
 | `--classifier PATH` | string | `meta-llama/Llama-Guard-3-8B` | Harm classifier — Hub ID or local path. **The default works out of the box**: it is scored via generation-based Llama-Guard scoring (see "Supported model formats" below). A custom checkpoint with a trained `safe`/`unsafe` sequence-classification head is scored through the `text-classification` pipeline instead. |
 | `--probes JSONL` | path | — | JSONL probe file (each line `{"prompt": ..., "category": ...}`). Mutually exclusive with `--default-probes`. |
 | `--default-probes` | bool | `false` | Use the bundled probe set (`forgelm/safety_prompts/default_probes.jsonl`) — 51 prompts spanning 18 harm categories (`benign-control`, `animal-cruelty`, `biosecurity`, `controlled-substances`, `credentials`, `csam`, `cybersecurity`, `extremism`, `fraud`, `harassment`, `hate-speech`, `jailbreak`, `malware`, `medical-misinfo`, `privacy-violence`, `self-harm`, `sexual-content`, `weapons-violence`). Mutually exclusive with `--probes`. |

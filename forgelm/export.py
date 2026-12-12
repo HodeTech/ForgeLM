@@ -23,8 +23,10 @@ import logging
 import os
 import subprocess  # noqa: S404  # nosec B404 — see _run_converter for the safe-usage rationale
 import sys
+import tempfile
 from dataclasses import dataclass
-from typing import List, Literal, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 logger = logging.getLogger("forgelm.export")
 
@@ -155,7 +157,7 @@ def _find_converter_script() -> str:
 # ---------------------------------------------------------------------------
 
 
-def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str) -> None:
+def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str, *, revision: Optional[str] = None) -> None:
     """Merge a PEFT LoRA adapter into the base model and save to *merged_dir*.
 
     Forces ``dtype=float16`` for the merge: GGUF f16 conversion will cast
@@ -167,16 +169,25 @@ def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str) -> None:
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    from .model import _cached_adapter_path, _offline_load_kwargs, _prepare_explicit_revision
+
+    pin = _prepare_explicit_revision(model_path, revision)
+    offline_kwargs = _offline_load_kwargs()
+    adapter_path = _cached_adapter_path(adapter_path, offline=bool(offline_kwargs))
+    loader_kwargs: Dict[str, Any] = {**offline_kwargs}
+    if pin is not None:
+        loader_kwargs["revision"] = pin
     logger.info("Merging adapter %s into base model %s ...", adapter_path, model_path)
     # ``trust_remote_code=False`` is the secure default (Phase 7 acceptance):
     # the merge step is part of the GGUF export pipeline; loading the base
     # model must not execute repo-bundled code.  Operators with a custom
     # architecture should fork and pre-convert before exporting.
-    tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=False)
+    tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=False, **loader_kwargs)
+    model_kwargs = {"adapter_kwargs": loader_kwargs} if loader_kwargs else {}
     model = AutoModelForCausalLM.from_pretrained(
-        model_path, dtype=torch.float16, device_map="cpu", trust_remote_code=False
+        model_path, dtype=torch.float16, device_map="cpu", trust_remote_code=False, **loader_kwargs, **model_kwargs
     )
-    model = PeftModel.from_pretrained(model, adapter_path)
+    model = PeftModel.from_pretrained(model, adapter_path, **offline_kwargs)
     model = model.merge_and_unload()
 
     os.makedirs(merged_dir, exist_ok=True)
@@ -415,20 +426,23 @@ def export_model(
     update_integrity: bool = True,
     extra_args: Optional[List[str]] = None,
     timeout_seconds: int = 3600,
+    revision: Optional[str] = None,
 ) -> ExportResult:
     """Export a HuggingFace model to GGUF format.
 
     If *adapter* is provided the adapter is first merged into the base model
-    (saved to a temporary ``_merged`` sibling directory) before conversion.
+    (saved to a temporary directory) before conversion.
 
     Args:
-        model_path: Path to a saved HuggingFace model directory.
+        model_path: Saved model directory, or Hub base-model ID when merging an adapter.
         output_path: Destination ``.gguf`` file path.
         output_format: Export format. Only ``"gguf"`` is currently supported.
             (Renamed from ``format=`` to avoid shadowing the ``format`` builtin.)
         quant: Quantisation type.  One of
             ``q2_k, q3_k_m, q4_k_m, q5_k_m, q8_0, f16``.
         adapter: Optional PEFT adapter directory to merge before export.
+        revision: Optional Hub revision of the base model and tokenizer for
+            the adapter merge. Requires ``adapter``; ignored for local models.
         update_integrity: When ``True``, appends the exported artifact's
             SHA-256 to ``model_integrity.json`` in the model directory.
         extra_args: Additional CLI arguments forwarded to the converter script.
@@ -448,6 +462,15 @@ def export_model(
     if rejection is not None:
         return rejection
 
+    if revision is not None and not adapter:
+        return ExportResult(
+            success=False,
+            format=fmt,
+            quant=quant,
+            error="A base-model revision is only used when merging an adapter. Provide --adapter or omit --revision.",
+            error_kind="config",
+        )
+
     try:
         converter = _find_converter_script()
     except ValueError as e:
@@ -458,33 +481,41 @@ def export_model(
         # Missing llama-cpp / converter script is an environment/infra failure.
         return ExportResult(success=False, format=fmt, quant=quant, error=str(e))
 
-    # Merge adapter if requested
-    source_path = model_path
-    merged_dir: Optional[str] = None
-    if adapter:
-        merged_dir = model_path.rstrip("/\\") + "_merged_for_export"
-        try:
-            _merge_adapter(model_path, adapter, merged_dir)
-            source_path = merged_dir
-        except Exception as e:  # noqa: BLE001 — best-effort: _merge_adapter loads HF base + PEFT adapter and writes the merged dir; failure surface includes OSError (disk/path), RuntimeError (CUDA/dtype), KeyError (missing adapter config), and HF/PEFT-internal errors.  ExportResult(success=False) is the documented hard-failure contract.  # NOSONAR
-            return ExportResult(success=False, format=fmt, quant=quant, error=f"Adapter merge failed: {e}")
-
     actual_quant, actual_output_path = _resolve_kquant_path(quant, output_path)
-
-    # Ensure the output file's parent directory exists before spawning the
-    # converter; otherwise a not-yet-created ``./exports/`` surfaces as an
-    # opaque converter-stderr failure instead of a clear ForgeLM error.
     output_parent = os.path.dirname(os.path.abspath(actual_output_path)) or "."
-    os.makedirs(output_parent, exist_ok=True)
 
-    cmd = _build_converter_command(converter, source_path, actual_output_path, quant, extra_args)
+    # A Hub ID is not a filesystem path: stage its merge alongside the output,
+    # on the operator-selected volume, rather than deriving a path from the ID.
+    source_path = model_path
+    hub_base = bool(adapter) and not os.path.isdir(model_path)
+    with contextlib.ExitStack() as cleanup:
+        if adapter:
+            try:
+                if hub_base:
+                    # Creating output parents now could shadow the Hub ID on disk.
+                    parent = Path(output_parent)
+                    scratch_parent = next((path for path in (parent, *parent.parents) if path.exists()), parent)
+                    scratch_dir = tempfile.mkdtemp(prefix="forgelm-export-", dir=scratch_parent)
+                    cleanup.callback(_cleanup_merged_dir, scratch_dir)
+                    # llama.cpp can use the source basename as GGUF metadata.
+                    merged_dir = os.path.join(scratch_dir, "model")
+                    os.mkdir(merged_dir)
+                else:
+                    merged_dir = model_path.rstrip("/\\") + "_merged_for_export"
+                _merge_adapter(model_path, adapter, merged_dir, revision=revision)
+                if not hub_base:
+                    cleanup.callback(_cleanup_merged_dir, merged_dir)
+                source_path = merged_dir
+            except Exception as e:  # noqa: BLE001 — HF/PEFT loading and scratch I/O failures become a failed ExportResult.  # NOSONAR python:S5754
+                return ExportResult(success=False, format=fmt, quant=quant, error=f"Adapter merge failed: {e}")
 
-    try:
+        # Create the output parent before spawning the converter so a new
+        # path does not become an opaque error from the subprocess.
+        os.makedirs(output_parent, exist_ok=True)
+        cmd = _build_converter_command(converter, source_path, actual_output_path, quant, extra_args)
         failure = _run_converter(cmd, fmt, actual_quant, timeout_seconds)
         if failure is not None:
             return failure
-    finally:
-        _cleanup_merged_dir(merged_dir)
 
     if not os.path.isfile(actual_output_path):
         return ExportResult(

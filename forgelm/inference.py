@@ -46,6 +46,8 @@ def load_model(
     load_in_8bit: bool = False,
     trust_remote_code: bool = False,
     device_map: Optional[str] = "auto",
+    *,
+    revision: Optional[str] = None,
 ) -> Tuple[Any, Any]:
     """Load a causal LM and tokenizer for inference.
 
@@ -59,13 +61,12 @@ def load_model(
         trust_remote_code: Allow execution of model-bundled code.
         device_map: Passed directly to ``from_pretrained``; ``"auto"`` for
             multi-GPU, ``None`` to skip placement (e.g. CPU-only).
+        revision: Optional Hub revision for the base model and its tokenizer.
+            Does not apply to an adapter or its local tokenizer.
 
     Returns:
         ``(model, tokenizer)`` tuple ready for generation.
     """
-    import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-
     if backend.lower() == "unsloth":
         if load_in_4bit and load_in_8bit:
             logger.warning("Both load_in_4bit and load_in_8bit are set; preferring 4-bit for Unsloth backend.")
@@ -75,16 +76,33 @@ def load_model(
             trust_remote_code,
             load_in_4bit=load_in_4bit,
             load_in_8bit=load_in_8bit,
+            revision=revision,
         )
+
+    from .model import _cached_adapter_path, _offline_load_kwargs, _prepare_explicit_revision
+
+    pin = _prepare_explicit_revision(path, revision)
+    offline_kwargs = _offline_load_kwargs()
+
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     logger.info("Loading model for inference: %s", path)
 
     tokenizer_source = _pick_tokenizer_source(path, adapter)
-    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=trust_remote_code)
+    tokenizer_kwargs: Dict[str, Any] = {**offline_kwargs}
+    if pin is not None and tokenizer_source == path:
+        tokenizer_kwargs["revision"] = pin
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=trust_remote_code, **tokenizer_kwargs)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    model_kwargs: Dict[str, Any] = {"trust_remote_code": trust_remote_code}
+    model_hub_kwargs: Dict[str, Any] = {**offline_kwargs}
+    if pin is not None:
+        model_hub_kwargs["revision"] = pin
+    model_kwargs: Dict[str, Any] = {"trust_remote_code": trust_remote_code, **model_hub_kwargs}
+    if model_hub_kwargs:
+        model_kwargs["adapter_kwargs"] = model_hub_kwargs
     if device_map is not None:
         model_kwargs["device_map"] = device_map
 
@@ -110,7 +128,8 @@ def load_model(
         logger.info("Loading PEFT adapter from %s, merging into base model.", adapter)
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, adapter)
+        adapter_path = _cached_adapter_path(adapter, offline=bool(offline_kwargs))
+        model = PeftModel.from_pretrained(model, adapter_path, **offline_kwargs)
         model = model.merge_and_unload()
         logger.info("Adapter merged and unloaded.")
 
@@ -124,6 +143,7 @@ def _load_unsloth(
     *,
     load_in_4bit: bool = False,
     load_in_8bit: bool = False,
+    revision: Optional[str] = None,
 ) -> Tuple[Any, Any]:
     """Load model via the Unsloth backend for faster inference."""
     # Reject the unsupported adapter combination before the expensive import +
@@ -144,6 +164,11 @@ def _load_unsloth(
             "unsloth backend requires the 'unsloth' extra. Install with: pip install 'forgelm[unsloth]'"
         ) from e
 
+    from .model import _offline_load_kwargs, _prepare_explicit_revision, _unsloth_pin_kwargs, _verify_unsloth_pin
+
+    pin = _prepare_explicit_revision(path, revision)
+    pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
+
     # Default to 4-bit when neither flag is set (Unsloth's primary mode)
     if not load_in_4bit and not load_in_8bit:
         load_in_4bit = True
@@ -154,7 +179,10 @@ def _load_unsloth(
         load_in_4bit=load_in_4bit,
         load_in_8bit=load_in_8bit,
         trust_remote_code=trust_remote_code,
+        **pin_kwargs,
+        **_offline_load_kwargs(),
     )
+    _verify_unsloth_pin(model, path, pin)
     FastLanguageModel.for_inference(model)
 
     return model, tokenizer
