@@ -5,16 +5,11 @@ description: Otomatik geri alma etkinken ölçülmüş eşik ihlali adayın sili
 
 # Otomatik Geri Alma
 
-Kapı ölçülmüş bir eşik ihlalini doğrularsa ve `evaluation.auto_revert` etkinse ForgeLM bu koşunun adayını silmeye çalışır, olayı kaydeder ve 3 koduyla çıkar. Boş yanıtlar kullanılabilir bir güvenlik kararını engellediğinde aday korunur ve eğitim 2 koduyla durur. Puanlanabilen diğer yanıtlar ihlali doğrularsa yapılandırılan geri alma politikası uygulanır.
+Ölçülmüş eşik ihlali yayımı durdurur ve kod 3 üretir. `evaluation.auto_revert` açıksa ForgeLM bu koşumun adayını silmeyi dener. Kullanılabilir karar üretilemeyen benchmark, güvenlik ve judge değerlendirmeleri kod 2 ile durur ve aday korunur.
 
 :::warn
 **Geri alma bu koşunun adayını siler.** ForgeLM aday ağırlıkları koşuma özgü bir staging dizinine yazar. Aday, değerlendirmeden ve varsa gereken insan onayından sonra yayınlanır. Geri alma sırasında önceki yayınlanmış model korunur.
 :::
-
-Baştan ayırmaya değer iki nokta var; çünkü bunlar en sık yaşanan iki sürpriz:
-
-1. **`evaluation.auto_revert: false` iken** ölçülen eşik ihlali kayda geçer, model korunur ve eğitim `0` ile tamamlanabilir.
-2. **Kapı kullanılabilir kanıt elde edemediği için koşuyu durdurursa** model korunur. `2` koduyla sonuçlanan durumlar aşağıda listelenmiştir.
 
 ## Karar akışı
 
@@ -24,7 +19,7 @@ flowchart TD
     Check{Kayıp, benchmark,<br/>güvenlik ve judge kapıları}
     Enabled{auto_revert: true?}
     OK([Onaya veya tamamlamaya ilerle])
-    Kept([Modeli koru ve eşiği kaydet])
+    Kept([Adayı koru<br/>çıkış 3])
     Incomplete([Modeli koru<br/>çıkış 2])
     Revert([Silme işlemini dene<br/>çıkış 3])
     Start --> Check
@@ -51,7 +46,7 @@ Bunlardan herhangi biri kapıyı başarısız kılar. Bu başarısızlığın mo
 
 ForgeLM ağırlıkları korur ve kullanılabilir bir sonuç üretemeyen benchmark veya judge değerlendirmesinde `2` koduyla durur. Örneğin benchmark görevi çalışamazsa, judge hizmeti yanıt vermezse veya geçerli judge skorlarının oranı `min_valid_fraction` değerinin altındaysa bu yol izlenir. Eksik ya da kullanılamaz bir prompt dosyası yapılandırma denetiminde `1` kodu üretir.
 
-Boş model yanıtları güvenlik açısından kullanılabilir bir karara engel olursa eğitim `2` koduyla durur ve ağırlıklar korunur. Sınıflandırıcının yüklenememesi veya kararlarının okunamaması gibi diğer güvenlik değerlendirmesi sorunlarında, eğitim kaydı `safety.evaluation_completed: false` ile devam edebilir. Bağımsız `forgelm safety-eval` kullanılabilir karar üretemediğinde `2` koduyla çıkar.
+Sınıflandırıcı yüklenemezse veya yanıtlar okunabilir bir güvenlik kararı için yetersizse aday korunur ve eğitim kod 2 ile durur. Ayrıntılar güvenlik raporundadır.
 
 Kayıp kapısı ölçüm elde edemezse ForgeLM, `evaluation.loss_gate_completed` denetim olayına `passed: null` ve gerekçe yazar. Bu durum GRPO'da, doğrulama kümesi yoksa veya trainer `eval_loss` bildirmiyorsa görülür.
 
@@ -75,7 +70,7 @@ Olay adı `model.reverted`'dır. Standart zincir alanlarının üzerine tam olar
 
 2. Aday dizinini `shutil.rmtree` ile siler.
 3. Silme başarılıysa veya dizin zaten yoksa `final_model_path` ve `staging_path` alanlarını temizler ve `training.reverted` [webhook bildirimini](#/operations/webhooks) gönderir.
-4. Silme başarısızsa hatayı günlüğe yazar, `model.revert_failed` olayını kaydeder, iki yolu da sonuçta tutar ve `training.failure` bildirimini gönderir. Elle temizlik gerekebilir.
+4. Silme başarısız olursa ForgeLM `model.revert_failed` kaydını yazar, `training.failure` bildirimi gönderir ve kalan dizini `cleanup_path` alanında gösterir.
 5. Her iki durumda da 3 koduyla çıkar.
 
 ## Konfigürasyon
@@ -124,11 +119,9 @@ Otomatik geri alma CI exit kodlarıyla doğal eşleşir:
 
 ```yaml
 # .github/workflows/train.yml
-# configs/run.yaml içinde evaluation.auto_revert: true gerektirir —
-# Varsayılan (false) ile ölçülmüş eşik ihlali başarısız çıkışı zorunlu kılmaz.
-- name: Eğit ve değerlendir
+- name: Train and evaluate
   run: forgelm --config configs/run.yaml
-  # 0: başarı, 2: değerlendirme tamamlanamadı, 3: aday geri alındı
+  # 0: published, 2: evaluation incomplete, 3: measured gate failure
 ```
 
 Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi yakalamış demektir. Bastırmayın; araştırın.
@@ -136,7 +129,7 @@ Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi ya
 ## Sık hatalar
 
 :::warn
-**"Bugün üretime girmek için" otomatik geri almayı kapatmak.** Neredeyse her zaman yanlış karar. Gerçekten göndermeniz gerekiyorsa floor'u tek koşu için açık bir yorumla ve takip issue'sıyla düşürün. Audit log override'ı kaydeder.
+**Silme politikasını onayla karıştırmak.** Otomatik silme kapalıyken de eşik ihlali yayımı durdurur.
 :::
 
 :::warn
@@ -144,7 +137,7 @@ Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi ya
 :::
 
 :::warn
-**Her kapı sorunu için aynı çıkış kodunu beklemek.** Varsayılan `auto_revert: false` ile ölçülmüş bir eşik ihlali kaydedilir ve koşu `0` ile tamamlanabilir. Değerlendirme tamamlanamadığı için eğitim durduğunda çıkış `2` olur. `staging_path` korunan adayı gösterir ve `awaiting_approval` değeri `false` olur.
+**Korunan adayı bulun.** Değerlendirme tamamlanamadığı için kod 2 dönen koşum, önceden kaydedilmiş adayı `staging_path` alanında gösterir. Kod 3'te bu alan yalnızca aday korunduysa bulunur. Kısmi silme kalıntıları `cleanup_path` alanında gösterilir. `awaiting_approval: false`, onay isteği açılmadığını bildirir.
 :::
 
 :::tip

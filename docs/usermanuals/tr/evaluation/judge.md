@@ -65,7 +65,7 @@ ForgeLM raporu `<output_dir>/judge/judge_results.json` dosyasına yazar.
 
 `valid_count` kullanılabilir skorların sayısıdır. Hedef model yanıt üretemezse satıra `score: null` yazılır ve judge o satırı atlar. Üretim sırasında hata oluştuysa satırda ayrıca `generation_failed: true` yer alır. Prompt, yanıt ve açıklama metinleri `include_eval_samples: true` olduğunda saklanır.
 
-Judge çalışamazsa veya geçerli skorların oranı `min_valid_fraction` eşiğinin altındaysa `evaluation_completed: false` olur ve rapora gerekçe yazılır. Eğitim, `auto_revert` ayarından bağımsız olarak `2` koduyla durur ve ağırlıklar korunur. Tamamlanmış bir değerlendirmede `average_score < min_score` ise `auto_revert: true` ayarıyla eğitim `3` koduyla çıkar ve modelin silinmesi denenir. `auto_revert: false` ayarıyla eşik ihlali kayda geçer ve eğitim `0` koduyla tamamlanabilir.
+Judge çalışamazsa veya geçerli skor oranı `min_valid_fraction` altında kalırsa eğitim kod 2 ile durur ve aday korunur. Tamamlanmış değerlendirmede `average_score < min_score` koşulu eğitim kodu 3 üretir. `auto_revert: true` silmeyi dener. Varsayılan `false` adayı yayımlamadan saklar.
 
 ## Judge model seçimi
 

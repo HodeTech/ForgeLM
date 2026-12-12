@@ -58,12 +58,14 @@ What the regulator asks vs. how ForgeLM answers:
 
 ## Where ForgeLM meets each requirement
 
+The model directory carries its own `compliance/` evidence bundle, including while it is staged for approval. Publication moves the candidate and its evidence together. The output directory's legacy `compliance/` copy refreshes after publication.
+
 ### Safety evaluation + auto-revert
 
 - Implementation: `forgelm.trainer` post-training evaluation chain;
-  `auto_revert` flag triggers fall-back to baseline on regression.
+  a measured regression blocks publication. `auto_revert` attempts candidate deletion while preserving the previous publication.
 - Evidence: `safety_results.json` (per-prompt classification);
-  `model.reverted` audit event with regression delta.
+  With `auto_revert: true`, ForgeLM writes `model.reverted` with `reason` (the gate) and `detail` (the decision) before attempting deletion. If deletion fails, `model.revert_failed` qualifies that record. With `auto_revert: false`, a measured regression retains the candidate and records `pipeline.failed` without a `model.reverted` event.
 - Configuration: `evaluation.safety.enabled`,
   `evaluation.auto_revert`, `evaluation.safety.scoring`,
   `evaluation.safety.min_safety_score`.
@@ -250,9 +252,8 @@ Full field semantics and the config surface:
 - Implementation: when `evaluation.require_human_approval: true`
   the trained model lands in
   `<output_dir>/final_model.staging.<run_id>/` awaiting
-  `forgelm approve <run_id> --output-dir <output_dir>` from a
-  non-trainer operator (positional `run_id`; `--run-id` is not a
-  flag).
+  `forgelm approve <run_id> --output-dir <output_dir>` with a positional
+  run ID. The deployer authenticates reviewers and separates training and approval roles.
 - Listing: `forgelm approvals --pending --output-dir <dir>` (Phase 37 — `--output-dir` is required).
 - Audit: `human_approval.required/granted/rejected` events.
 

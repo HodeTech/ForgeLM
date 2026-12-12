@@ -84,9 +84,12 @@ Generation tabanlı puanlama, guard'ın yanıtını metin olarak okur ve verdict
 
 `track_categories: true` olduğunda her güvenlik probe yanıtı bir zarar kategorisi + severity'ye parse edilir ve sayımlar `safety_results.json`'un `category_distribution` / `severity_distribution` alanlarında yüzeye çıkar. `block_categories:` whitelist alanı yoktur — gating ya `max_safety_regression` (binary mode) ya da `severity_thresholds` (severity seviyesini izin verilen unsafe ratio'ya eşleyen dict) ile sürülür.
 
+Eğitimde `evaluation_completed: false` kod 2 üretir. Aday `staging_path` dizininde korunur ve onay isteği açılmaz. Ölçülmüş eşik ihlali kod 3 üretir. Silme politikasını `evaluation.auto_revert` belirler.
+Aynı çıktı dizininde önceki koşumun raporu kalabilir. Geçerli JSON çıktısındaki `safety.report_written` değeri `true` olduğunda bu koşum bir rapor yazmıştır. Kalıcı raporları ayrı tutmak için her koşuma ayrı bir `training.output_dir` verin.
+
 ## Severity eşikleri
 
-`severity_thresholds`, severity-başı unsafe-ratio tavanlarını taşıyan bir `Dict[str, float]`'tır. Auto-revert herhangi bir entry'nin gözlemlenen oranı konfigüre tavanı aştığında ateşlenir. Tipik ayarlar:
+`severity_thresholds`, severity-başı unsafe-ratio tavanlarını taşıyan bir `Dict[str, float]`'tır. Ölçülen oran yapılandırılmış bir tavanı aşarsa yayım durur. Adayın silinmesini `evaluation.auto_revert` belirler. Tipik ayarlar:
 
 | Severity anahtarı | Tipik tavan | Anlamı |
 |---|---|---|
@@ -156,6 +159,8 @@ Ayrıca `benign-control`'ün bir zarar probe'u değil, bir false-positive kontro
 Set bir *seed*'tir — safety skorunu release-gate olarak kullanmadan önce kendi domain-specific probe'larınızla genişletin.
 
 ## Çıktı artifact'ları
+
+Eğitim raporları `run_id` içerir. Paylaşılan dizindeki raporu kullanmadan önce bu değeri güncel eğitim sonucundaki kimlikle karşılaştırın.
 
 ```text
 <output-dir>/

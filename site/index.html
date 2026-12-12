@@ -401,7 +401,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M9 14l2 2 4-4"/></svg>
         </div>
         <h3 data-i18n="home.why.autorevert.title">Auto-revert on regression</h3>
-        <p data-i18n-html="home.why.autorevert.body">When a benchmark drops below the floor, ForgeLM discards the trained artefacts and exits non-zero so CI gates fail loudly.</p>
+        <p data-i18n-html="home.why.autorevert.body">A mean benchmark score below the floor blocks publication and exits with code 3. ForgeLM retains the candidate by default and attempts deletion only when <code>evaluation.auto_revert</code> is enabled.</p>
         <div class="feature-tags">
           <span class="feature-tag">Llama Guard</span>
           <span class="feature-tag">exit codes</span>
@@ -466,7 +466,7 @@
       <div class="feature-card">
         <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></div>
         <h3 data-i18n="home.cap.bench.title">Benchmarking</h3>
-        <p data-i18n-html="home.cap.bench.body">Plug-in <code>lm-evaluation-harness</code> tasks.</p>
+        <p data-i18n-html="home.cap.bench.body">Run <code>lm-evaluation-harness</code> tasks with an optional mean accuracy floor. A measured breach blocks publication.</p>
         <div class="feature-tags">
           <span class="feature-tag">lm-eval-harness</span>
           <span class="feature-tag">judge</span>
@@ -592,7 +592,7 @@
   <span class="key">benchmark</span>:
     <span class="key">enabled</span>: <span class="number">true</span>
     <span class="key">tasks</span>: [<span class="string">"hellaswag"</span>, <span class="string">"arc_easy"</span>, <span class="string">"truthfulqa"</span>]
-    <span class="key">min_score</span>: <span class="number">0.65</span>          <span class="comment"># aggregate floor; with evaluation.auto_revert: true, below this the run exits 3</span>
+    <span class="key">min_score</span>: <span class="number">0.65</span>          <span class="comment"># mean accuracy floor; a measured breach exits 3</span>
   <span class="key">safety</span>:
     <span class="key">enabled</span>: <span class="number">true</span>
     <span class="key">classifier</span>: <span class="string">"meta-llama/Llama-Guard-3-8B"</span>

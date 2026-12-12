@@ -269,7 +269,7 @@ print(f"GPU Hours: {data.get('resource_usage', {}).get('gpu_hours')}")
 1. **Always validate first**: Use `--dry-run` in a lightweight job before GPU training
 2. **Pin your config in git**: Training configs are code — version control them
 3. **Use `--output-format json`**: Machine-readable output for pipeline decisions
-4. **Set `auto_revert: true`**: Prevent deploying degraded models
+4. **Set a candidate retention policy.** A measured breach blocks deployment. Enable `auto_revert` when the candidate should be deleted.
 5. **Use `--offline` for air-gapped**: Ensure models/datasets are pre-cached
 6. **Use `--resume`**: Long training jobs on preemptible instances should auto-resume
 7. **Check exit codes**: Different codes mean different things — handle them

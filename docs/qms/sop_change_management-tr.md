@@ -56,7 +56,7 @@ kriterlerine yapılan değişiklikleri yönetme prosedürünü tanımla.
 ### 3.5 Geri Alma
 
 Yeni model daha kötüyse:
-- ForgeLM `auto_revert` eğitim sırasında otomatik geri alma yapar
+- Ölçülmüş eşik ihlali yayımı durdurur. `auto_revert` adayı silmeyi dener ve önceki yayımı korur.
 - Dağıtım sonrası geri alma için:
   1. Önceki model sürümünü yeniden dağıt
   2. Geri almayı olay log'una dokümante et
@@ -109,9 +109,8 @@ CAB'sıdır:
    biri onu silene kadar (`forgelm purge --check-policy`, onu
    `retention.staging_ttl_days`'ten eski olduğunda raporlar).
 
-Bu, operatöre SOC 2 CC8.1 kanıtı verir: onay kapısı etkinleştirildiğinde her
-model promotion kaydedilen onaylayıcı kimliğine atfedilir ve forensic olarak kayıtlıdır. Eğitici ile onaylayıcıyı
-ayırmak dağıtımı yapanın kontrolüdür: ForgeLM iki kimliği karşılaştırmaz.
+Onay kapısı etkinse, `human_approval.granted` kararı veren operatörü kaydeder.
+Dağıtıcı, onaylayıcının kimliğini doğrular ve eğitim ile onay rollerini ayırır.
 
 ### 4.2 Yapılandırma drift tespiti
 

@@ -93,7 +93,10 @@
         "evaluation_incomplete",
         "safety_evaluation_completed",
         "safety_empty_response_count",
-        "safety_report_written"
+        "safety_report_written",
+        "audit_error",
+        "cleanup_path",
+        "published"
       ],
       "kind": "dataclass"
     },

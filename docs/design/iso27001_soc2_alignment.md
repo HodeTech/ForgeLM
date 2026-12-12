@@ -152,7 +152,7 @@ Each row classifies coverage as one of:
 |---|---|---|---|---|
 | A.5.1 Policies | FL-helps | Audit event vocabulary in `audit_event_catalog.md` documents what's logged | Ratify ISMS policy referencing ForgeLM audit log as authoritative source | ForgeLM does not enforce policy; only logs evidence |
 | A.5.2 Roles & responsibilities | FL-helps | `FORGELM_OPERATOR` + `roles_responsibilities.md` QMS template | Appoint AI Officer / ML Lead / Data Steward / DPO with named owners | Org-chart specifics deployer-side |
-| A.5.3 Segregation of duties | FL-helps | `human_approval.required` / `granted` / `rejected` events; `forgelm approve` requires ≠ trainer operator-id | Enforce CI-runner identity ≠ deployment-approver identity at IdP layer | ForgeLM records the IDs; doesn't enforce IdP-level separation |
+| A.5.3 Segregation of duties | FL-helps | `human_approval.required` / `granted` / `rejected` record the identities supplied at each stage | Enforce CI-runner identity ≠ deployment-approver identity at IdP layer | The deployer authenticates and separates the roles |
 | A.5.4 Management responsibilities | FL-helps | `forgelm doctor` env summary; `compliance_report.json`; `training_manifest.yaml` | Monthly review of audit-log + safety-eval outcomes; document escalation | Management process deployer-side |
 | A.5.5 Contact with authorities | OOS | — | Establish regulator contact for serious-incident reporting (EU AI Act Art. 73) | ForgeLM cannot interface with regulators |
 | A.5.6 Contact with special interest groups | OOS | — | ML safety / red-team community engagement | Out of scope |
@@ -230,7 +230,7 @@ ForgeLM contributes nothing here.
 | Control | Coverage | ForgeLM evidence | Deployer action |
 |---|---|---|---|
 | A.8.1 User endpoint devices | FL-helps | `forgelm doctor` — Python / CUDA / GPU / extras / HF auth / disk / `FORGELM_OPERATOR` checks | Endpoint hardening (disk encryption, MDM) |
-| A.8.2 Privileged access rights | FL-helps | Operator attribution on every audit entry; approval gate requires explicit non-trainer operator | RBAC at IdP layer |
+| A.8.2 Privileged access rights | FL-helps | Operator attribution on every audit entry, including approval and rejection | RBAC at IdP layer |
 | A.8.3 Information access restriction | FL | Salted identifier hashing in audit events; `forgelm reverse-pii` exposes Article 15 access path; `data_audit_report.json` PII registry | Subject access request workflow |
 | A.8.4 Access to source code | FL-helps | `model.trust_remote_code` defaults `False`. **`model.revision` pins the base-model repo, which is what bounds the repo-bundled code `trust_remote_code: true` would execute** — a run with `trust_remote_code: true` and no `model.revision` executes whatever code the upstream default branch carries at load time. `_fingerprint_hf_revision` is evidence about the **dataset** repo only and says nothing about executable code. The judge and GRPO reward-model loads are pinned by their `*_revision` fields; the classifier load is not.  All three run with `trust_remote_code=False` | VCS access control; require `model.revision` wherever `trust_remote_code: true` is approved |
 | A.8.5 Secure authentication | FL-helps | `safe_post` rejects auth headers on non-HTTPS; webhook secret discipline | MFA + token rotation |
@@ -290,7 +290,7 @@ categories are scoped per-engagement.
 | CC      | Title                                  | ForgeLM evidence                                                 | Deployer gap |
 |---------|----------------------------------------|------------------------------------------------------------------|--------------|
 | CC1.1   | Demonstrates commitment to integrity   | `roles_responsibilities.md` QMS template; AI-Officer role definition | Sign tone-at-the-top doc |
-| CC1.2   | Independence of governance             | Approval gate operator ≠ trainer                                 | Reporting structure |
+| CC1.2   | Independence of governance             | Approval gate records operator attribution                                 | Reporting structure |
 | CC1.3   | Establishes structures, reporting lines| `roles_responsibilities.md` AI Officer / ML Lead / DPO / Compliance Officer | Adopt |
 | CC1.4   | Demonstrates commitment to competence  | Annual EU AI Act / GDPR training (deployer policy)               | Curriculum + record |
 | CC1.5   | Enforces accountability                | `FORGELM_OPERATOR` attribution + audit chain                     | IdP integration |
@@ -542,8 +542,8 @@ Outline (~180 lines):
    on `output_dir`; `chown` on audit logs.
 4. CI runner identity — best practice: GitHub Actions OIDC token →
    `FORGELM_OPERATOR=ci/<workflow>/<run_id>`.
-5. Approval gate identity separation — trainer ≠ approver enforced
-   by `forgelm approve` (audits operator id at approve time).
+5. The deployer's identity provider separates trainer and reviewer roles.
+   `forgelm approve` records the operator identity used for the decision.
 6. Identity migration when staff change — old `FORGELM_OPERATOR` IDs
    remain in the audit history immutably; new identity for new runs.
 

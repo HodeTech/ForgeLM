@@ -211,7 +211,7 @@
       <div class="feature-card">
         <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></div>
         <h3 data-i18n="features.eval.bench.title">Benchmark integration</h3>
-        <p data-i18n-html="features.eval.bench.body">Plug-in <code>lm-evaluation-harness</code> tasks. Per-task floor thresholds.</p>
+        <p data-i18n-html="features.eval.bench.body">Run <code>lm-evaluation-harness</code> tasks and check their mean accuracy against a configured floor.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
@@ -226,7 +226,7 @@
       <div class="feature-card">
         <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></div>
         <h3 data-i18n="features.eval.revert.title">Auto-revert</h3>
-        <p data-i18n-html="features.eval.revert.body">With <code>evaluation.auto_revert: true</code>, a measured loss, benchmark, safety, or judge threshold failure exits with code 3. ForgeLM records the incident and attempts to delete the saved model directory. Incomplete benchmark and judge evaluations keep the weights and exit with code 2.</p>
+        <p data-i18n-html="features.eval.revert.body">A measured gate breach blocks publication and exits with code 3. <code>evaluation.auto_revert: true</code> attempts candidate deletion. An incomplete benchmark, safety, or judge evaluation exits with code 2 and keeps the candidate.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>

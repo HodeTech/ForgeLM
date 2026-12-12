@@ -371,7 +371,7 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/trainer.py": _DeferredSplit(
-        budget=1624,
+        budget=1637,
         deferred_at_loc=1432,
         reason=(
             "ForgeTrainer god-object: TRL kwarg fold-in + OOM/DeepSpeed runtime + "
@@ -379,6 +379,8 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
             "candidates: _kwargs, _runtime, _finalize, _artifacts (F-PR29-A1-05)."
         ),
         budget_history=(
+            "2026-12-12 (1624 -> 1637, +13): Keep candidate paths on audit errors, retract uncertain "
+            "revert records, and skip pre-training DeepSpeed evaluation.",
             "2026-12-12 (1588 -> 1624, +36): Coordinate collective candidate saving and route "
             "gate decisions, report writes, and publication through rank zero.",
             "2026-12-12 (1587 -> 1588, +1): Carry the safety report write status into TrainResult.",
@@ -451,9 +453,13 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/cli/_pipeline.py": _DeferredSplit(
-        budget=1362,
+        budget=1417,
         deferred_at_loc=1332,
         budget_history=(
+            "2026-12-12 (1379 -> 1417, +38): Keep published stage lineage and bound Annex IV evidence "
+            "separate from staging, evaluation, and audit outcomes.",
+            "2026-12-12 (1362 -> 1379, +17): Preserve published lineage on a failed filtered "
+            "rerun and expose retained candidates and audit failures on the stage.",
             "2026-12-12 (1347 -> 1362, +15): Validate filtered chaining against completed "
             "stage state and emit structured preflight and dry-run results.",
             "2026-12-12 (1332 -> 1347, +15): Validate prompt files for selected stages before "

@@ -59,7 +59,7 @@ Sample JSON envelope (per-summary fields built by `_summarise_pending`):
       "requested_at": "2026-04-30T11:33:10+00:00",
       "age_seconds": 11340,
       "metrics": {"safety_score": 0.97, "judge_score": 8.4},
-      "config_hash": null,
+      "config_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "reason": "require_human_approval=true"
     }
   ],
@@ -68,9 +68,9 @@ Sample JSON envelope (per-summary fields built by `_summarise_pending`):
 ```
 
 Field notes:
-- `age_seconds` is an integer (clock skew defends — never negative; the text renderer formats it as `3h` / `1d` for the table).
+- `age_seconds` is a number of seconds and can be fractional. It is `null` for an absent or unparseable timestamp and can be negative for a future timestamp. The text table formats the age for display.
 - `staging_exists` is the boolean equivalent of the text `STAGING present|missing` cell.
-- `config_hash` is read forward-compatibly off the `human_approval.required` event payload (with a `config_fingerprint` legacy-key fallback). **Current trainer emission does not yet populate either field**, so the renderer surfaces `null` in the `--json` output and an empty cell in the text table; the read path is wired so a future emitter can light it up without a doc change.
+- `config_hash` is written by the trainer in `human_approval.required`. Older events may carry `config_fingerprint`. If neither field is present, the value is `null`.
 
 ## What `--show RUN_ID` does
 
@@ -148,18 +148,25 @@ Codes 3 (`EXIT_EVAL_FAILURE`) and 4 (`EXIT_AWAITING_APPROVAL`) are not part of t
 
 ## CI usage pattern
 
-The JSON envelope is the supported CI surface:
+In a protected deployment job, use the reviewed `RUN_ID` and that run's isolated `OUTPUT_DIR`. `approve` refuses an existing publication directory. Archive an earlier publication through your deployment change-control process when needed.
 
 ```bash
-# Block the deploy job until every staged model has a decision.
-pending=$(forgelm approvals --pending --output-dir ./outputs --output-format json | jq '.count')
-if [ "$pending" -gt 0 ]; then
-    echo "::warning::$pending approval(s) still pending"
-    exit 1
-fi
+set -euo pipefail
+: "${RUN_ID:?Set RUN_ID to the reviewed training run}"
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the isolated run directory}"
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
+pending=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json)
+staging_path=$(jq -er --arg run_id "$RUN_ID" \
+  'select(.success == true) | [.pending[] | select(.run_id == $run_id and .staging_exists == true)]
+   | select(length == 1) | .[0].staging_path | strings | select(length > 0)' <<< "$pending")
+forgelm verify-integrity "$staging_path"
+approval=$(forgelm approve "$RUN_ID" --output-dir "$OUTPUT_DIR" --output-format json)
+model_path=$(jq -er --arg run_id "$RUN_ID" \
+  'select(.success == true and .run_id == $run_id) | .final_model_path | strings | select(length > 0)' <<< "$approval")
+forgelm verify-integrity "$model_path"
 ```
 
-Operators wiring a richer policy (e.g. "block deploy if any pending decision is older than N hours") parse the `age_seconds` field — e.g. `jq '[.pending[] | select(.age_seconds > 86400)] | length'` for "anything older than a day". Treat the text output as advisory only — the JSON envelope is the stable contract.
+Operators wiring a richer policy (e.g. "block deploy if any pending decision is older than N hours") parse the `age_seconds` field — e.g. `jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length'` for "anything older than a day". Treat the text output as advisory only — the JSON envelope is the stable contract.
 
 ## See also
 

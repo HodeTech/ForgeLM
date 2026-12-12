@@ -11,28 +11,18 @@ ForgeLM integrates with [lm-evaluation-harness](https://github.com/EleutherAI/lm
 
 ```yaml
 evaluation:
-  auto_revert: true                      # REQUIRED for the exit-3 behaviour below;
-                                         # the schema default is false
+  auto_revert: true                      # attempt to delete a failed candidate
   benchmark:
     enabled: true
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
+    tasks: ["hellaswag", "arc_easy"]
     min_score: 0.55                      # average accuracy floor across all tasks
     num_fewshot: 0                       # zero-shot eval
     batch_size: "8"
-    output_dir: "./checkpoints/run/artifacts/"
 ```
 
-After training, ForgeLM runs the listed tasks, computes the mean score, and:
-- Mean score meets or exceeds `min_score` → run succeeds (exit 0)
-- Mean score falls below `min_score` → the benchmark gate fails. What happens next depends on `evaluation.auto_revert`:
-  - `auto_revert: true` → the trained artefacts are **deleted** and the run exits `3` (`EXIT_EVAL_FAILURE`).
-  - `auto_revert: false` (**the shipped default**) → the failure is recorded in the audit log and the JSON `benchmark` block, but the model is still promoted, the pipeline continues to the safety and judge stages, and the run exits `0`.
+ForgeLM compares the mean across tasks to `min_score`. A score below the floor stops training with exit 3. `auto_revert: true` attempts candidate deletion. The default `false` retains the unpublished candidate. Passing the benchmark lets later evaluations run.
 
-:::warn
-**A benchmark regression does not fail your build on the shipped defaults.** `EvaluationConfig.auto_revert` defaults to `False`, so `forgelm --config run.yaml` exits `0` even when the mean score falls below `min_score` — and the regressed model is promoted. If you are wiring this gate into CI, set `evaluation.auto_revert: true` (as the example above does), or branch on `passed` in the JSON envelope rather than on `$?`. Note that "revert" means deletion, not rollback — see [Auto-Revert](#/evaluation/auto-revert).
-:::
-
-If benchmarking cannot produce usable evidence, the run exits `2` and keeps any weights saved during training. Read `evaluation_completed: false` and `failure_reason` in `benchmark_results.json`. `--benchmark-only` also exits `2` on this outcome.
+When a floor is set, missing task results or accuracy metrics exit 2. Invalid scores and evaluation execution failures exit 2 with either threshold setting. Training retains an already saved candidate. The report records `evaluation_completed` and `failure_reason` if ForgeLM can save it.
 
 ## Supported tasks
 
@@ -57,11 +47,11 @@ For Turkish projects, ForgeLM ships templates for `mmlu_tr` and `belebele_tr` ad
 ```yaml
 evaluation:
   benchmark:
-    tasks: ["hellaswag", "mmlu", "truthfulqa"]
+    tasks: ["hellaswag", "arc_easy"]
     min_score: 0.50                      # average accuracy floor (0.0–1.0)
 ```
 
-When `min_score` is `null` (the default), benchmarks are run and results are recorded, but the score never blocks promotion. A value of `0.0` is equivalent to no floor.
+With `min_score: null` (the default), benchmark scores do not block promotion. If some tasks return results, missing tasks or accuracy metrics do not block it either. A floor of `0.0` still requires a result and a valid accuracy metric for every requested task. If either is missing, the evaluation is incomplete and exits 2. A benchmark with no task results at all also exits 2.
 
 :::tip
 Set `min_score` slightly below your pre-training average baseline. Goal: catch *regressions*, not require improvement on every task. A model that gains 5% on the target task while losing 2% on hellaswag is usually fine; one whose average drops 15% is broken.
@@ -75,45 +65,56 @@ To know what floor to set, you need a pre-training baseline. Use the `--benchmar
 # baseline.yaml
 model:
   name_or_path: "Qwen/Qwen2.5-7B-Instruct"
+lora: {}
+training:
+  output_dir: "checkpoints/run"
+data:
+  dataset_name_or_path: "data/train.jsonl"
 evaluation:
   benchmark:
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
+    tasks: ["hellaswag", "arc_easy"]
+    min_score: null
     output_dir: "baselines/qwen-2.5-7b/"
 ```
 
 ```shell
-$ forgelm --config baseline.yaml --benchmark-only "Qwen/Qwen2.5-7B-Instruct"
-{"hellaswag": 0.61, "arc_easy": 0.75, "truthfulqa": 0.49, "mmlu": 0.52}
+forgelm --config baseline.yaml --benchmark-only Qwen/Qwen2.5-7B-Instruct --output-format json
 ```
 
-Results land at `baselines/qwen-2.5-7b/benchmark_results.json` — `output_dir` names the directory; the filename is always `benchmark_results.json`.
-
-A reasonable floor is the baseline average minus 0.03 (3% slack for stochastic variation):
-
-```yaml
-evaluation:
-  benchmark:
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
-    min_score: 0.56                    # baseline average ~0.59 - 0.03
+```json
+{
+  "success": true,
+  "model_path": "Qwen/Qwen2.5-7B-Instruct",
+  "benchmark": {
+    "scores": {"hellaswag": 0.61, "arc_easy": 0.75},
+    "average": 0.68,
+    "passed": true,
+    "evaluation_completed": true
+  }
+}
 ```
+
+With `min_score: null`, tasks without an accuracy metric are omitted from the reported mean. Invalid scores and benchmark execution failures still exit 2. Use your measured mean to choose `evaluation.benchmark.min_score` for training.
 
 ## Output artifacts
 
-After eval, ForgeLM writes:
+ForgeLM attempts to write the following report. If the write fails, ForgeLM logs a warning and continues without a current report. An earlier report can remain in a shared directory. Check the log for the write warning or use a separate output directory for each run.
 
 ```text
-checkpoints/run/artifacts/
+checkpoints/run/benchmark/
 └── benchmark_results.json             ← per-task scores + overall pass/fail
 ```
+
+`evaluation.benchmark.output_dir` sets the report directory in both modes. Training defaults to `<training.output_dir>/benchmark/`. `--benchmark-only` defaults to `benchmark/` under the parent of its model argument. This example writes `baselines/qwen-2.5-7b/benchmark_results.json`.
 
 `benchmark_results.json` structure:
 
 ```json
 {
-  "tasks": ["hellaswag", "truthfulqa"],
+  "tasks": ["hellaswag", "arc_easy"],
   "scores": {
     "hellaswag": 0.617,
-    "truthfulqa": 0.42
+    "arc_easy": 0.42
   },
   "average_score": 0.5185,
   "passed": false,
@@ -132,11 +133,11 @@ CI pipelines parse `passed` (bool) and `average_score` (the single `min_score` f
 |---|---|---|---|
 | `enabled` | bool | `false` | Master switch. |
 | `tasks` | list | `[]` | Task names from lm-eval-harness. |
-| `min_score` | float | `null` | Minimum average accuracy floor (0.0–1.0). Auto-revert triggers when mean score falls below this. |
+| `min_score` | float | `null` | Mean accuracy floor (0.0–1.0). A measured shortfall blocks publication. |
 | `num_fewshot` | int | `null` | Few-shot example count. `null` uses each task's documented default. |
 | `batch_size` | string | `"auto"` | Eval batch size: `"auto"` or an integer string. |
 | `limit` | int | `null` | Cap rows per task — for fast smoke tests. |
-| `output_dir` | string | `null` | Where to save benchmark results JSON. Defaults to the training `output_dir`. |
+| `output_dir` | string | `null` | Where to save benchmark results JSON. Training defaults to `<training.output_dir>/benchmark/`. `--benchmark-only` defaults to `benchmark/` under the model path's parent directory. |
 
 ## Common pitfalls
 

@@ -13,8 +13,8 @@ ForgeLM, CI/CD hattının bir adımı olarak temiz şekilde yerleşmek üzere ta
 |---|---|---|
 | `0` | Başarı | Artifact'ları terfi ettir |
 | `1` | Konfigürasyon hatası | Hızlıca başarısız ol; YAML'ı düzelt, sonra dene |
-| `2` | Eğitim hatası | Hızlıca başarısız ol; kilitlenmeyi / OOM / işlenmeyen istisnayı araştır |
-| `3` | Değerlendirme kapısı başarısız — `auto_revert: true` ile artefaktlar silindi | Başarısız olarak işaretle; gerilemeyi araştır |
+| `2` | Çalışma zamanı hatası veya kullanılabilir değerlendirme kanıtı yok | Günlüğü ve değerlendirme raporunu incele |
+| `3` | Ölçülmüş eşik ihlali yayımı durdurdu | İhlali incele. Silme sonucunu `reverted` alanından oku |
 | `4` | İnsan onayı bekliyor | Hattı askıya al; reviewer'ı tetikle |
 | `5` | Sihirbaz iptal edildi — config üretilmedi | Hata değil; terfi ettirilecek bir şey yok |
 | `6` | Bütünlük hatası — bir artefakt okundu ve hash karşılaştırması uyuşmadı | Yüksek sesle başarısız ol; artefakt sahibini çağır. Körlemesine terfi ettirme veya yeniden deneme |
@@ -46,7 +46,9 @@ jobs:
         with: { python-version: "3.11" }
       - run: pip install 'forgelm[ingestion]'
       - name: Veri denetimi
-        run: forgelm audit data/train.jsonl --output-format json | jq -e '.verdict != "errors" and .pii_summary.severity != "high"'
+        run: |
+          forgelm audit data/train.jsonl --output-format json > audit.json
+          jq -e '.success == true and (.pii_severity.by_tier | .critical == 0 and .high == 0)' audit.json
 
   train:
     needs: audit
@@ -72,6 +74,14 @@ Artifact upload'taki `if: always()` önemli — başarısızlıkta bile audit lo
 
 ## GitLab CI
 
+`FORGELM_AUDIT_SECRET` değerini hem `train` hem `deploy` işine erişilebilir tek bir maskeli GitLab CI/CD değişkeni olarak tanımlayın. Eğitim bu değerle denetim günlüğünü imzalar. Dağıtım, `verify-audit --require-hmac` ve onay için aynı değeri kullanır.
+
+Pipeline'ın başarılı sayılması için manuel `deploy` işi tamamlanıp başarılı olmalıdır. Sonraki bir adım başarısız olsa bile bu iş güncellenen çalışma dizinini yükler. Böylece model dosyaları ve onay kaydı saklanır.
+
+Aynı kalıcı dizini iki runner'da da aynı mutlak yola bağlayın ve `FORGELM_RUN_ROOT` değerini bu yol olarak ayarlayın. `configs/run.yaml` dosyasında `training.output_dir: checkpoints/run`, varsayılan `final_model_dir: final_model` ve yerel eğitim girdileri için mutlak yollar kullanın. Her eğitim işi paylaşılan dizinde ayrı bir çalışma alanı kullanır.
+
+Dağıtım yeniden denendiğinde paylaşılan dizindeki imzalı denetim günlüğü okunur. Kaydedilmiş onay tekrar kullanılır ve yayımlanan model doğrulanır. Hâlâ bekleyen bir çalışma normal onay akışından geçer. Yeniden deneme süresi boyunca paylaşılan çalışma alanını saklayın. İş artefaktlarını inceleme için anlık kopya olarak kullanın.
+
 ```yaml
 # .gitlab-ci.yml
 stages:
@@ -82,36 +92,111 @@ stages:
 audit:
   stage: audit
   image: python:3.11
-  script:
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends jq
     - pip install 'forgelm[ingestion]'
+  script:
     - forgelm audit data/train.jsonl --output-format json > audit.json
-    - jq -e '.verdict != "errors" and .pii_summary.severity != "high"' audit.json
+    - jq -e '.success == true and (.pii_severity.by_tier | .critical == 0 and .high == 0)' audit.json
 
 train:
   stage: train
   tags: [gpu]
   script:
-    - pip install forgelm
-    - forgelm --config configs/run.yaml --dry-run
-    - forgelm --config configs/run.yaml --fit-check
-    - forgelm --config configs/run.yaml
+    - |
+      set -e
+      : "${FORGELM_AUDIT_SECRET:?Set FORGELM_AUDIT_SECRET in GitLab CI/CD variables}"
+      : "${FORGELM_RUN_ROOT:?Mount the shared ForgeLM run directory}"
+      pip install forgelm
+      workspace="$FORGELM_RUN_ROOT/$CI_PROJECT_ID/$CI_PIPELINE_ID/$CI_JOB_ID"
+      mkdir -p "$workspace"
+      printf '%s\n' "$CI_JOB_ID" > training-job-id.txt
+      cd "$workspace"
+      forgelm --config "$CI_PROJECT_DIR/configs/run.yaml" --dry-run
+      forgelm --config "$CI_PROJECT_DIR/configs/run.yaml" --fit-check
+      forgelm --config "$CI_PROJECT_DIR/configs/run.yaml" --output-format json > "$CI_PROJECT_DIR/training-result.json"
+  allow_failure:
+    exit_codes: [4]
+  after_script:
+    - |
+      source_run="$FORGELM_RUN_ROOT/$CI_PROJECT_ID/$CI_PIPELINE_ID/$CI_JOB_ID/checkpoints/run"
+      if [ -d "$source_run" ]; then
+        mkdir -p training-evidence
+        cp -a "$source_run" training-evidence/run
+      fi
   artifacts:
     paths:
-      - checkpoints/run/
+      - training-job-id.txt
+      - training-result.json
+      - training-evidence/run/
     when: always
 
 deploy:
   stage: deploy
+  image: python:3.11
   tags: [gpu]
   needs: [train]
+  when: manual
+  allow_failure: false
+  resource_group: "forgelm-$CI_PIPELINE_ID"
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends jq
+    - pip install forgelm
   script:
-    # Verify the audit chain before promoting (catches truncate / HMAC tamper).
-    - forgelm verify-audit checkpoints/run/audit_log.jsonl --require-hmac
-    # If `evaluation.require_human_approval` is on, the trainer exits 4 — promote here:
-    #   forgelm approve <run_id> --output-dir checkpoints/run --comment "approved-by-CI"
-    # Otherwise, ship `final_model/` with your existing deployment tooling.
-    - ./scripts/promote-to-prod.sh checkpoints/run/final_model
-  when: manual                          # gate manual promotion to prod
+    - |
+      set -e
+      : "${FORGELM_RUN_ROOT:?Mount the shared ForgeLM run directory}"
+      train_job_id=$(cat training-job-id.txt)
+      case "$train_job_id" in
+        ''|*[!0-9]*) exit 1 ;;
+      esac
+      run_dir="$FORGELM_RUN_ROOT/$CI_PROJECT_ID/$CI_PIPELINE_ID/$train_job_id/checkpoints/run"
+      model_path="$run_dir/final_model"
+      forgelm verify-audit "$run_dir/audit_log.jsonl" --require-hmac
+      jq -e '.success == true' training-result.json > /dev/null
+      if jq -e '.awaiting_approval == true' training-result.json > /dev/null; then
+        run_id=$(jq -er '.run_id | strings | select(length > 0)' training-result.json)
+        decision=$(forgelm approvals --show "$run_id" --output-dir "$run_dir" --output-format json)
+        status=$(printf '%s\n' "$decision" | jq -er --arg run_id "$run_id" \
+          'select(.success == true and .run_id == $run_id and .corrupted != true) | .status')
+        case "$status" in
+          granted) ;;
+          pending)
+            pending=$(forgelm approvals --pending --output-dir "$run_dir" --output-format json)
+            staging_path=$(printf '%s\n' "$pending" | jq -er --arg run_id "$run_id" \
+              'select(.success == true) | [.pending[] | select(.run_id == $run_id and .staging_exists == true)]
+               | select(length == 1) | .[0].staging_path | strings | select(length > 0)')
+            test "$staging_path" = "$model_path.staging.$run_id"
+            forgelm verify-integrity "$staging_path"
+            approval=$(forgelm approve "$run_id" --output-dir "$run_dir" --output-format json)
+            printf '%s\n' "$approval" | jq -e --arg run_id "$run_id" --arg path "$model_path" \
+              '.success == true and .run_id == $run_id and .final_model_path == $path' > /dev/null
+            ;;
+          *) exit 1 ;;
+        esac
+      else
+        jq -e --arg path "$model_path" \
+          '.awaiting_approval == false and .final_model_path == $path' training-result.json > /dev/null
+      fi
+      forgelm verify-integrity "$model_path"
+      ./scripts/promote-to-prod.sh "$model_path"
+  after_script:
+    - |
+      train_job_id=$(cat training-job-id.txt)
+      case "$train_job_id" in
+        ''|*[!0-9]*) exit 1 ;;
+      esac
+      source_run="$FORGELM_RUN_ROOT/$CI_PROJECT_ID/$CI_PIPELINE_ID/$train_job_id/checkpoints/run"
+      if [ -d "$source_run" ]; then
+        mkdir -p deploy-evidence
+        cp -a "$source_run" deploy-evidence/run
+      fi
+  artifacts:
+    when: always
+    paths:
+      - deploy-evidence/run/
 ```
 
 ## Jenkins
@@ -122,7 +207,10 @@ pipeline {
   stages {
     stage('Audit') {
       steps {
-        sh '''forgelm audit data/train.jsonl --output-format json | jq -e '.verdict != "errors" and .pii_summary.severity != "high"' '''
+        sh '''set -e
+forgelm audit data/train.jsonl --output-format json > audit.json
+jq -e '.success == true and (.pii_severity.by_tier | .critical == 0 and .high == 0)' audit.json
+'''
       }
     }
     stage('Train') {

@@ -59,7 +59,7 @@ fg-def456abc789   1d    2026-04-29T14:12:55+00:00  present
       "requested_at": "2026-04-30T11:33:10+00:00",
       "age_seconds": 11340,
       "metrics": {"safety_score": 0.97, "judge_score": 8.4},
-      "config_hash": null,
+      "config_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "reason": "require_human_approval=true"
     }
   ],
@@ -68,9 +68,9 @@ fg-def456abc789   1d    2026-04-29T14:12:55+00:00  present
 ```
 
 Alan notları:
-- `age_seconds` integer (clock skew güvencesi — hiç negatif olmaz; text renderer bunu tabloda `3h` / `1d` olarak biçimlendirir).
+- `age_seconds`, kesirli olabilen bir saniye değeridir. Geçersiz veya eksik zaman damgasında `null`, gelecekteki zaman damgasında negatif olabilir. Metin tablosu okunabilir bir yaş gösterir.
 - `staging_exists`, text `STAGING present|missing` hücresinin boolean karşılığı.
-- `config_hash`, `human_approval.required` event payload'ından forward-compatibly okunur (legacy `config_fingerprint` anahtarına fallback ile). **Mevcut trainer emisyonu henüz iki alanı da doldurmuyor**, bu yüzden renderer `--json` çıktısında `null`, text tablosunda boş hücre gösterir; read path bağlı, ileride bir emitter doc değişikliği olmadan alanı aydınlatabilir.
+- `config_hash`, normal eğitimde `human_approval.required` olayına yazılan yapılandırma özetidir. Eski olaylarda `config_fingerprint` okunur. İki alan da yoksa değer `null` olur.
 
 ## `--show RUN_ID` ne yapar
 
@@ -148,18 +148,25 @@ Kod 3 (`EXIT_EVAL_FAILURE`) ve 4 (`EXIT_AWAITING_APPROVAL`) bu subcommand'ın y�
 
 ## CI kullanım deseni
 
-JSON zarfı desteklenen CI yüzeyidir:
+Korunan dağıtım işinde yalnızca incelenen `RUN_ID` değerini ve bu koşuma ayrılmış `OUTPUT_DIR` dizinini kullanın. `approve` var olan bir yayım dizinini değiştirmeyi reddeder. Önceki yayımı taşımaya karar verirseniz bunu kendi değişiklik kontrolünüzle yapın.
 
 ```bash
-# Her staged model bir karara sahip olana kadar deploy job'ını blokla.
-pending=$(forgelm approvals --pending --output-dir ./outputs --output-format json | jq '.count')
-if [ "$pending" -gt 0 ]; then
-    echo "::warning::$pending onay hâlâ bekliyor"
-    exit 1
-fi
+set -euo pipefail
+: "${RUN_ID:?Set RUN_ID to the reviewed training run}"
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the isolated run directory}"
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
+pending=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json)
+staging_path=$(jq -er --arg run_id "$RUN_ID" \
+  'select(.success == true) | [.pending[] | select(.run_id == $run_id and .staging_exists == true)]
+   | select(length == 1) | .[0].staging_path | strings | select(length > 0)' <<< "$pending")
+forgelm verify-integrity "$staging_path"
+approval=$(forgelm approve "$RUN_ID" --output-dir "$OUTPUT_DIR" --output-format json)
+model_path=$(jq -er --arg run_id "$RUN_ID" \
+  'select(.success == true and .run_id == $run_id) | .final_model_path | strings | select(length > 0)' <<< "$approval")
+forgelm verify-integrity "$model_path"
 ```
 
-Daha zengin bir policy kuran operatörler (örn. "herhangi bir bekleyen karar N saatten eskiyse deploy'u blokla") `age_seconds` field'ını parse eder — ör. "bir günden eski olan her şey" için `jq '[.pending[] | select(.age_seconds > 86400)] | length'`. Text çıktısını yalnızca tavsiye olarak ele alın — JSON zarfı stabil sözleşmedir.
+Daha zengin bir policy kuran operatörler (örn. "herhangi bir bekleyen karar N saatten eskiyse deploy'u blokla") `age_seconds` field'ını parse eder — ör. "bir günden eski olan her şey" için `jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length'`. Text çıktısını yalnızca tavsiye olarak ele alın — JSON zarfı stabil sözleşmedir.
 
 ## Bkz.
 

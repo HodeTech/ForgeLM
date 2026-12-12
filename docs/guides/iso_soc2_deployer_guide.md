@@ -66,16 +66,13 @@ Twelve items to land **before** the auditor asks.
 
 ### Pipeline configuration
 
-- [ ] **`evaluation.require_human_approval: true`** for every
-      `risk_classification` ∈ `{high-risk, unacceptable}` run.
-      ForgeLM does not enforce this: F-compliance-110 only raises `ConfigError` when
-      `evaluation.safety.enabled` is off for these tiers, so a hand-written strict-tier YAML without the
-      approval gate is accepted. The CLI wizard (`forgelm --wizard`) switches the gate on for these tiers.
+- [ ] **`evaluation.require_human_approval: true`** for high-risk and unacceptable-risk runs.
+      Enforce that policy in CI or configuration review. F-compliance-110 requires
+      `evaluation.safety.enabled: true` for these tiers. Human approval is an independent setting.
 - [ ] **Configure webhook lifecycle** (`url_env`, `secret_env`,
       `notify_on_*`) so SIEM ingests every state transition.
-- [ ] **Enable `auto_revert: true`** for production training so
-      a quality regression rolls back to the baseline model
-      automatically.
+- [ ] Enable `evaluation.auto_revert: true` to attempt deletion of a candidate
+      after a measured threshold breach. An earlier publication remains available.
 
 ### Audit + monitoring
 
@@ -262,11 +259,10 @@ Reference:
 
 - `docs/qms/sop_incident_response.md` §4 (Wave 4 / Faz 23 expansion)
   for the security-incident playbook.
-- The audit chain itself: the `audit.classifier_load_failed` event fires
-  and `safety.evaluation_completed` records `evaluation_completed: false`.
-  The run is **not** halted: the model stays in `final_model/` and the
-  run exits 0 (4 with the approval gate), so alert on those events or on
-  the JSON envelope's `safety` block, not on the exit code.
+- A classifier load failure writes `audit.classifier_load_failed`.
+  `safety.evaluation_completed` records the unavailable verdict and
+  `pipeline.failed` marks the run failed. Training exits 2, retaining the
+  unpublished candidate without an approval request.
 - F-compliance-110 strict gate: if `risk_classification ∈
   {high-risk, unacceptable}` AND `evaluation.safety.enabled = false`,
   the config validator raises `ConfigError` BEFORE the run starts.
@@ -335,11 +331,8 @@ Things deployers get wrong on their first audit:
    Without the manifest, that class of attack lands silently.
    Back **both** files up to the same write-once substrate for
    full tamper-detection coverage.
-5. **No `auto_revert` on production training.** If you're betting
-   on always-green training, you're a single safety-classifier
-   degradation away from a regulator-reportable incident. Enable
-   `auto_revert: true` and let `model.reverted` events accumulate
-   as evidence of working safeguards.
+5. **Treating a retained candidate as published.** Exit 2 or 3 stops
+   the run before publication when an evaluation stops it. Use `staging_path` for a retained candidate. On a completion audit error, exit 2 can accompany `published: true`.
 6. **Running ForgeLM with `FORGELM_ALLOW_ANONYMOUS_OPERATOR=1` in
    production.** That env var exists for short-lived test runs only.
    Production runs without operator identity are an ISO A.6.4 +

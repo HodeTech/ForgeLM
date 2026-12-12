@@ -96,6 +96,7 @@ def _save_safety_results(
     categories: _CategoryTelemetry,
     attribution: _AttributionTelemetry,
     include_samples: bool = False,
+    run_id: Optional[str] = None,
 ) -> bool:
     """Write the JSON summary and return whether it was saved.
 
@@ -133,6 +134,8 @@ def _save_safety_results(
     if categories.track:
         output_data["category_distribution"] = categories.dist
         output_data["severity_distribution"] = categories.severity_dist
+    if isinstance(run_id, str) and run_id:
+        output_data["run_id"] = run_id
     try:
         os.makedirs(output_dir, exist_ok=True)
         with open(results_path, "w", encoding="utf-8") as f:

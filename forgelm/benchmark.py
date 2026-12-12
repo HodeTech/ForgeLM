@@ -99,6 +99,47 @@ def _parse_results(raw_results: Dict[str, Any]) -> Tuple[Dict[str, float], List[
     return scores, invalid
 
 
+def _resolve_task_selectors(tasks: List[str], task_manager: Any) -> set[str]:
+    """Expand selectors and tags using the harness index before evaluation."""
+    names = {name for selector in tasks for name in (task_manager.match_tasks([selector]) or [selector])}
+    for tag in names.intersection(task_manager.all_tags):
+        entry = task_manager.task_index[tag]
+        # lm-eval 0.4.12 switched from dict entries to typed Entry objects.
+        members = entry["task"] if isinstance(entry, dict) else entry.tags
+        if members:
+            names.remove(tag)
+            names.update(members)
+    return names
+
+
+def _benchmark_task_manager() -> Tuple[Any, set[str]]:
+    """Capture leaf names from the same task load used by the evaluator."""
+    from lm_eval.tasks import TaskManager
+
+    loaded_names: set[str] = set()
+
+    class RecordingTaskManager(TaskManager):
+        def load(self, task_list: Any) -> Any:
+            loaded = super().load(task_list)
+            loaded_names.update(loaded["tasks"])
+            return loaded
+
+    return RecordingTaskManager(), loaded_names
+
+
+def _group_membership(result: Dict[str, Any]) -> Tuple[set[str], set[str]]:
+    """Read aggregate row names and expected children from harness metadata."""
+    groups = result.get("groups", {})
+    subtasks = result.get("group_subtasks", {})
+    group_names = set(groups) if isinstance(groups, dict) else set()
+    children: set[str] = set()
+    if isinstance(subtasks, dict):
+        nested = {name: members for name, members in subtasks.items() if isinstance(members, list) and members}
+        group_names.update(nested)
+        children.update(member for members in nested.values() for member in members if isinstance(member, str))
+    return group_names, children
+
+
 def _save_benchmark_json(
     output_dir: str,
     tasks: List[str],
@@ -197,19 +238,32 @@ def run_benchmark(
     if num_fewshot is not None:
         task_kwargs["num_fewshot"] = num_fewshot
 
+    requested: set[str] = set()
     try:
+        if min_score is not None:
+            task_manager, loaded_names = _benchmark_task_manager()
+            task_kwargs["task_manager"] = task_manager
         results = lm_eval.simple_evaluate(model=lm_obj, tasks=tasks, limit=limit, **task_kwargs)
+        if min_score is not None:
+            # Older harness versions call load_task_or_group instead of load.
+            requested = loaded_names or _resolve_task_selectors(tasks, task_manager)
     except Exception as e:  # noqa: BLE001 — lm-eval crosses task validation, dataset loading and model generation.  # NOSONAR python:S5754
         logger.exception("Benchmark evaluation failed")
         return unavailable(f"Evaluation execution failed: {e}")
 
     raw_results = results.get("results") if isinstance(results, dict) else None
-    if not isinstance(raw_results, dict) or not raw_results:
+    group_names, expected = _group_membership(results) if isinstance(results, dict) else (set(), set())
+    leaf_rows = (
+        {name: row for name, row in raw_results.items() if name not in group_names}
+        if isinstance(raw_results, dict)
+        else {}
+    )
+    if not leaf_rows:
         reason = "Benchmark returned no task results."
         logger.error("BENCHMARK FAILED: %s", reason)
         return unavailable(reason)
     try:
-        scores, invalid_tasks = _parse_results(raw_results)
+        scores, invalid_tasks = _parse_results(leaf_rows)
     except (AttributeError, TypeError, ValueError, OverflowError) as e:
         reason = f"Benchmark returned an unreadable task metric ({type(e).__name__})."
         logger.error("BENCHMARK FAILED: %s", reason)
@@ -228,7 +282,13 @@ def run_benchmark(
     # cleared ``min_score: 0.5`` while one requested task was never compared.
     # Gated on ``min_score`` so a benchmark run purely for reporting, with no
     # threshold to satisfy, is not turned into a failure by a non-accuracy task.
-    missing_tasks = [name for name in raw_results if name not in scores and name not in invalid_names]
+    missing_tasks = [name for name in leaf_rows if name not in scores and name not in invalid_names]
+    omitted_tasks = []
+    if min_score is not None:
+        configs = results.get("configs", {})
+        if isinstance(configs, dict):
+            expected.update(configs)
+        omitted_tasks = sorted((expected | requested).difference(leaf_rows, group_names))
     # Fail closed on unusable measurements before consulting the threshold.
     # ``average_score < min_score`` is False when the average is NaN, so a
     # single NaN task score used to carry the whole run to ``passed=True`` —
@@ -236,7 +296,7 @@ def run_benchmark(
     # decision C-1 any invalid task fails the gate; a valid-fraction floor was
     # considered and deferred rather than adding a second threshold to defend
     # on a gate that until now passed NaN outright.
-    if invalid_tasks or (missing_tasks and min_score is not None):
+    if invalid_tasks or omitted_tasks or (missing_tasks and min_score is not None):
         passed = False
         evaluation_completed = False
         problems = []
@@ -247,6 +307,8 @@ def run_benchmark(
                 "A score that is not a finite number in [0.0, 1.0] cannot be compared against "
                 "min_score, so the gate fails rather than averaging around it."
             )
+        if omitted_tasks:
+            problems.append(f"Benchmark returned no results for: {', '.join(omitted_tasks)}.")
         if missing_tasks and min_score is not None:
             problems.append(
                 f"{len(missing_tasks)} task(s) reported no accuracy metric: {', '.join(missing_tasks)}. "

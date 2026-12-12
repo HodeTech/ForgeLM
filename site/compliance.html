@@ -174,14 +174,14 @@
       <article class="article-card">
         <span class="article-num">Article 14</span>
         <h3 data-i18n="compliance.art14.title">Human oversight</h3>
-        <p data-i18n-html="compliance.art14.body">Optional <code>evaluation.require_human_approval: true</code> moves the trained checkpoint into a staging directory; <code>forgelm approve</code> / <code>forgelm reject</code> + <code>forgelm approvals</code> record a human sign-off, with the approver identity stamped into the audit log. It supports design-time oversight documentation; oversight of the deployed system stays with the deployer.</p>
+        <p data-i18n-html="compliance.art14.body">Set <code>evaluation.require_human_approval: true</code> to hold a candidate for explicit <code>forgelm approve</code> before promotion. Approvals and rejections record the configured operator or OS identity in the audit log. The deployer authenticates reviewers and manages oversight.</p>
         <div class="article-evidence"><b>forgelm approve</b> · <b>forgelm reject</b> · <b>forgelm approvals</b></div>
       </article>
 
       <article class="article-card">
         <span class="article-num">Article 15</span>
         <h3 data-i18n-html="compliance.art15.title">Accuracy &amp; robustness</h3>
-        <p data-i18n="compliance.art15.body">Benchmark gates per-task floor; with evaluation.auto_revert: true, a post-train number below the floor deletes the trained artefacts and the run exits 3. Cybersecurity: secrets / PII at ingest, dependency CVE awareness.</p>
+        <p data-i18n="compliance.art15.body">Mean benchmark accuracy below the configured floor blocks publication with exit code 3. Auto-revert controls whether ForgeLM attempts to delete the unpublished candidate. Cybersecurity: secrets and PII at ingest, dependency CVE awareness.</p>
         <div class="article-evidence"><b>forgelm/benchmark.py</b></div>
       </article>
 
@@ -236,7 +236,7 @@
       <article class="article-card">
         <span class="article-num">Pillar 2</span>
         <h3 data-i18n="compliance.iso.change.title">Change control</h3>
-        <p data-i18n-html="compliance.iso.change.body">Article 14 staging gate (<code>forgelm approve</code> / <code>forgelm reject</code>) plus <code>human_approval.required/granted/rejected</code> audit events plus <code>forgelm verify-audit</code> chain integrity — with the gate on, every model promotion is attributed to the recorded approver identity; keeping trainer and approver different people is the deployer's control.</p>
+        <p data-i18n-html="compliance.iso.change.body">The optional staging gate records approval and rejection decisions. Use <code>forgelm verify-audit</code> to check the audit chain. Enforce separate training and reviewer roles through your identity provider or CI access controls.</p>
         <div class="article-evidence"><b>forgelm approve</b> · <b>forgelm verify-audit</b></div>
       </article>
 

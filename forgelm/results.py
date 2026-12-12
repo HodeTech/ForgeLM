@@ -55,3 +55,6 @@ class TrainResult:
     safety_evaluation_completed: Optional[bool] = None
     safety_empty_response_count: int = 0
     safety_report_written: Optional[bool] = None
+    audit_error: Optional[str] = None
+    cleanup_path: Optional[str] = None
+    published: bool = False

@@ -58,9 +58,11 @@ evaluation:
   require_human_approval: true
 ```
 
-O tek flag, bu config'i tüketen her koşum için kapıyı açmaya yeter. Kapı eval başarılı olduktan sonra ateşlenir (yani başarısız bir eval yine 3 / `EXIT_EVAL_FAILURE` ile çıkar ve onay aşamasına asla ulaşmaz).
+Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3 üretir. Benchmark, güvenlik veya judge değerlendirmesi kullanılabilir karar üretemezse eğitim kod 2 ile durur. Validation loss ölçülemezse `passed: null` kaydedilir ve diğer kapılar çalışmaya devam eder.
 
 ## 2. Trainer'ın CI runner'ını yapılandır
+
+`OUTPUT_DIR` değerini çalışmanın `training.output_dir` değeriyle aynı ayarlayın. Örneğin `./outputs/run42`. Aşağıdaki komutlarda bu dizini kullanın.
 
 `forgelm`'i çalıştıran CI runner `FORGELM_OPERATOR`'ı makineokunabilir bir kimliğe SET ETMELİDİR (per [`../qms/access_control.md`](../qms/access_control-tr.md) §3.2):
 
@@ -71,20 +73,19 @@ env:
   FORGELM_AUDIT_SECRET: ${{ secrets.FORGELM_AUDIT_SECRET }}
 steps:
   - id: train
-    run: forgelm --config run.yaml
-    continue-on-error: true     # exit 4 bir duraklamadır, başarısızlık değil
-  - if: ${{ steps.train.outcome == 'success' || steps.train.outcome == 'failure' }}
+    shell: bash
     run: |
-      # `outcome` exit 0 (success) VE exit 4 (pause) durumlarını
-      # birlikte kapsar; `continue-on-error: true` non-zero'yu
-      # downstream bir `if:` için "failure" outcome'una toplar.
-      # Sonraki approvals-keşif adımı, audit log'da bu run_id'ye
-      # bağlı `human_approval.required` event'i arayarak ikisini
-      # ayırt eder.
-      echo "::notice::Eğitim adımı bitti — bekleyen onay kontrol ediliyor"
+      code=0
+      forgelm --config run.yaml || code=$?
+      printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then
+        exit "$code"
+      fi
+  - if: ${{ steps.train.outputs.exit_code == '4' }}
+    run: echo "::notice::Run paused awaiting human approval"
 ```
 
-`continue-on-error` adımı kilit unsurdur: workflow'un build'i başarısız kılmadan exit 4'ü kaydetmesini sağlar. Sonraki bir kapı-keşif adımı (veya downstream cron) `forgelm approvals --pending` çağırarak koşumu bulur; audit chain run'ın paused / succeeded / failed olduğunu söyleyen tek doğruluk kaynağıdır (GitHub Actions'ın `steps.<id>.exit_code` alanı belgelenmiş bir context değildir, doğrudan ona güvenmeyin — audit zincirini okuyun).
+Eğitim adımı gerçek çıkış kodunu `steps.train.outputs.exit_code` alanına yazar. CI yalnızca 0 ve 4'ü kabul eder. Yayımlama adımı 0 kodunu veya bu koşuma ait kaydedilmiş onayı ve yayımlanmış modeli doğrulamalıdır.
 
 ## 3. Reviewer'a haber ver
 
@@ -95,9 +96,11 @@ steps:
 **Keşif (pull).** Zamanlanmış bir CI job'ı:
 
 ```bash
-forgelm approvals --pending --output-dir ./outputs --output-format json \
-  | jq -r '.pending[] | select(.age | test("^[0-9]+d")) | .run_id' \
-  | xargs -I {} echo "::warning::{} 24h+ pending"
+set -euo pipefail
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
+  jq -r '.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400) |
+         "::warning::\(.run_id) pending >24h"'
 ```
 
 İkisini birden kullan: webhook kapı açıldığı anı yakalar; polling check kaçırılmış bir bildirimi yakalar.
@@ -108,15 +111,15 @@ Reviewer önce audit bağlamını çeker, sonra kararı imzalar:
 
 ```bash
 # 1. Talebi oku — operatör, metric'ler, staging path.
-forgelm approvals --show fg-abc123def456 --output-dir ./outputs
+forgelm approvals --show fg-abc123def456 --output-dir "$OUTPUT_DIR"
 
 # 2. (Opsiyonel) staged model dosyalarını incele.
-ls -la outputs/run42/final_model.staging.fg-abc123def456/
+ls -la "$OUTPUT_DIR/final_model.staging.fg-abc123def456/"
 
 # 3. Reviewer'ın kendi kimliği altında kararı imzala.
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm approve fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "Eval raporunu inceledim; S5 max 0.04 kabul edilebilir. Ticket #4711."
 ```
 
@@ -127,7 +130,7 @@ Reddetmeye karar veren bir reviewer:
 ```bash
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm reject fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "eval/balanced-bias 0.08 üzerinde bias regresyonu; ticket #4712."
 ```
 
@@ -135,15 +138,15 @@ FORGELM_OPERATOR="alice@acme.example" \
 
 ## 5. Audit zinciri ne gösterir
 
-Onaydan sonra üç satır kapının tam yaşam döngüsünü tarif eder: ilki trainer'ın duraklatma event'idir (`human_approval.required`), ikincisi inceleyenin terminal kararıdır (`human_approval.granted` veya `.rejected`) ve üçüncüsü staging dizinini terfi edilen `final_model/`'e bağlayan terfi-sonrası artifact kaydıdır (`compliance.artifacts_exported`); bu üçlü uçtan uca forensik korelasyonu sağlar:
+Uyumluluk dosyaları üretildiğinde trainer, onay isteğinden önce `compliance.artifacts_exported` yazar. `human_approval.required` bekleyen adayı gösterir. `approve` yayımı `human_approval.granted` ile kaydeder ve JSON çıktısında `final_model_path` döndürür. Var olan yayım dizini varsa onay komutu durur.
 
 ```jsonl
-{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"gha:Acme/pipelines:training:run-42","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{...}}
-{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"alice@acme.example","approver":"alice@acme.example","comment":"Eval raporunu inceledim; S5 max 0.04 kabul edilebilir. Ticket #4711.","promote_strategy":"rename"}
-{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"alice@acme.example","artifact_kind":"final_model","source":"final_model.staging.fg-abc123def456","destination":"final_model"}
+{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/final_model.staging.fg-abc123def456/compliance","files":["compliance_report.json"],"governance_ok":true}
+{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"ci-runner","gate":"final_model","reason":"require_human_approval=true","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{"eval_loss":0.42}}
+{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"reviewer","gate":"final_model","approver":"reviewer","comment":"Reviewed eval report","promote_strategy":"rename"}
 ```
 
-Her satır önceki satıra bağlayan bir `prev_hash` (SHA-256) ve `FORGELM_AUDIT_SECRET` set olduğunda bir `_hmac` taşır. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` zincirin tamamını doğrular — sahte operatör id'siyle yeniden imzalanan bir satır doğrulamayı bozar.
+Her satır önceki satıra bağlayan bir `prev_hash` (SHA-256) ve `FORGELM_AUDIT_SECRET` set olduğunda bir `_hmac` taşır. `forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac` zincirin tamamını doğrular — sahte operatör id'siyle yeniden imzalanan bir satır doğrulamayı bozar.
 
 ## 6. Görev ayrılığı (Madde 14 + ISO A.5.3 + SOC 2 CC1.5)
 
@@ -154,7 +157,7 @@ Kanonik tespit cookbook'u [`../qms/access_control.md`](../qms/access_control-tr.
 ```bash
 # 1. Önce zincir bütünlüğünü doğrula (positional log_path; bu subcommand'da
 #    --output-dir / --json flag'leri bilerek yok).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Tek-geçişli jq: audit log'u slurp et, trainer'ları + onayları
 #    project'le, in-memory join.  Çıktı: onaylayanın koşumun trainer'ıyla
@@ -166,23 +169,27 @@ jq -rs '
     $trainers[] |
     select(.run_id == $a.run_id and .operator == $a.operator) |
     [.run_id, .operator] | @tsv
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 ```
 
 Yazdırılan herhangi bir satır ihlaldir. Temiz bir koşumda hiçbir şey yazdırılmaz. `jq -rs` formu operatör tanımlayıcılarını paylaşılan `/tmp/` dosyalarından uzak tutar (multi-tenant host'larda 0644 / world-readable iner ve bazı deployer'ların `FORGELM_OPERATOR` olarak set ettiği e-postaları sızdırır).
 
 ## 7. Timeout politikası
 
-ForgeLM bugün kapıda otomatik timeout zorunlu kılmaz (Phase 9 kapıyı ship eder; Phase 9.5 / v0.6.0+ auto-fail timer'ını ekler). Bugün CI kuran operatörler, stale kalan bekleyen koşumlar için alarm vermek üzere §3'teki polling desenini kullanmalı:
+Onay zaman aşımı operatör politikasına bağlıdır. Aşağıdaki zamanlanmış kontrol, 24 saati aşan bekleyen onaylar için uyarı verir.
 
 ```bash
 # CI cron — herhangi bir onay 24h+ pending ise eskalasyon.
-stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json \
-        | jq '[.pending[] | select(.age | test("^[0-9]+d"))] | length')
-[ "$stale" -gt 0 ] && page-oncall "ForgeLM onayları gecikti: $stale"
+set -euo pipefail
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+stale=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
+        jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length')
+if [ "$stale" -gt 0 ]; then
+    printf '::warning::ForgeLM approvals overdue: %s\n' "$stale"
+fi
 ```
 
-Auto-fail timer ship olduğunda, `human_approval.timeout` event'ı yayacak ve exit 4 → 1 geçişi yapacak; o zamana kadar polling deseni sözleşmedir.
+Yaşı hesaplanamayan kayıtlar `null` döndürür. Gelecek zaman damgaları saat farkı nedeniyle negatif yaş üretebilir. Bu örnek yalnızca yaşı 86.400 saniyeyi aşan sayısal kayıtları sayar.
 
 ## 8. Kapının kanıtını doğrulama
 
@@ -190,7 +197,7 @@ Auditor'lar ve self-reviewer'lar kapının kanıtını üç adımda yürür:
 
 ```bash
 # 1. Zincir bütünlüğü (HMAC-strict).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Onay eşleşmesi — her required event'in eşleşen bir terminal kararı var.
 jq -rs '
@@ -199,7 +206,7 @@ jq -rs '
     ($req - $dec) as $unmatched |
     if ($unmatched | length) == 0 then "OK: her required event'in bir kararı var."
     else "PENDING:\n" + ($unmatched | join("\n")) end
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 
 # 3. Görev ayrılığı (§6 cookbook'u).
 ```
@@ -207,7 +214,7 @@ jq -rs '
 ## Sık hatalar
 
 :::warn
-**Exit 4'ü başarısızlık olarak ele almak.** Bu kontrollü bir duraklamadır. CI eğitim adımında `continue-on-error: true` (veya runner'ınızdaki eşdeğeri) kullanmalı ve deploy adımını eğitim adımının exit kodu yerine bir `forgelm approvals` check'iyle gate'lemelidir.
+**4 koduyla biten koşumu yayımlamak.** Bu kod, adayın inceleme beklediğini bildirir. CI tarifindeki gibi 4'ü kabul edin ve dağıtımdan önce bu koşumun onayını ve yayımlanmış modelini doğrulayın.
 :::
 
 :::warn

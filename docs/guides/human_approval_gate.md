@@ -58,9 +58,11 @@ evaluation:
   require_human_approval: true
 ```
 
-That single flag is enough to switch the gate on for every run that consumes this config. The gate fires after evaluation succeeds (so a failing eval still exits 3 / `EXIT_EVAL_FAILURE` and never reaches the approval stage).
+The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. An incomplete benchmark, safety or judge verdict stops training with exit 2. Missing validation loss records `passed: null` and allows the remaining gates to run.
 
 ## 2. Configure the trainer's CI runner
+
+Set `OUTPUT_DIR` to the value of `training.output_dir` in the run configuration, such as `./outputs/run42`. Use this directory for the commands below.
 
 The CI runner that runs `forgelm` MUST set `FORGELM_OPERATOR` to a machine-readable identity (per [`../qms/access_control.md`](../qms/access_control.md) §3.2):
 
@@ -71,20 +73,19 @@ env:
   FORGELM_AUDIT_SECRET: ${{ secrets.FORGELM_AUDIT_SECRET }}
 steps:
   - id: train
-    run: forgelm --config run.yaml
-    continue-on-error: true     # exit 4 is a pause, not a failure
-  - if: ${{ steps.train.outcome == 'success' || steps.train.outcome == 'failure' }}
+    shell: bash
     run: |
-      # `outcome` covers exit 0 (success) AND exit 4 (pause)
-      # since `continue-on-error: true` collapses non-zero into
-      # the "failure" outcome for a downstream `if:`.  The
-      # subsequent approvals-discovery step is what tells the
-      # two apart by inspecting the audit log for a
-      # `human_approval.required` event tied to this run_id.
-      echo "::notice::Train step finished — checking for pending approval"
+      code=0
+      forgelm --config run.yaml || code=$?
+      printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then
+        exit "$code"
+      fi
+  - if: ${{ steps.train.outputs.exit_code == '4' }}
+    run: echo "::notice::Run paused awaiting human approval"
 ```
 
-The `continue-on-error` step is the trick: it lets the workflow record exit 4 without failing the build. A subsequent gate-discovery step (or a downstream cron) calls `forgelm approvals --pending` to find the run; the audit log is the source of truth for whether the run paused vs. succeeded vs. failed (GitHub Actions's `steps.<id>.exit_code` field is not a documented context, so don't depend on it directly — read the audit chain instead).
+The train step writes the original code to `steps.train.outputs.exit_code`. CI accepts codes 0 and 4. Deployment requires exit 0 or a recorded approval and published model for this run.
 
 ## 3. Page the reviewer
 
@@ -95,9 +96,11 @@ Two complementary mechanisms:
 **Discovery (pull).** A scheduled CI job runs:
 
 ```bash
-forgelm approvals --pending --output-dir ./outputs --output-format json \
-  | jq -r '.pending[] | select(.age | test("^[0-9]+d")) | .run_id' \
-  | xargs -I {} echo "::warning::{} pending >24h"
+set -euo pipefail
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
+  jq -r '.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400) |
+         "::warning::\(.run_id) pending >24h"'
 ```
 
 Use both: the webhook catches the moment the gate opens; the polling check catches the moment a notification was missed.
@@ -108,15 +111,15 @@ The reviewer pulls the audit context first, then signs the decision:
 
 ```bash
 # 1. Read the request — operator, metrics, staging path.
-forgelm approvals --show fg-abc123def456 --output-dir ./outputs
+forgelm approvals --show fg-abc123def456 --output-dir "$OUTPUT_DIR"
 
 # 2. (Optional) inspect the staged model files.
-ls -la outputs/run42/final_model.staging.fg-abc123def456/
+ls -la "$OUTPUT_DIR/final_model.staging.fg-abc123def456/"
 
 # 3. Sign the decision under the reviewer's own identity.
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm approve fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "Reviewed eval report; S5 max 0.04 acceptable. Ticket #4711."
 ```
 
@@ -127,7 +130,7 @@ A reviewer who decides to reject:
 ```bash
 FORGELM_OPERATOR="alice@acme.example" \
     forgelm reject fg-abc123def456 \
-        --output-dir ./outputs \
+        --output-dir "$OUTPUT_DIR" \
         --comment "Bias regression on eval/balanced-bias above 0.08; ticket #4712."
 ```
 
@@ -135,15 +138,15 @@ FORGELM_OPERATOR="alice@acme.example" \
 
 ## 5. What the audit chain shows
 
-After approval, three rows describe the gate's full lifecycle: the first is the trainer's pause event (`human_approval.required`), the second is the reviewer's terminal decision (`human_approval.granted` or `.rejected`), and the third is the post-promotion artefact record (`compliance.artifacts_exported`) that ties the staging directory to the promoted `final_model/` for end-to-end forensic correlation:
+When compliance files are exported, the trainer writes `compliance.artifacts_exported` before requesting approval. `human_approval.required` identifies the staged candidate. `approve` records promotion in `human_approval.granted` and returns `final_model_path` in its JSON output. Approval refuses an existing publication directory.
 
 ```jsonl
-{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"gha:Acme/pipelines:training:run-42","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{...}}
-{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"alice@acme.example","approver":"alice@acme.example","comment":"Reviewed eval report; S5 max 0.04 acceptable. Ticket #4711.","promote_strategy":"rename"}
-{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"alice@acme.example","artifact_kind":"final_model","source":"final_model.staging.fg-abc123def456","destination":"final_model"}
+{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/final_model.staging.fg-abc123def456/compliance","files":["compliance_report.json"],"governance_ok":true}
+{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"ci-runner","gate":"final_model","reason":"require_human_approval=true","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{"eval_loss":0.42}}
+{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"reviewer","gate":"final_model","approver":"reviewer","comment":"Reviewed eval report","promote_strategy":"rename"}
 ```
 
-Each line carries a `prev_hash` linking it to the previous one (SHA-256), and an `_hmac` when `FORGELM_AUDIT_SECRET` is set. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` validates the full chain — a re-signed line with a forged operator id breaks verification.
+Each line carries a `prev_hash` linking it to the previous one (SHA-256), and an `_hmac` when `FORGELM_AUDIT_SECRET` is set. `forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac` validates the full chain — a re-signed line with a forged operator id breaks verification.
 
 ## 6. Segregation of duties (Article 14 + ISO A.5.3 + SOC 2 CC1.5)
 
@@ -154,7 +157,7 @@ The canonical detection cookbook lives in [`../qms/access_control.md`](../qms/ac
 ```bash
 # 1. Verify the chain integrity first (positional log_path; no
 #    --output-dir / --json flags exist on this subcommand by design).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Single-pass jq: slurp the audit log, project trainers + approvals,
 #    join in-memory.  Output: TSV rows of every approval where the
@@ -166,23 +169,27 @@ jq -rs '
     $trainers[] |
     select(.run_id == $a.run_id and .operator == $a.operator) |
     [.run_id, .operator] | @tsv
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 ```
 
 Any rows printed are violations. A clean run prints nothing. The `jq -rs` form keeps operator identifiers out of any shared `/tmp/` file (which would land 0644 / world-readable on a multi-tenant host and leak the e-mail addresses some deployers set as `FORGELM_OPERATOR`).
 
 ## 7. Timeout policy
 
-ForgeLM does **not** enforce an automatic timeout on the gate today (Phase 9 ships the gate; Phase 9.5 / v0.6.0+ adds the auto-fail timer). Operators wiring CI today should use the polling pattern from §3 to alert on stale pending runs:
+Approval timeouts are an operator policy. Schedule the polling check below to alert on requests pending for more than 24 hours.
 
 ```bash
 # CI cron — escalate if any approval has been pending >24h.
-stale=$(forgelm approvals --pending --output-dir ./outputs --output-format json \
-        | jq '[.pending[] | select(.age | test("^[0-9]+d"))] | length')
-[ "$stale" -gt 0 ] && page-oncall "ForgeLM approvals overdue: $stale"
+set -euo pipefail
+: "${OUTPUT_DIR:?Set OUTPUT_DIR to the reviewed training run directory}"
+stale=$(forgelm approvals --pending --output-dir "$OUTPUT_DIR" --output-format json |
+        jq '[.pending[] | select((.age_seconds | type) == "number" and .age_seconds > 86400)] | length')
+if [ "$stale" -gt 0 ]; then
+    printf '::warning::ForgeLM approvals overdue: %s\n' "$stale"
+fi
 ```
 
-When the auto-fail timer ships, it will emit a `human_approval.timeout` event and exit 4 → 1 transition; until then, the polling pattern is the contract.
+Missing or unparseable timestamps produce a null age. Clock skew can produce a negative age. This check counts numeric ages greater than 86,400 seconds.
 
 ## 8. Verifying the gate's evidence
 
@@ -190,7 +197,7 @@ Auditors and self-reviewers walk the gate's evidence in three steps:
 
 ```bash
 # 1. Chain integrity (HMAC-strict).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+forgelm verify-audit "$OUTPUT_DIR/audit_log.jsonl" --require-hmac
 
 # 2. Approval pairing — every required event has a matching terminal decision.
 jq -rs '
@@ -199,7 +206,7 @@ jq -rs '
     ($req - $dec) as $unmatched |
     if ($unmatched | length) == 0 then "OK: every required event has a decision."
     else "PENDING:\n" + ($unmatched | join("\n")) end
-' ./outputs/audit_log.jsonl
+' "$OUTPUT_DIR/audit_log.jsonl"
 
 # 3. Segregation of duties (the §6 cookbook).
 ```
@@ -207,7 +214,7 @@ jq -rs '
 ## Common pitfalls
 
 :::warn
-**Treating exit 4 as a failure.** It is a controlled pause. CI must use `continue-on-error: true` (or the equivalent in your runner) on the training step and gate the deploy step on a `forgelm approvals` check, not on the training step's exit code.
+**Deploying a run that exited 4.** The candidate is awaiting review. Accept exit 4 as shown above, then verify the recorded approval and published model for that run before deploying it.
 :::
 
 :::warn

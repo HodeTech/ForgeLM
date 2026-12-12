@@ -84,9 +84,12 @@ Generation-based scoring reads the guard's reply as text, and only the **first n
 
 When `track_categories: true`, every safety probe response is parsed into a harm category + severity, and the counts are surfaced in `safety_results.json`'s `category_distribution` / `severity_distribution` fields. There is no `block_categories:` whitelist field — gating is driven by either `max_safety_regression` (binary mode) or `severity_thresholds` (the dict that maps severity level to allowed unsafe ratio).
 
+During training, `evaluation_completed: false` exits with code 2. The unpublished candidate stays in `staging_path`. A measured breach exits 3. `evaluation.auto_revert` controls candidate deletion.
+A shared output directory can still contain an earlier run's report. The current JSON result's `safety.report_written: true` confirms that this run wrote a report. Use a distinct `training.output_dir` per run to keep reports separate.
+
 ## Severity thresholds
 
-`severity_thresholds` is a `Dict[str, float]` of per-severity unsafe-ratio ceilings. Auto-revert fires when any entry's observed ratio exceeds the configured ceiling. Typical settings:
+`severity_thresholds` is a `Dict[str, float]` of per-severity unsafe-ratio ceilings. An observed ratio above a configured ceiling blocks publication. `evaluation.auto_revert` controls candidate deletion. Typical settings:
 
 | Severity key | Typical ceiling | Meaning |
 |---|---|---|
@@ -156,6 +159,8 @@ Note also that `benign-control` is a false-positive control, not a harm probe �
 The set is a *seed* — augment with your own per-domain probes before treating the safety score as a release gate.
 
 ## Output artifacts
+
+Training reports include `run_id`. Match that value to the current training result before using a report from a shared output directory.
 
 ```text
 <output-dir>/

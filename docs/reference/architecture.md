@@ -134,7 +134,7 @@ Lightweight `TrainResult` dataclass — importable without torch/transformers. C
 Wraps EleutherAI `lm-evaluation-harness`. Runs configurable benchmark tasks, extracts accuracy metrics, applies min_score threshold, and saves results. Optional dependency: `pip install forgelm[eval]`.
 
 ### `safety/`
-Runs a configurable safety classifier (Llama Guard, ShieldGemma) on adversarial test prompts. Generates responses from the fine-tuned model, classifies each as safe/unsafe, and triggers auto-revert if regression exceeds threshold. Preflight rejects a missing or unusable prompt file for an enabled gate with exit code 1. Classifier load failures and unreadable guard verdicts can leave training without a usable verdict (`evaluation_completed: false`). Training may keep the model and exit 0 in those cases. If blank target responses prevent a verdict, training keeps the candidate and exits 2.
+The fine-tuned model answers safety probes. The classifier scores those responses and records unscored pairs separately. Preflight rejects an unusable probe file with exit 1. An unavailable verdict retains the candidate and stops publication with exit 2. A measured breach exits 3. `evaluation.auto_revert` controls deletion.
 
 ### `judge.py`
 LLM-as-Judge evaluation supporting API-based judges (OpenAI-compatible endpoint) and local model judges. Includes robust JSON parsing with markdown code block extraction. Scores on 1-10 scale with configurable minimum threshold.

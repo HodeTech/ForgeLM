@@ -280,8 +280,7 @@ print(f"GPU Saatleri: {data.get('resource_usage', {}).get('gpu_hours')}")
    kontrolüne alın
 3. **`--output-format json` kullanın**: Pipeline kararları için
    makine-okunabilir çıktı
-4. **`auto_revert: true` set edin**: Bozulmuş modellerin deploy
-   edilmesini engelle
+4. **Aday saklama politikasını belirleyin.** Ölçülmüş ihlal dağıtımı durdurur. Adayın silinmesi için `auto_revert` ayarını açın.
 5. **Air-gapped için `--offline` kullanın**: Modellerin/dataset'lerin
    önceden cache'lendiğinden emin olun
 6. **`--resume` kullanın**: Preemptible instance'lardaki uzun eğitim

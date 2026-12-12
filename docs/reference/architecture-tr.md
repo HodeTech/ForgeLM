@@ -133,7 +133,7 @@ Hafif `TrainResult` dataclass — torch/transformers olmadan import edilebilir. 
 EleutherAI `lm-evaluation-harness`'i sarar. Yapılandırılabilir benchmark görevleri çalıştırır, accuracy metriklerini çıkarır, `min_score` eşiğini uygular ve sonuçları kaydeder. Opsiyonel bağımlılık: `pip install forgelm[eval]`.
 
 ### `safety/`
-İki puanlama modu: binary (güvenli/güvensiz oranı) ve confidence-weighted (sınıflandırıcı güven skoru). 3 katmanlı güvenlik kapısı: binary oran → confidence skoru → ciddiyet eşiği. Llama Guard S1-S14 zarar kategorileri, ciddiyet seviyeleri (kritik/yüksek/orta/düşük), düşük güven uyarıları, çalışmalar arası trend izleme (safety_trend.jsonl). Etkin güvenlik kapısının istem dosyası yoksa veya kullanılamazsa ön kontrol 1 koduyla durur. Sınıflandırıcı yüklenemezse ya da kararları okunamazsa değerlendirme sonuçsuz kalabilir (`evaluation_completed: false`). Bu durumlarda eğitim modeli koruyup 0 koduyla çıkabilir. Hedef modelin boş yanıtları karar vermeyi engellerse aday korunur ve eğitim 2 koduyla çıkar.
+İnce ayarlı model güvenlik probe'larını yanıtlar. Sınıflandırıcı yanıtları puanlar ve okunamayan çiftler ayrı sayılır. Kullanılamayan probe dosyası ön kontrolde kod 1 üretir. Karar üretilememesi adayı korur ve yayımı kod 2 ile durdurur. Ölçülmüş eşik ihlali kod 3 üretir. Silme işlemini `evaluation.auto_revert` belirler.
 
 ### `judge.py`
 LLM-as-Judge değerlendirme: API tabanlı hakimler (OpenAI-uyumlu endpoint) ve yerel model hakimleri destekler. Markdown code block çıkarmalı sağlam JSON parse'i içerir. 1-10 ölçeğinde puanlar; yapılandırılabilir minimum eşik.

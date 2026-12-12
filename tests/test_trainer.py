@@ -172,7 +172,7 @@ class TestEvaluationChecks:
             result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": 1.5})
         assert result is True
         revert.assert_not_called()
-        assert any("NaN or Inf" in r.getMessage() for r in caplog.records)
+        assert any("non-finite baseline_loss" in r.getMessage() for r in caplog.records)
 
     def test_missing_eval_loss(self):
         trainer = self._make_trainer(max_loss=2.0)
@@ -202,16 +202,16 @@ class TestEvaluationChecks:
     def test_auto_revert_disabled(self):
         trainer = self._make_trainer(auto_revert=False, max_loss=0.1)
         result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": 5.0})
-        assert result is True  # auto_revert=False means always pass
+        assert result is False  # the threshold still gates publication
 
     def test_auto_revert_disabled_still_detects_breach(self, caplog):
         """F-P3-FABLE-24: with auto_revert=false a configured max_acceptable_loss is
         still EVALUATED — a breach logs a WARNING naming the threshold (detection),
-        but the model is kept (no revert, return True)."""
+        and the unpublished model is kept."""
         trainer = self._make_trainer(auto_revert=False, max_loss=0.1)
         with patch.object(trainer, "_revert_model") as revert, caplog.at_level("WARNING"):
             result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": 5.0})
-        assert result is True  # detection-only, model kept
+        assert result is False  # run fails and keeps the model
         revert.assert_not_called()
         assert "max_acceptable_loss" in caplog.text
         assert "auto_revert=false" in caplog.text
@@ -223,17 +223,23 @@ class TestEvaluationChecks:
         trainer = self._make_trainer(auto_revert=False, max_loss=0.1)
         with patch.object(trainer, "_revert_model") as revert, caplog.at_level("ERROR"):
             result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": float("nan")})
-        assert result is True
+        assert result is False
         revert.assert_not_called()
         assert "diverged" in caplog.text
 
-    def test_auto_revert_disabled_no_threshold_is_silent_passthrough(self):
-        """No threshold/baseline + auto_revert=false → nothing to detect, early True."""
+    def test_finite_loss_without_thresholds_is_a_noop(self):
         trainer = self._make_trainer(auto_revert=False)
+        assert trainer.execute_evaluation_checks("unused", {"eval_loss": 1.0}) is True
+        trainer.audit.log_event.assert_not_called()
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("auto_revert", [False, True])
+    def test_non_finite_loss_without_thresholds_fails(self, value, auto_revert):
+        trainer = self._make_trainer(auto_revert=auto_revert)
         with patch.object(trainer, "_revert_model") as revert:
-            result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": float("nan")})
-        assert result is True
-        revert.assert_not_called()
+            assert trainer.execute_evaluation_checks("unused", {"eval_loss": value}) is False
+        assert revert.call_count == int(auto_revert)
+        assert self._loss_gate_calls(trainer)[0].kwargs["passed"] is False
 
     def _loss_gate_calls(self, trainer):
         from forgelm.trainer import _EVT_LOSS_GATE_COMPLETED
@@ -299,13 +305,8 @@ class TestEvaluationChecks:
         ]
         assert len(revert_calls) == 1, "model.reverted must be emitted exactly once, even when rmtree fails"
 
-    def test_failed_benchmark_gate_when_auto_revert_disabled_continues_recording_failure(self):
-        """F-P1-FAB-14: with the shipped default ``auto_revert=False`` a failed
-        benchmark gate is *recorded* (``benchmark_passed=False``, scores attached)
-        but the pipeline continues — ``_apply_benchmark_result`` returns True, no
-        revert, no model deletion. This is the behaviour the corrected
-        error-handling.md row 0 / exit-codes.md documents (exit 0 does NOT imply
-        every gate passed unless ``auto_revert`` is on)."""
+    def test_failed_benchmark_gate_when_auto_revert_disabled_stops_publication(self):
+        """A failed benchmark records its score and retains the candidate."""
         trainer = self._make_trainer(auto_revert=False)
         train_result = TrainResult(success=True, metrics={}, final_model_path="/tmp/test_forge_eval/nonexistent/final")
         metrics: dict[str, float] = {}
@@ -320,9 +321,9 @@ class TestEvaluationChecks:
                 failing_benchmark, train_result, metrics, "/tmp/test_forge_eval/nonexistent/final"
             )
 
-        assert result is True  # continue → run still exits 0
+        assert result is False
         assert train_result.benchmark_passed is False  # failure recorded
-        assert train_result.success is True  # NOT reverted
+        assert train_result.success is False
         assert train_result.reverted is False
         revert.assert_not_called()  # model not destroyed
 
@@ -351,10 +352,7 @@ class TestEvaluationChecks:
 
     @pytest.mark.parametrize("gate", ["benchmark", "safety", "judge"])
     def test_gate_failure_without_auto_revert_logs_warning(self, caplog, gate):
-        """F-P3-FABLE-49: a gate that fails while ``auto_revert=false`` keeps the
-        model, so the operator must see a WARNING connecting the ERROR-level gate
-        failure to the subsequent exit 0 — otherwise the auto_revert=false
-        rationale has to be reverse-engineered from the config."""
+        """The warning explains why the candidate remains after a failed gate."""
         import logging
 
         trainer = self._make_trainer(auto_revert=False)
@@ -386,7 +384,7 @@ class TestEvaluationChecks:
         with caplog.at_level(logging.WARNING, logger="forgelm.trainer"):
             result = apply(failing, train_result, metrics, "/tmp/test_forge_eval/nonexistent/final")
 
-        assert result is True  # model kept, run continues
+        assert result is False  # model kept, run fails
         warnings = [
             r
             for r in caplog.records
@@ -700,7 +698,8 @@ class TestGateApplication:
         infra_fail = SafetyResult(passed=False, evaluation_completed=False, safe_ratio=0.0)
         with patch.object(trainer, "_revert_model") as revert:
             cont = trainer._apply_safety_result(infra_fail, result, metrics, str(tmp_path / "final"))
-        assert cont is True  # pipeline continues — infra failure, not gate failure
+        assert cont is False
+        assert result.success is False and result.evaluation_incomplete is True
         revert.assert_not_called()  # model must not be deleted
         assert result.reverted is False
 
@@ -714,9 +713,9 @@ class TestGateApplication:
 
         infra_fail = SafetyResult(passed=False, evaluation_completed=False, safe_ratio=0.0)
         cont = trainer._apply_safety_result(infra_fail, result, metrics, str(tmp_path / "final"))
-        assert cont is True  # recorded, not reverted (auto_revert off)
+        assert cont is False
         assert metrics["safety/safe_ratio"] == 0.0
-        audit_kwargs = trainer.audit.log_event.call_args.kwargs
+        audit_kwargs = trainer.audit.log_event.call_args_list[0].kwargs
         assert audit_kwargs["safe_ratio"] == 0.0
         assert audit_kwargs["total_count"] == 0
 
@@ -730,14 +729,15 @@ class TestGateApplication:
         assert result.reverted is True
         revert.assert_called_once()
 
-    def test_judge_fail_without_auto_revert_records_but_continues(self, tmp_path):
+    def test_judge_fail_without_auto_revert_stops_and_keeps_candidate(self, tmp_path):
         trainer = self._make_trainer(auto_revert=False, tmp_path=tmp_path)
         result = TrainResult(success=True, metrics={}, final_model_path=str(tmp_path / "final"))
         metrics: dict[str, float] = {}
         judge = MagicMock(passed=False, average_score=2.0, details=[], failure_reason="below min_score")
         with patch.object(trainer, "_revert_model") as revert:
             cont = trainer._apply_judge_result(judge, result, metrics, str(tmp_path / "final"))
-        assert cont is True
+        assert cont is False
+        assert result.success is False
         assert result.judge_score == 2.0
         assert result.reverted is False
         revert.assert_not_called()
@@ -865,7 +865,7 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
 
         assert final.exists(), "a run with no scored-unsafe verdict must not lose its model"
         assert (final / "adapter_model.safetensors").exists()
-        assert cont is True, "pipeline continues — no usable evidence, not a measured failure"
+        assert cont is False and result.evaluation_incomplete is True
         assert result.reverted is False
         # Failed, and recorded as failed. Withheld revert is not a pass.
         assert result.safety_passed is False
@@ -967,7 +967,8 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         cont = trainer._apply_safety_result(safety, result, {}, str(final))
 
         assert final.exists()
-        assert cont is True
+        assert cont is False
+        assert result.success is False and result.evaluation_incomplete is True
         assert result.reverted is False
         assert "could not be performed" in result.error
 
@@ -1055,25 +1056,17 @@ class TestBaselineLossCapture:
             trainer.trainer = MagicMock()
         return trainer
 
-    def test_baseline_captured_and_armed(self):
-        trainer = self._make_trainer()
+    @pytest.mark.parametrize("auto_revert", [False, True])
+    def test_baseline_captured_and_armed(self, auto_revert):
+        trainer = self._make_trainer(auto_revert=auto_revert)
         # model without disable_adapter → plain evaluate() path
         model_obj = MagicMock(spec=[])  # no disable_adapter attr
         trainer.trainer.model = model_obj
         trainer.trainer.evaluate = MagicMock(return_value={"eval_loss": 1.25})
         metrics: dict[str, float] = {}
         trainer._measure_baseline_loss(metrics)
-        assert trainer.config.evaluation.baseline_loss == pytest.approx(1.25)
+        assert trainer.config.evaluation.baseline_loss is None
         assert metrics["baseline_eval_loss"] == pytest.approx(1.25)
-
-    def test_baseline_skipped_when_no_auto_revert(self):
-        trainer = self._make_trainer(auto_revert=False)
-        trainer.trainer.evaluate = MagicMock(return_value={"eval_loss": 1.25})
-        metrics: dict[str, float] = {}
-        trainer._measure_baseline_loss(metrics)
-        # Gating condition not met → no evaluate, no mutation.
-        trainer.trainer.evaluate.assert_not_called()
-        assert "baseline_eval_loss" not in metrics
 
     def test_baseline_skipped_when_already_configured(self):
         trainer = self._make_trainer(baseline_loss=0.9)
@@ -1099,9 +1092,10 @@ class TestBaselineLossCapture:
 
         trainer.trainer.model = _Model()
         trainer.trainer.evaluate = MagicMock(return_value={"eval_loss": 0.8})
-        trainer._measure_baseline_loss({})
-        # Fallback evaluate() (with adapters) supplied the baseline.
-        assert trainer.config.evaluation.baseline_loss == pytest.approx(0.8)
+        metrics = {}
+        trainer._measure_baseline_loss(metrics)
+        assert metrics["baseline_eval_loss"] == pytest.approx(0.8)
+        assert trainer.config.evaluation.baseline_loss is None
 
     def test_baseline_skipped_for_grpo_even_with_validation_split(self):
         """GRPO builds its trainer with no eval_dataset, so calling
@@ -1556,13 +1550,12 @@ class TestNonFiniteThresholdFailsClosed:
         revert.assert_not_called()
         assert any("not a finite number" in r.getMessage() for r in caplog.records)
 
-    def test_non_finite_ceiling_reverts_when_auto_revert_is_on(self):
+    def test_non_finite_ceiling_keeps_candidate_when_auto_revert_is_on(self):
         trainer = self._trainer(auto_revert=True, max_loss=float("nan"))
         with patch.object(trainer, "_revert_model") as revert:
             result = trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 999.0})
         assert result is False
-        revert.assert_called_once()
-        assert revert.call_args.kwargs.get("source") == "invalid_threshold"
+        revert.assert_not_called()
 
     def test_a_finite_ceiling_still_passes_a_good_model(self):
         """The guard must not fire on the ordinary path."""
@@ -1679,7 +1672,7 @@ class TestRevertedFlagAtTheCallSite:
             data={"dataset_name_or_path": "org/d"},
             evaluation={"auto_revert": auto_revert},
         )
-        config.evaluation.max_acceptable_loss = float("nan")
+        config.evaluation.max_acceptable_loss = 0.5
         with patch("forgelm.trainer.WebhookNotifier"):
             trainer = ForgeTrainer.__new__(ForgeTrainer)
             trainer.config = config

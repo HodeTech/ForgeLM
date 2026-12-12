@@ -25,7 +25,7 @@ Bu flag ile, bu config'i tüketen her koşum eval başarılı olduktan **sonra**
 - Yapılandırılmış webhook'ta `notify_awaiting_approval`'ı fırlatır.
 - Kod 4 (`EXIT_AWAITING_APPROVAL`) ile çıkar.
 
-Başarısız bir eval yine 3 (`EXIT_EVAL_FAILURE`) ile çıkar ve kapıya asla ulaşmaz.
+Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3 üretir. Benchmark, güvenlik veya judge değerlendirmesi kullanılabilir karar üretemezse eğitim kod 2 ile durur. Validation loss ölçülemezse `passed: null` kaydedilir ve diğer kapılar çalışmaya devam eder.
 
 > **Not:** Operatör strict-tier config'i `forgelm --wizard` ile üretirken iptal ederse (Ctrl-C, non-tty reddi, kaydetmeyi reddetme), wizard 5 (`EXIT_WIZARD_CANCELLED`) ile çıkar — bkz. [Çıkış Kodları](#/reference/exit-codes) — ve trainer pipeline'a hiç ulaşmaz. Yalnızca exit 0'ı "wizard temiz tamamlandı" olarak ele alan CI pipeline'ları, exit 5'i ayrı olarak ele alıp "config üretilmedi" mesajını yüzeylemeli, generic başarısızlık olarak işlememelidir.
 
@@ -40,16 +40,23 @@ env:
   FORGELM_AUDIT_SECRET: ${{ secrets.FORGELM_AUDIT_SECRET }}
 steps:
   - id: train
-    run: forgelm --config run.yaml
-    continue-on-error: true     # exit 4 build'i fail etmemeli
-  - if: ${{ steps.train.outcome == 'success' || steps.train.exit_code == 4 }}
-    run: echo "::notice::Run insan onayı bekliyor"
+    shell: bash
+    run: |
+      code=0
+      forgelm --config run.yaml || code=$?
+      printf 'exit_code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+      if [ "$code" -ne 0 ] && [ "$code" -ne 4 ]; then
+        exit "$code"
+      fi
+  - if: ${{ steps.train.outputs.exit_code == '4' }}
+    run: echo "::notice::Run paused awaiting human approval"
 ```
 
 Ayrı bir kapı-keşif job'ı (veya zamanlanmış cron) `forgelm approvals --pending` çağırarak kuyruğu yüzeyselleştirir:
 
 ```bash
-pending=$(forgelm approvals --pending --output-dir ./outputs --output-format json | jq '.count')
+set -euo pipefail
+pending=$(forgelm approvals --pending --output-dir ./outputs --output-format json | jq -e '.count | numbers')
 if [ "$pending" -gt 0 ]; then
     echo "::warning::$pending onay bekliyor"
 fi
@@ -130,7 +137,7 @@ jq -rs '
 ## Sık hatalar
 
 :::warn
-**Exit 4'ü başarısızlık olarak ele almak.** Bu kontrollü bir duraklamadır. CI eğitim adımında `continue-on-error: true` (veya runner'ınızdaki eşdeğeri) kullanmalıdır.
+**4 koduyla biten koşumu yayımlamak.** Bu kod, adayın inceleme beklediğini bildirir. CI tarifindeki gibi 4'ü kabul edin ve dağıtımdan önce bu koşumun onayını ve yayımlanmış modelini doğrulayın.
 :::
 
 :::warn
@@ -142,7 +149,7 @@ jq -rs '
 :::
 
 :::tip
-**`forgelm approvals --pending --output-format json`'ı CI gate'i olarak kullanın.** Deploy adımını eğitim adımının exit kodu yerine boş-kuyruk check'iyle gate'leyin. Böylece ayrı bir reviewer makinesi kararı CI runner'a reviewer kimlik bilgisi gerekmeden işler.
+**Koşum kimliğini doğrulayın.** `forgelm approvals --show <run_id> --output-dir <dir> --output-format json` ile ilgili koşumun kararına bakın. Boş onay kuyruğu, belirli bir koşumun onayını kanıtlamaz.
 :::
 
 ## Bkz.

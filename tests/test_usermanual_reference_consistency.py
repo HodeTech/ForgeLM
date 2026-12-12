@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Tuple
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -140,6 +141,149 @@ def test_cicd_json_section_matches_result_contracts(lang: str, paragraphs: Tuple
 
 _BASH = shutil.which("bash") if sys.platform != "win32" else None
 _JQ = shutil.which("jq")
+
+
+@pytest.mark.skipif(not _BASH, reason="needs POSIX Bash to execute the documented Actions step")
+@pytest.mark.parametrize("lang", ["en", "tr"])
+@pytest.mark.parametrize("code", [0, 1, 2, 3, 4, 5, 6, 42])
+def test_approval_actions_recipe_preserves_failure_exit_codes(lang, code, tmp_path):
+    suffix = "-tr" if lang == "tr" else ""
+    docs = _REPO_ROOT / "docs"
+    pages = (
+        docs / "guides" / f"human_approval_gate{suffix}.md",
+        docs / "usermanuals" / lang / "compliance" / "human-approval-gate.md",
+    )
+    workflows = []
+    for page in pages:
+        blocks = page.read_text(encoding="utf-8").split("```yaml\n")
+        workflows.append(yaml.safe_load(next(block.split("```", 1)[0] for block in blocks if "id: train" in block)))
+    assert workflows[0] == workflows[1]
+    train, notice = workflows[0]["steps"]
+    assert train["shell"] == "bash" and "continue-on-error" not in train
+    assert notice["if"] == "$" + "{{ steps.train.outputs.exit_code == '4' }}"
+
+    output = tmp_path / "github-output"
+    script = f"forgelm() {{ return {code}; }}\n" + train["run"]
+    result = subprocess.run(
+        [_BASH, "-e", "-o", "pipefail", "-c", script],
+        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == (0 if code == 4 else code)
+    assert output.read_text(encoding="utf-8") == f"exit_code={code}\n"
+
+
+@pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq for the documented approval recipe")
+@pytest.mark.parametrize("lang", ["en", "tr"])
+@pytest.mark.parametrize(
+    "case", ["approved", "audit_failed", "approval_failed", "malformed", "wrong_run", "integrity_failed"]
+)
+def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, case, tmp_path):
+    suffix = "-tr" if lang == "tr" else ""
+    page = (_REPO_ROOT / "docs" / "reference" / f"approvals_subcommand{suffix}.md").read_text(encoding="utf-8")
+    section = page.split("```bash\nset -euo pipefail", 1)[1].split("```", 1)[0]
+    model = str(tmp_path / "final_model")
+    output = json.dumps(
+        {"success": True, "run_id": "other" if case == "wrong_run" else "reviewed", "final_model_path": model}
+    )
+    producer = """forgelm() {
+      case "$1" in
+        verify-audit) [[ "$CASE" != audit_failed ]];;
+        approvals) printf '%s\n' '{"success":true,"pending":[{"run_id":"reviewed","staging_exists":true,"staging_path":"staged"}]}';;
+        approve)
+          if [[ "$CASE" == approval_failed ]]; then return 2; fi
+          printf '%s\n' "$APPROVAL_JSON";;
+        verify-integrity)
+          if [[ "$CASE" == integrity_failed && "$2" == staged ]]; then return 6; fi
+          if [[ "$2" != staged ]]; then printf '%s\n' "$2"; fi;;
+      esac
+    }
+    """
+    result = subprocess.run(
+        [_BASH, "-c", producer + "\nset -euo pipefail" + section],
+        env={
+            **os.environ,
+            "CASE": case,
+            "APPROVAL_JSON": "not JSON" if case == "malformed" else output,
+            "RUN_ID": "reviewed",
+            "OUTPUT_DIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    if case == "approved":
+        assert result.returncode == 0 and result.stdout.strip() == model
+    else:
+        assert result.returncode != 0 and result.stdout == ""
+
+
+@pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq for the documented GitLab recipe")
+@pytest.mark.parametrize("lang", ["en", "tr"])
+@pytest.mark.parametrize("first_fails_before_approval", [False, True])
+def test_gitlab_deploy_retry_preserves_signed_approval(lang, first_fails_before_approval, tmp_path, monkeypatch):
+    from forgelm.compliance import AuditLogger, generate_model_integrity
+
+    monkeypatch.setenv("FORGELM_AUDIT_SECRET", "gitlab-retry-test")
+    monkeypatch.setenv("FORGELM_OPERATOR", "train")
+    page = (_REPO_ROOT / "docs" / "usermanuals" / lang / "operations" / "cicd.md").read_text(encoding="utf-8")
+    gitlab = yaml.safe_load(page.split("## GitLab CI\n", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0])
+    deploy = gitlab["deploy"]
+    assert deploy["allow_failure"] is False and deploy["resource_group"] == "forgelm-$CI_PIPELINE_ID"
+    assert deploy["artifacts"] == {"when": "always", "paths": ["deploy-evidence/run/"]}
+
+    shared = tmp_path / "shared"
+    run_dir = shared / "1/2/3/checkpoints/run"
+    stage = run_dir / "final_model.staging.fg-reviewed"
+    stage.mkdir(parents=True)
+    weights = stage / "adapter.safetensors"
+    weights.write_bytes(b"reviewed")
+    (stage / "model_integrity.json").write_text(json.dumps(generate_model_integrity(str(stage))), encoding="utf-8")
+    audit = AuditLogger(str(run_dir), run_id="fg-reviewed")
+    audit.log_event("human_approval.required", staging_path=str(stage))
+
+    if first_fails_before_approval:
+        weights.write_bytes(b"changed")
+    for attempt in (1, 2):
+        checkout = tmp_path / f"checkout-{attempt}"
+        (checkout / "scripts").mkdir(parents=True)
+        (checkout / "training-job-id.txt").write_text("3\n", encoding="utf-8")
+        (checkout / "training-result.json").write_text(
+            json.dumps({"success": True, "awaiting_approval": True, "run_id": "fg-reviewed"}), encoding="utf-8"
+        )
+        promote = checkout / "scripts" / "promote-to-prod.sh"
+        promote.write_text(f"#!/bin/sh\nexit {9 if attempt == 1 else 0}\n", encoding="utf-8")
+        promote.chmod(0o700)
+        env = {
+            **os.environ,
+            "CI_PROJECT_ID": "1",
+            "CI_PIPELINE_ID": "2",
+            "FORGELM_RUN_ROOT": str(shared),
+            "FORGELM_OPERATOR": f"reviewer-{attempt}",
+            "PYTHONPATH": os.pathsep.join(filter(None, [str(_REPO_ROOT), os.getenv("PYTHONPATH")])),
+        }
+        command = f'forgelm() {{ {shlex.quote(sys.executable)} -m forgelm "$@"; }}\n' + deploy["script"][0]
+        result = subprocess.run(
+            [_BASH, "-c", command], cwd=checkout, env=env, capture_output=True, text=True, check=False, timeout=30
+        )
+        assert result.returncode == ((6 if first_fails_before_approval else 9) if attempt == 1 else 0), result.stderr
+        subprocess.run([_BASH, "-e", "-c", deploy["after_script"][0]], cwd=checkout, env=env, check=True, timeout=10)
+        log = checkout / "deploy-evidence/run/audit_log.jsonl"
+        grants = [
+            entry
+            for line in log.read_text().splitlines()
+            if (entry := json.loads(line))["event"] == "human_approval.granted"
+        ]
+        if attempt == 1 and first_fails_before_approval:
+            assert not grants
+            weights.write_bytes(b"reviewed")
+        else:
+            assert [entry["approver"] for entry in grants] == [f"reviewer-{2 if first_fails_before_approval else 1}"]
+            assert (checkout / "deploy-evidence/run/final_model/adapter.safetensors").read_bytes() == b"reviewed"
 
 
 @pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq to execute the documented CI examples")

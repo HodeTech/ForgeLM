@@ -39,7 +39,7 @@ The hash chain advances after the line lands on disk (`flush` + `fsync`), so an 
 | `pipeline.started`         | Multi-stage pipeline orchestrator began a fresh run (not a `--resume-from`). | `pipeline_run_id`, `config_hash`, `stage_count`, `stage_names`                          | 12      |
 | `pipeline.force_resume`    | `--resume-from` proceeded past a stored config-hash mismatch because `--force-resume` was set. | `pipeline_run_id`, `old_config_hash`, `new_config_hash`               | 12      |
 | `pipeline.stage_started`   | A pipeline stage began executing (after stage-config merge + validation).  | `pipeline_run_id`, `stage_name`, `stage_index`, `input_model`, `input_source`           | 12      |
-| `pipeline.stage_completed` | A pipeline stage finished — `gate_decision=passed` on success, `failed` on a non-revert failure. | `pipeline_run_id`, `stage_name`, `gate_decision`, `metrics` (success only), `auto_revert_triggered` (failure path only) | 12      |
+| `pipeline.stage_completed` | A pipeline stage finished — `gate_decision=passed` on success, `failed` on a non-revert failure. | `pipeline_run_id`, `stage_name`, `gate_decision`, `metrics` (success only), `auto_revert_triggered` (failure path only), `published`, `evaluation_passed` | 12      |
 | `pipeline.resume_refused`  | `--resume-from` was refused because a prior stage is still awaiting human approval (Article 14 gate not yet cleared). | `pipeline_run_id`, `requested_stage`, `blocking_stage`, `blocking_status` | 12, 14 |
 | `pipeline.stage_gated`     | A stage halted at the Article 14 human-approval gate (exit 4); the pipeline stops pending operator action. | `pipeline_run_id`, `stage_name`, `gate_decision` (`approval_pending`), `staging_path` | 12, 14 |
 | `pipeline.stage_reverted`  | A stage's post-train gate auto-reverted the model (`auto_revert_triggered=true`); the chain stops. | `pipeline_run_id`, `stage_name`, `gate_decision` (`failed`), `auto_revert_triggered` | 12, 15 |
@@ -56,8 +56,8 @@ The hash chain advances after the line lands on disk (`flush` + `fsync`), so an 
 
 | Event                          | When emitted                                                                                              | Payload                                                       | Article |
 |--------------------------------|-----------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|---------|
-| `model.reverted`               | Auto-revert fired after a quality regression: the saved model directory is **deleted**. Emitted *before* the deletion so the record survives a failed `rmtree`. _(Phase 8 — webhook-coupled.)_ | `reason` (the gate that fired: `benchmark` / `safety` / `judge` / etc.), `detail` (the human-readable failure reason from the gate) | 15      |
-| `model.revert_failed`          | Auto-revert tried to delete the saved model directory and the delete **failed**: the artifacts are still on disk. Retracts the preceding `model.reverted`, which is written before the delete and cannot be edited. Paired with a `training.failure` webhook rather than `training.reverted`. | `reason` (the gate that fired), `path` (the directory that could not be removed), `error_class` | 15      |
+| `model.reverted`               | Records the decision before auto-revert attempts to delete a candidate after a measured breach. Read any subsequent `model.revert_failed` event for the outcome. | `reason` (the gate that fired: `benchmark` / `safety` / `judge` / etc.), `detail` (the human-readable failure reason from the gate) | 15      |
+| `model.revert_failed` | Deletion failed or was skipped when its audit write could not be confirmed. Retracts any preceding `model.reverted` entry for the attempt. | `reason`, `path`, `error_class` for deletion failures or `deletion_skipped: true` | 15 |
 | `model.integrity_verified`     | Model artifacts, including the model card and deployer instructions, were hashed and `model_integrity.json` was written. Records generation, not independent verification. | `artifacts` (count of files hashed)                           | 15      |
 | `audit.classifier_load_failed` | Safety classifier (e.g., Llama Guard) failed to load. The run still records `passed=False`.              | `classifier`, `reason`                                        | 15      |
 
@@ -68,7 +68,7 @@ The hash chain advances after the line lands on disk (`flush` + `fsync`), so an 
 | `compliance.governance_exported` | Article 10 data governance report written to disk.                          | `output_path`, `dataset_count`                   | 10         |
 | `compliance.governance_section_missing` | Governance report exported but the Article 10 data-quality section was absent (no `data_audit_report.json`). | `section`, `expected_path`              | 10         |
 | `compliance.governance_failed`   | Governance report generation aborted (e.g., schema mismatch).               | `reason`                                         | 10         |
-| `compliance.artifacts_exported`  | Annex IV technical documentation bundle (manifest, model card, audit zip). | `output_dir`, `files`, `governance_ok`           | 11, Annex IV |
+| `compliance.artifacts_exported`  | Training manifest, data provenance, Annex IV, and available governance evidence were written. | `output_dir`, `files`, `governance_ok`           | 11, Annex IV |
 | `compliance.artifacts_export_failed` | Annex IV / Article 11 manifest export failed or was torn (disk full, SIGKILL, serialization error). | `reason`                                         | 11, Annex IV |
 
 ### Article 17 — GDPR Right-to-Erasure (Phase 21 — `forgelm purge`)
@@ -161,8 +161,8 @@ webhook ping → audit entry by `run_name` + timestamp. Implementation:
 | Webhook `event` | Audit-log mirror | Trigger | Gated by | Required payload fields |
 |---|---|---|---|---|
 | `training.start` | `training.started` | `train()` entered, before model load. | `webhook.notify_on_start` | `run_name`, `status="started"` |
-| `training.success` | `pipeline.completed` | Run completed without revert or pending approval. With `evaluation.auto_revert: true` every gate that produced a verdict passed (guard load or protocol failures can still leave `safety.evaluation_completed: false` with a completed run); with the default `auto_revert: false` it also fires when a gate failed but was only recorded (model still promoted). | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
-| `training.failure` | `pipeline.failed` | Training itself raised (OOM, dataset error, unhandled exception). | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
+| `training.success` | `pipeline.completed`, `human_approval.granted` | Model published directly or after approval. | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
+| `training.failure` | `pipeline.failed`, `model.revert_failed` | Runtime failure, incomplete evaluation, a retained failed candidate, or failed auto-revert deletion. | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
 | `training.reverted` | `model.reverted` | A post-training gate (evaluation, safety, judge, benchmark) rejected the run and `_revert_model` deleted the adapters. | `webhook.notify_on_failure` | `run_name`, `status="reverted"`, `reason` (masked, ≤2048 chars) |
 | `approval.required` | `human_approval.required` | Run succeeded, `evaluation.require_human_approval=true`, model staged for review (EU AI Act Art. 14). | `webhook.notify_on_success` | `run_name`, `status="awaiting_approval"`, `model_path` |
 | `pipeline.started` | `pipeline.started` | A multi-stage pipeline run begins, before any stage executes. | `webhook.notify_on_start` | `run_name`, `status="started"`, `stage_count` |
@@ -171,12 +171,11 @@ webhook ping → audit entry by `run_name` + timestamp. Implementation:
 
 ### Why two of these split lifecycle states
 
-- **`training.failure` vs `training.reverted`** — dashboards need to tell
-  "the trainer crashed" apart from "the trainer succeeded, but the
-  quality / safety / judge gate said no". Both are operationally
-  actionable, but they require different runbooks. Faz 8 introduced
-  `notify_reverted` precisely so a Slack channel can colour-code the two
-  cases differently (`#ff0000` vs `#ff9900`).
+- **`training.failure` vs `training.reverted`** — a measured gate failure
+  with `auto_revert: false` retains the candidate and sends `training.failure`.
+  Runtime failures, incomplete evaluations, and failed deletions also send
+  `training.failure`. When auto-revert removes the failed candidate,
+  ForgeLM sends `training.reverted`.
 - **`approval.required`** — fires *after* the run succeeded but *before*
   the operator has approved deploy. It is not a failure; it is a pause.
   Receivers that auto-page on `training.failure` should **not** page on

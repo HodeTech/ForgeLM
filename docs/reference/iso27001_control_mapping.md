@@ -24,7 +24,7 @@
 |---|---|---|
 | A.5.1 Policies for information security | FL-helps | `audit_event_catalog.md` documents what's logged |
 | A.5.2 Information security roles and responsibilities | FL-helps | `FORGELM_OPERATOR` + `roles_responsibilities.md` |
-| A.5.3 Segregation of duties | FL-helps | `human_approval.required/granted` **records** the approver identity (from `FORGELM_OPERATOR`, else the OS user) so trainer ≠ approver is auditable; ForgeLM does not reject self-approval. Keep the runner and reviewer identities disjoint at your identity provider |
+| A.5.3 Segregation of duties | FL-helps | `human_approval.required` records the training operator. `human_approval.granted` and `human_approval.rejected` record the decision operator. Enforce independent training and reviewer roles through your identity provider. |
 | A.5.4 Management responsibilities | FL-helps | `forgelm doctor`; `compliance_report.json`; `training_manifest.yaml` |
 | A.5.5 Contact with authorities | OOS | — |
 | A.5.6 Contact with special interest groups | OOS | — |
@@ -50,7 +50,7 @@
 | A.5.26 Response to information security incidents | FL-helps | Audit chain HMAC preserves before/after |
 | A.5.27 Learning from information security incidents | FL-helps | `model.reverted` events accumulate post-mortem evidence |
 | A.5.28 Collection of evidence | FL | `audit_log.jsonl` forensic-grade; `forgelm verify-audit` validates |
-| A.5.29 Information security during disruption | FL-helps | `auto_revert` baseline-flip; `model.reverted` event |
+| A.5.29 Information security during disruption | FL-helps | A measured gate breach blocks publication. Candidate deletion records `model.reverted`. |
 | A.5.30 ICT readiness for business continuity | OOS | — |
 | A.5.31 Identification of legal, statutory, regulatory and contractual requirements | FL-helps | EU AI Act + GDPR mappings; Annex IV bundle |
 | A.5.32 Intellectual property rights | FL-helps | HF model-card metadata (the SBOM carries no licence data) |
@@ -100,14 +100,14 @@ completeness so the deployer's SoA is auditable end-to-end.
 | Control | Tier | ForgeLM evidence |
 |---|---|---|
 | A.8.1 User endpoint devices | FL-helps | `forgelm doctor` env summary |
-| A.8.2 Privileged access rights | FL-helps | Operator attribution; approval-gate operator separation |
+| A.8.2 Privileged access rights | FL-helps | Audit entries record the operator. The deployer enforces separate training and approval roles. |
 | A.8.3 Information access restriction | FL | Salted identifier hashing; `forgelm reverse-pii` Article 15 |
 | A.8.4 Access to source code | FL-helps | `model.trust_remote_code=False` default; `model.revision` pins the base-model repo, which bounds the repo-bundled code `trust_remote_code: true` would run.  `_fingerprint_hf_revision` covers the **dataset** repo only and is not evidence about executable code |
 | A.8.5 Secure authentication | FL-helps | `safe_post` rejects auth headers on non-HTTPS |
 | A.8.6 Capacity management | FL-helps | `forgelm doctor` resource report; `resource_usage` manifest block |
 | A.8.7 Protection against malware | OOS | — |
 | A.8.8 Management of technical vulnerabilities | FL-helps | SBOM; `pip-audit` nightly; `bandit` CI |
-| A.8.9 Configuration management | FL | YAML validated via Pydantic (`extra="forbid"` on every config block); `forgelm --dry-run` resolves and validates without training; per-run `config_hash` (see `compute_config_hash`) bound into `training_manifest.yaml`, the `human_approval.required` audit event, and the JSON output envelope; output artifact SHA-256 hashes in `model_integrity.json` (`model.integrity_verified` audit event) |
+| A.8.9 Configuration management | FL | YAML validated via Pydantic (`extra="forbid"` on every config block); `forgelm --dry-run` resolves and validates without training; per-run `config_hash` (see `compute_config_hash`) bound into `compliance_report.json`, the `human_approval.required` audit event, and the JSON output envelope; output artifact SHA-256 hashes in `model_integrity.json` (`model.integrity_verified` audit event) |
 | A.8.10 Information deletion | FL | `forgelm purge` Article 17; salted-hash audit; `data.erasure_warning_memorisation` |
 | A.8.11 Data masking | FL | `forgelm audit` regex + Presidio ML-NER |
 | A.8.12 Data leakage prevention | FL | `forgelm reverse-pii` plaintext residual scan |

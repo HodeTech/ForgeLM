@@ -431,9 +431,10 @@ class TestJudgeVerdictIsVisible:
             average_score=9.0,
             details=[],
             failure_reason="Insufficient valid judge evidence: only 1/200",
+            evaluation_completed=False,
         )
         result = TrainResult(success=True, metrics={})
-        assert trainer._apply_judge_result(judge, result, {}, str(tmp_path / "model")) is True  # kept: auto_revert off
+        assert trainer._apply_judge_result(judge, result, {}, str(tmp_path / "model")) is False
         assert result.judge_passed is False
         call = next(c for c in trainer.audit.log_event.call_args_list if c.args[0] == "judge.evaluation_completed")
         assert call.kwargs["passed"] is False
@@ -508,6 +509,7 @@ class TestRevertedFlagIsDerivedNotAssumed:
         final = tmp_path / "model"
         final.mkdir()
         trainer = self._trainer(auto_revert=True)
+        trainer.config.evaluation.max_acceptable_loss = 0.5
         trainer.config.training.output_dir = str(tmp_path)
         trainer.checkpoint_dir = str(tmp_path)
         assert trainer.execute_evaluation_checks(str(final), {"eval_loss": 1.0}) is False
@@ -548,7 +550,7 @@ class TestRevertClaimsOnlyWhatWasDeleted:
             data={"dataset_name_or_path": "org/d"},
             evaluation={"auto_revert": auto_revert},
         )
-        config.evaluation.max_acceptable_loss = float("nan")  # forces the gate to fail without a model
+        config.evaluation.max_acceptable_loss = 0.5
         with patch("forgelm.trainer.WebhookNotifier"):
             trainer = ForgeTrainer.__new__(ForgeTrainer)
             trainer.config = config
@@ -581,7 +583,7 @@ class TestRevertClaimsOnlyWhatWasDeleted:
         assert final.exists()
         trainer.notifier.notify_reverted.assert_not_called()  # "Artifacts discarded." would be false
         trainer.notifier.notify_failure.assert_called_once()
-        assert "could NOT delete" in trainer.notifier.notify_failure.call_args.kwargs["reason"]
+        assert "could not delete" in trainer.notifier.notify_failure.call_args.kwargs["reason"]
 
     def test_a_failed_delete_leaves_a_retraction_in_the_audit_log(self, tmp_path):
         from unittest.mock import patch
@@ -609,7 +611,7 @@ class TestRevertClaimsOnlyWhatWasDeleted:
         trainer.notifier.notify_failure.assert_not_called()
 
     @pytest.mark.parametrize("gate", ["benchmark", "safety", "judge"])
-    def test_the_other_gates_keep_the_paths_when_nothing_was_deleted(self, tmp_path, gate):
+    def test_the_other_gates_report_cleanup_residue(self, tmp_path, gate):
         from types import SimpleNamespace
         from unittest.mock import patch
 
@@ -642,7 +644,8 @@ class TestRevertClaimsOnlyWhatWasDeleted:
             assert apply(result, train_result, {}, str(final)) is False
         assert train_result.success is False
         assert train_result.reverted is False
-        assert train_result.final_model_path == str(final), "the artefacts are on disk; the envelope must say where"
+        assert train_result.final_model_path is None
+        assert train_result.cleanup_path == str(final)
         assert "could not delete" in train_result.error
 
     def test_the_other_gates_still_clear_the_paths_after_a_real_delete(self, tmp_path):

@@ -29,6 +29,7 @@ import os
 import shutil
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1590,6 +1591,100 @@ def _install_crashing_trainer(monkeypatch, *, crash_on_stage_index, exc):
     monkeypatch.setitem(sys.modules, "forgelm.utils", fake_utils_mod)
 
 
+@pytest.mark.parametrize(("stage_filter", "index"), [("dpo_stage", 1), ("grpo_stage", 2)])
+def test_failed_filtered_reruns_keep_signed_pipeline_lineage(tmp_path, monkeypatch, stage_filter, index):
+    from forgelm.compliance import verify_pipeline_manifest_at_path
+    from tests.test_pipeline_compliance import _write_stage_evidence
+
+    monkeypatch.setenv("FORGELM_AUDIT_SECRET", "test-pipeline-lineage")
+    config = _three_stage_config(tmp_path)
+    output_dir = config.pipeline.output_dir
+    published = str(tmp_path / f"stage{index + 1}" / "final_model")
+    candidate = f"{published}.staging.fg-rerun"
+    for stage_number in range(1, 4):
+        _write_stage_evidence(tmp_path / f"stage{stage_number}" / "compliance" / "annex_iv_metadata.json")
+    _install_trainer_mocks(
+        monkeypatch,
+        [
+            TrainResult(success=True),
+            TrainResult(success=True),
+            TrainResult(success=True),
+            TrainResult(success=False, error="Benchmark below floor", staging_path=candidate),
+            TrainResult(
+                success=False, error="Benchmark unavailable", evaluation_incomplete=True, staging_path=candidate
+            ),
+        ],
+    )
+    orchestrator = PipelineOrchestrator(config, b"yaml bytes")
+    assert orchestrator.run() == EXIT_SUCCESS
+    assert verify_pipeline_manifest_at_path(output_dir) == []
+    for exit_code in (EXIT_EVAL_FAILURE, EXIT_TRAINING_ERROR):
+        assert orchestrator.run(stage_filter=stage_filter) == exit_code
+        stages = orchestrator._load_state_file().stages
+        assert stages[index].status == "failed"
+        assert stages[index].output_model == published
+        assert stages[index].staging_path == candidate
+        if index == 1:
+            assert stages[2].input_model == published
+        assert verify_pipeline_manifest_at_path(output_dir) == []
+
+
+@pytest.mark.parametrize("suffix", ["", ".staging", ".staging.fg-legacy"])
+def test_filtered_rerun_distinguishes_configured_destination_from_legacy_staging(tmp_path, monkeypatch, suffix):
+    monkeypatch.chdir(tmp_path)
+    config = _three_stage_config(tmp_path)
+    config.pipeline.stages[0].training.final_model_dir = "published.staging.v2"
+    orchestrator = PipelineOrchestrator(config, b"yaml bytes")
+    prior = orchestrator._init_state()
+    prior.stages[0].status = "failed"
+    path = f"stage1/published.staging.v2{suffix}"
+    prior.stages[0].output_model = path
+    fresh = orchestrator._init_state_preserving(prior, stage_filter="sft_stage")
+    assert fresh.stages[0].output_model == (None if suffix else path)
+
+
+def test_filtered_pending_candidate_keeps_publication_across_a_failed_retry(tmp_path, monkeypatch):
+    config = _three_stage_config(tmp_path)
+    orchestrator = PipelineOrchestrator(config, b"yaml bytes")
+    published = str(tmp_path / "stage1" / "release.staging.v1")
+    candidate = str(tmp_path / "stage1" / "release.staging.v2.staging.fg-pending")
+    config.pipeline.stages[0].training.final_model_dir = "release.staging.v2"
+    prior = orchestrator._init_state()
+    prior.stages[0].status = "completed"
+    prior.stages[0].output_model = published
+    orchestrator._save_state(prior)
+    _install_trainer_mocks(
+        monkeypatch,
+        [
+            TrainResult(success=True, awaiting_approval=True, staging_path=candidate),
+            TrainResult(success=False, staging_path=candidate + "-failed"),
+        ],
+    )
+
+    assert orchestrator.run(stage_filter="sft_stage") == EXIT_AWAITING_APPROVAL
+    staged = orchestrator._load_state_file().stages[0]
+    assert staged.output_model == published and staged.staging_path == candidate
+    assert staged.evaluation_passed is True and staged.published is False
+    assert orchestrator.run(stage_filter="sft_stage") == EXIT_EVAL_FAILURE
+    failed = orchestrator._load_state_file().stages[0]
+    assert failed.output_model == published and failed.staging_path != published
+
+
+def test_pipeline_keeps_published_and_evaluation_verdict_on_audit_failure(tmp_path, monkeypatch):
+    published = str(tmp_path / "stage1" / "final_model")
+    _install_trainer_mocks(
+        monkeypatch,
+        [TrainResult(success=False, published=True, final_model_path=published, audit_error="completion unavailable")],
+    )
+    orchestrator = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml bytes")
+    assert orchestrator.run() == EXIT_TRAINING_ERROR
+    for key in ("state_file", "manifest_file"):
+        stage = json.loads(Path(orchestrator.paths[key]).read_text())["stages"][0]
+        assert stage["output_model"] == published and stage["published"] is True
+        assert stage["evaluation_passed"] is True and stage["gate_decision"] is None
+        assert stage["status"] == "failed" and stage["audit_error"] == "completion unavailable"
+
+
 class TestPerStageTrainingErrorRouting:
     """F-P2-FAB-18: a stage whose trainer CRASHES (vs a gate failure) routes to
     EXIT_TRAINING_ERROR (2), halts the chain, and skips downstream stages."""
@@ -1607,7 +1702,13 @@ class TestPerStageTrainingErrorRouting:
         dpo = payload["stages"][1]
         assert dpo["error"].startswith("Trainer crashed:")
 
-    def test_incomplete_evaluation_preserves_stage_model_path_and_stops_chain(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        ("incomplete", "exit_code", "reason"),
+        [(True, EXIT_TRAINING_ERROR, "Benchmark unavailable"), (False, EXIT_EVAL_FAILURE, "Benchmark below floor")],
+    )
+    def test_failed_evaluation_preserves_retained_candidate_and_stops_chain(
+        self, tmp_path, monkeypatch, incomplete, exit_code, reason
+    ):
         cfg = _three_stage_config(tmp_path)
         kept_path = str(tmp_path / "kept-model")
         _install_trainer_mocks(
@@ -1616,20 +1717,22 @@ class TestPerStageTrainingErrorRouting:
                 TrainResult(success=True),
                 TrainResult(
                     success=False,
-                    evaluation_incomplete=True,
+                    evaluation_incomplete=incomplete,
                     final_model_path=kept_path,
-                    error="Benchmark unavailable",
+                    staging_path=kept_path,
+                    error=reason,
                 ),
             ],
         )
         orchestrator = PipelineOrchestrator(cfg, b"yaml bytes")
 
-        assert orchestrator.run() == EXIT_TRAINING_ERROR
+        assert orchestrator.run() == exit_code
         with open(orchestrator.paths["state_file"], encoding="utf-8") as state:
             stages = json.load(state)["stages"]
         assert [stage["status"] for stage in stages] == ["completed", "failed", "skipped_due_to_prior_revert"]
-        assert stages[1]["error"] == "Benchmark unavailable"
-        assert stages[1]["output_model"] == kept_path
+        assert stages[1]["error"] == reason
+        assert stages[1]["output_model"] is None
+        assert stages[1]["staging_path"] == kept_path
         assert stages[1]["auto_revert_triggered"] is False
 
 

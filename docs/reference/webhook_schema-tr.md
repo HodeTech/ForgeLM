@@ -33,8 +33,8 @@ Tam olarak **sekiz webhook olayı** vardır. Bir alıcı, sevk edilmiş bir Forg
 | `event` | Ne zaman tetiklenir | Kapı (gate) | `status` | Attachment `color` |
 |---|---|---|---|---|
 | `training.start` | Tek aşamalı bir koşu `train()`'e girdi, model yüklenmeden önce. | `webhook.notify_on_start` | `started` | `#0052cc` |
-| `training.success` | Koşu, revert olmadan ve bekleyen onay olmadan tamamlandı. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
-| `training.failure` | Eğitimin kendisi hata fırlattı — OOM, veri seti hatası, yakalanmayan istisna. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
+| `training.success` | Model yayımlandı. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
+| `training.failure` | Çalışma zamanı hatası, eksik değerlendirme, adayın korunduğu eşik ihlali, başarısız silme veya insan reddi. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
 | `training.reverted` | Eğitim başarılı oldu, ardından eğitim sonrası bir kapı (değerlendirme, güvenlik, hakem veya benchmark) koşuyu reddetti ve adaptörler silindi. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
 | `approval.required` | Koşu başarılı oldu, `evaluation.require_human_approval: true` ve model inceleyici onayı için staging'de (EU AI Act Madde 14). | `webhook.notify_on_success` | `awaiting_approval` | `#f2c744` |
 | `pipeline.started` | **Sıfırdan** başlayan çok aşamalı bir pipeline koşusu başlar, herhangi bir aşama çalışmadan önce. `--resume-from` ile emit edilmez — bkz. [Bu olayların emit edilmediği durumlar](#bu-olayların-emit-edilmediği-durumlar). | `webhook.notify_on_start` | `started` | `#0052cc` |
@@ -43,7 +43,7 @@ Tam olarak **sekiz webhook olayı** vardır. Bir alıcı, sevk edilmiş bir Forg
 
 Alıcı yazarlarının genellikle yanlış anladığı dört nokta:
 
-- **`training.success`, her kapının geçildiği anlamına gelmez.** `evaluation.auto_revert: true` ile *bu anlama gelir*. Ancak sevk edilen varsayılan `auto_revert: false` ile, bir kapı başarısız olup yalnızca kaydedildiğinde ve model yine de terfi ettiğinde *de* tetiklenir. Dashboard'unuz bu olayı "kalite doğrulandı" olarak yorumluyorsa, olay adı yerine `metrics`'i okuyun.
+- **`training.success` yayımlamayı bildirir.** Ölçülmemiş validation loss hakkında bilgi için `evaluation.loss_gate_completed` olayını okuyun.
 - **`approval.required` bir duraklamadır, başarısızlık değil.** `training.failure` üzerinde otomatik çağrı (page) yapan bir alıcı bunun üzerinde çağrı yapmamalıdır. Kasıtlı olarak `notify_on_success` ile kapılanır: başarı bildirimlerini susturmuş bir operatör, onay ping'lerini de istemez.
 - **`pipeline.*` olayları, aşama başına `training.*` olaylarının *yerine* değil, *yanı sıra* emit edilir.** Her aşamanın `ForgeTrainer`'ı kendi yaşam döngüsü olaylarını fırlatmaya devam eder; dolayısıyla `training.failure` üzerinde filtreleyen mevcut bir dashboard, operatörü bir pipeline yapılandırmasına geçtiğinde değişiklik gerektirmeden çalışmayı sürdürür.
 - **`pipeline.completed`, aynı tanımlayıcıya sahip bir denetim günlüğü olayıyla ad çakışması yaşar.** Bu bilinen bir wire/audit çakışmasıdır. Yalnızca ada göre değil, payload alan kümesine göre korele edin.

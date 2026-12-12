@@ -574,6 +574,9 @@ def _run_approve_cmd(args, output_format: str) -> None:
                 "per docs/standards/logging-observability.md before relying on this run.",
                 EXIT_TRAINING_ERROR,
             )
+        from ..._model_publication import _mirror_published_compliance
+
+        _mirror_published_compliance(output_dir, final_path)
 
     metrics = _cli_facade._load_metrics_from_manifest(output_dir)
     notifier = _cli_facade._build_approval_notifier(output_dir)

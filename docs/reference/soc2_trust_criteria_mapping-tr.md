@@ -26,17 +26,17 @@ kategoriler engagement-bazında scoplanır.
 | CC | Başlık | ForgeLM kanıtı |
 |---|---|---|
 | CC1.1 | Bütünlüğe bağlılık göstergesi | `roles_responsibilities.md` QMS template; AI Officer rolü |
-| CC1.2 | Yönetişim bağımsızlığı | Approval gate onaylayıcı kimliğini kaydeder, böylece eğitici ≠ onaylayıcı denetlenebilir; ForgeLM bunu zorlamaz |
+| CC1.2 | Yönetişim bağımsızlığı | Eğitim ve inceleme rollerini dağıtıcı ayırır. ForgeLM operatör kimliklerini denetim zincirine kaydeder. |
 | CC1.3 | Yapı, raporlama hatları kurma | `roles_responsibilities.md` AI Officer / ML Lead / DPO tanımlar |
 | CC1.4 | Yetkinliğe bağlılık göstergesi | Yıllık EU AI Act / GDPR eğitimi (operatör politikası) |
 | CC1.5 | Hesap verebilirliği uygular | `FORGELM_OPERATOR` attribution + audit chain |
 | CC2.1 | İç kontrolleri içe iletişim | `audit_event_catalog.md` + `deployer_instructions.md` |
-| CC2.2 | Dışa iletişim | Madde 13 `deployer_instructions.md`; Annex IV public summary |
+| CC2.2 | Dışa iletişim | Dağıtıcıya yönelik `final_model/deployer_instructions.md`. Genel açıklamaları dağıtıcı hazırlar. |
 | CC2.3 | Düzenleyicilerle iletişim | Annex IV bundle + `compliance_report.json` operatörün talep üzerine düzenleyiciye gönderdiği artefaktlardır; ForgeLM iletişim kanalını işletmez (operatör-tarafı kontrol) |
 | CC3.1 | Uygun hedefler belirler | `compliance.intended_purpose`; risk classification |
 | CC3.2 | Riskleri tanımlar ve analiz eder | `risk_assessment` Pydantic block; safety eval; `risk_treatment_plan.md` |
 | CC3.3 | Sahtekarlık risklerini değerlendirir | Audit log tamper-evidence; HMAC chain; manifest sidecar |
-| CC3.4 | Değişimleri tanımlar ve değerlendirir | `human_approval.required/granted/rejected` audit zinciri; koşum başına `config_hash` (`compliance_report.json`'a, `human_approval.required` event'ine ve JSON zarfına damgalanır); diff için `model_integrity.json` / `model.integrity_verified` SHA-256 artefakt hash'leri; `model.revision` upstream temel modeli sabitler ve `model_lineage.base_model_revision` yüklemenin kullandığı commit'i kaydeder (güvenlik sınıflandırıcısı, judge, GRPO ödül modeli ve teacher kendi `*_revision` alanlarıyla sabitlenir ve çözülen her commit `model_lineage.component_revisions` altına kaydedilir; merge-kaynağı yüklemeleri sabitlenmemiş kalır) |
+| CC3.4 | Değişimleri tanımlar ve değerlendirir | `human_approval.required/granted/rejected` audit zinciri; koşum başına `config_hash` (`compliance_report.json`'a, `human_approval.required` event'ine ve JSON zarfına damgalanır); karşılaştırma için anahtarsız `final_model/model_integrity.json` dosyasındaki SHA-256 özetleri (`model.integrity_verified` dosya sayısını kaydeder); `model.revision` upstream temel modeli sabitler ve `model_lineage.base_model_revision` yüklemenin kullandığı commit'i kaydeder (güvenlik sınıflandırıcısı, judge, GRPO ödül modeli ve teacher kendi `*_revision` alanlarıyla sabitlenir ve çözülen her commit `model_lineage.component_revisions` altına kaydedilir; merge-kaynağı yüklemeleri sabitlenmemiş kalır) |
 | CC4.1 | Değerlendirmeleri seçer, geliştirir, gerçekleştirir | `forgelm verify-audit`; `forgelm safety-eval` |
 | CC4.2 | İç kontrol eksikliklerini iletir | `pipeline.failed`/`reverted`/`erasure_failed` olayları |
 | CC5.1 | Kontrol aktivitelerini seçer, geliştirir | F-compliance-110 strict gate; auto-revert; staging |
@@ -66,7 +66,7 @@ ForgeLM tek-node CLI'dır; availability ağırlıklı olarak operatör-tarafıd�
 | Kontrol | ForgeLM katkısı |
 |---|---|
 | A1.1 Kapasite planlama | `forgelm doctor` resource report + `resource_usage` manifest |
-| A1.2 Olaylardan kurtarma | `auto_revert` swap-back; resume'da audit chain continuity |
+| A1.2 Olaylardan kurtarma | Başarısız aday yayımlanmaz. Silme seçeneği önceki yayımı korur. |
 | A1.3 Çevresel korumalar | OOS — substrate-side |
 
 ## Processing Integrity (PI1.x)
@@ -78,8 +78,8 @@ Güçlü ForgeLM katkısı.
 | PI1.1 Girdi kalitesi | `compute_dataset_fingerprint`; `data_governance_report` |
 | PI1.2 Sistem işleme | `forgelm verify-audit`; `data_audit_report.json` |
 | PI1.3 Çıktıların doğruluğu | `model_integrity.json` SHA-256 checksums; `model_card.md` |
-| PI1.4 Girdilerin izlenebilirliği | `data_provenance.json`'da ve `compliance_report.json`'un `data_provenance` bloğunda kayıtlı `compute_dataset_fingerprint` (dataset SHA-256 fingerprint) + `_fingerprint_hf_revision` (dataset HF Hub commit SHA'sı).  **SHA, yalnızca `hf_revision_source: loaded` olduğunda modeli eğiten korpusun kanıtıdır;** `unverified`, yüklemeyle hiçbir bağı olmayan manifest-zamanı bir Hub sorgusudur ve `unresolved` hiç SHA alınamadığı anlamına gelir.  `model_lineage`'de `_describe_adapter_method` + `config_hash` + `base_model_revision` + `component_revisions` |
-| PI1.5 Çıktıların izlenebilirliği | Annex IV bundle manifest + report + audit + integrity'i co-locate eder |
+| PI1.4 Girdilerin izlenebilirliği | `data_provenance.json`'da ve `compliance_report.json`'un `data_provenance` bloğunda kayıtlı `compute_dataset_fingerprint` (dataset SHA-256 fingerprint) + `_fingerprint_hf_revision` (dataset HF Hub commit SHA'sı).  **SHA, yalnızca `hf_revision_source: loaded` olduğunda modeli eğiten korpusun kanıtıdır;** `unverified`, yüklemeyle hiçbir bağı olmayan manifest-zamanı bir Hub sorgusudur ve `unresolved` hiç SHA alınamadığı anlamına gelir.  `compliance_report.json` kökünde `config_hash` ve `model_lineage` altında adaptör bilgisi, `base_model_revision` ve `component_revisions` |
+| PI1.5 Çıktıların izlenebilirliği | Uyumluluk raporları `compliance/`, olay zinciri `audit_log.jsonl`, model dosyası özetleri `final_model/model_integrity.json` yolundadır. Dağıtıcı bu ayrı kayıtları koşuma göre bir araya getirir. |
 
 ## Confidentiality (C1.x)
 

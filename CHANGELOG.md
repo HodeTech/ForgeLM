@@ -4,8 +4,29 @@ All notable changes to ForgeLM are documented here.
 
 ## [Unreleased]
 
+### Breaking
+
+- **Training exit codes:** a measured training gate failure exits `3` even with `evaluation.auto_revert: false`.
+  Auto-revert controls deletion of the unpublished candidate. A safety gate without usable evidence exits `2`
+  and retains the candidate. Neither outcome requests human approval or replaces a previous publication
+  (#87, #89, CR-A02-001, CR-A01-010).
+  In training CI, branch on `0` for publication, `2` for incomplete evaluation or runtime failure,
+  `3` for a rejected candidate, and `4` for pending approval. After an audit error, check `published`.
+- Automatic loss baseline measurement uses the same policy with either value of `evaluation.auto_revert`.
+
+### Changed
+
+- Approval CI examples preserve failure exit codes, and overdue-approval examples read numeric `age_seconds`.
+  The English and Turkish evidence guides document operator attribution and the separate audit, compliance and
+  model-integrity outputs (#73, #90, #94, #96, #99, #417, #448, #456).
+
 ### Fixed
 
+- Benchmark gates check the leaf tasks selected by harness tags or task YAML files. Failed `--stage` retries keep previously published model paths, including custom publication directories with `staging` in their name.
+  When the auto-revert audit record cannot be written, ForgeLM retains the candidate and attempts to record the failed run.
+- Benchmark means exclude aggregate group rows. DeepSpeed training uses explicit loss baselines and still enforces absolute loss ceilings.
+- Model publication moves its Annex IV evidence with the weights. Pipeline stage records distinguish publication, evaluation, and audit outcomes. Safety reports include their run ID.
+- The GitLab example verifies and reuses committed approvals from shared storage across deployment retries. Existing wizard sessions retain loss ceilings only where the old version applied them.
 - Safety training uses the installed probe set by default, including outside a source checkout.
   Enabled safety and judge gates validate their prompt files before loading a model (#88, CR-A01-004).
 - Safety and judge evaluation render user turns with the target model's chat template when available.

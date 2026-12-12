@@ -39,7 +39,7 @@ Hash zinciri, satır diske düştükten (`flush` + `fsync`) sonra ilerler; kirli
 | `pipeline.started`         | Çok-aşamalı pipeline orchestrator yeni bir koşu başlattı (`--resume-from` değil). | `pipeline_run_id`, `config_hash`, `stage_count`, `stage_names`                   | 12    |
 | `pipeline.force_resume`    | `--resume-from`, saklanan config-hash uyuşmazlığını `--force-resume` ayarlı olduğu için geçti. | `pipeline_run_id`, `old_config_hash`, `new_config_hash`            | 12    |
 | `pipeline.stage_started`   | Bir pipeline aşaması çalışmaya başladı (aşama-config birleştirme + doğrulama sonrası). | `pipeline_run_id`, `stage_name`, `stage_index`, `input_model`, `input_source` | 12    |
-| `pipeline.stage_completed` | Bir pipeline aşaması bitti — başarıda `gate_decision=passed`, revert-dışı başarısızlıkta `failed`. | `pipeline_run_id`, `stage_name`, `gate_decision`, `metrics` (yalnız başarıda), `auto_revert_triggered` (yalnız başarısızlık yolunda) | 12 |
+| `pipeline.stage_completed` | Bir pipeline aşaması bitti — başarıda `gate_decision=passed`, revert-dışı başarısızlıkta `failed`. | `pipeline_run_id`, `stage_name`, `gate_decision`, `metrics` (yalnız başarıda), `auto_revert_triggered` (yalnız başarısızlık yolunda), `published`, `evaluation_passed` | 12 |
 | `pipeline.resume_refused`  | `--resume-from`, önceki bir aşama hâlâ insan onayı beklediği için reddedildi (Article 14 gate henüz geçilmemiş). | `pipeline_run_id`, `requested_stage`, `blocking_stage`, `blocking_status` | 12, 14 |
 | `pipeline.stage_gated`     | Bir aşama Article 14 insan-onay gate'inde durdu (exit 4); pipeline operatör eylemi bekleyerek durur. | `pipeline_run_id`, `stage_name`, `gate_decision` (`approval_pending`), `staging_path` | 12, 14 |
 | `pipeline.stage_reverted`  | Bir aşamanın post-train gate'i modeli auto-revert etti (`auto_revert_triggered=true`); zincir durur. | `pipeline_run_id`, `stage_name`, `gate_decision` (`failed`), `auto_revert_triggered` | 12, 15 |
@@ -56,8 +56,8 @@ Hash zinciri, satır diske düştükten (`flush` + `fsync`) sonra ilerler; kirli
 
 | Event                          | Ne zaman emit edilir                                                                                              | Payload                                                       | Madde |
 |--------------------------------|--------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|-------|
-| `model.reverted`               | Auto-revert kalite regresyonu sonrası devreye girdi: kaydedilen model dizini **siliniyor**. Olay, silmeden *önce* yazılır; böylece `rmtree` başarısız olsa da kayıt kalır. _(Faz 8 — webhook bağlantılı.)_ | `reason` (tetikleyen kapı: `benchmark` / `safety` / `judge` / vs.), `detail` (kapıdan gelen insan-okunabilir hata sebebi) | 15    |
-| `model.revert_failed`          | Auto-revert kaydedilen model dizinini silmeye çalıştı ve silme **başarısız oldu**: artifact'lar hâlâ diskte. Silmeden önce yazılan ve düzenlenemeyen `model.reverted` kaydını geri çeker. Webhook tarafında `training.reverted` değil `training.failure` ile eşlenir. | `reason` (tetikleyen kapı), `path` (kaldırılamayan dizin), `error_class` | 15    |
+| `model.reverted`               | Ölçülen ihlalden sonra silme girişiminden önce yazılır. Sonucu okumak için varsa `model.revert_failed` olayını da kontrol edin. | `reason` (tetikleyen kapı: `benchmark` / `safety` / `judge` / vs.), `detail` (kapıdan gelen insan-okunabilir hata sebebi) | 15    |
+| `model.revert_failed` | Silme başarısız oldu veya denetim kaydı doğrulanamadığı için silme atlandı. Varsa önceki `model.reverted` kaydını geri çeker. | `reason`, `path`, silme hatasında `error_class` veya silme atlandığında `deletion_skipped: true` | 15 |
 | `model.integrity_verified`     | Model kartı ve deployer talimatları dahil model yapıtları hash'lendi ve `model_integrity.json` yazıldı. Bağımsız doğrulamayı değil, üretimi kaydeder. | `artifacts` (hash'lenen dosya sayısı)                         | 15    |
 | `audit.classifier_load_failed` | Güvenlik sınıflandırıcısı (örn. Llama Guard) yüklenemedi. Koşu yine `passed=False` kaydeder.                       | `classifier`, `reason`                                        | 15    |
 
@@ -68,7 +68,7 @@ Hash zinciri, satır diske düştükten (`flush` + `fsync`) sonra ilerler; kirli
 | `compliance.governance_exported` | Madde 10 veri yönetişim raporu diske yazıldı.                                 | `output_path`, `dataset_count`                   | 10            |
 | `compliance.governance_section_missing` | Yönetişim raporu yazıldı ancak Madde 10 veri-kalitesi bölümü eksikti (`data_audit_report.json` yok). | `section`, `expected_path`              | 10            |
 | `compliance.governance_failed`   | Yönetişim raporu üretimi iptal edildi (örn. şema uyumsuzluğu).                | `reason`                                          | 10            |
-| `compliance.artifacts_exported`  | Annex IV teknik dokümantasyon paketi (manifest, model card, audit zip) yazıldı. | `output_dir`, `files`, `governance_ok`           | 11, Annex IV  |
+| `compliance.artifacts_exported`  | Eğitim manifesti, veri kökeni, Annex IV ve varsa veri yönetişimi çıktıları yazıldı. | `output_dir`, `files`, `governance_ok`           | 11, Annex IV  |
 | `compliance.artifacts_export_failed` | Annex IV / Madde 11 manifest export'u başarısız oldu veya yarım kaldı (disk dolu, SIGKILL, serileştirme hatası). | `reason`                                          | 11, Annex IV  |
 
 ### Madde 17 — GDPR Silinme Hakkı (Phase 21 — `forgelm purge`)
@@ -161,8 +161,8 @@ damgasıyla kurabilir. Uygulama: `forgelm/webhook.py`.
 | Webhook `event` | Denetim günlüğü karşılığı | Tetikleyici | Kapı (gate) | Zorunlu payload alanları |
 |---|---|---|---|---|
 | `training.start` | `training.started` | `train()` çağrıldı, model yüklenmeden önce. | `webhook.notify_on_start` | `run_name`, `status="started"` |
-| `training.success` | `pipeline.completed` | Koşu revert veya bekleyen onay olmadan tamamlandı. `evaluation.auto_revert: true` ile karara varan tüm kapılar geçildi (sınıflandırıcı yükleme veya protokol hatalarında koşu `safety.evaluation_completed: false` ile tamamlanabilir); varsayılan `auto_revert: false` ile bir kapı geçemediği halde yalnızca kaydedildiğinde de tetiklenir (model yine terfi eder). | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
-| `training.failure` | `pipeline.failed` | Eğitim sürecinin kendisi hata fırlattı (OOM, veri seti hatası, yakalanmayan istisna). | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (maskelenmiş, ≤2048 karakter) |
+| `training.success` | `pipeline.completed`, `human_approval.granted` | Model doğrudan veya onaydan sonra yayımlandı. | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
+| `training.failure` | `pipeline.failed`, `model.revert_failed` | Çalışma zamanı hatası, tamamlanamayan değerlendirme, korunan başarısız aday veya silme hatası. | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
 | `training.reverted` | `model.reverted` | Eğitim sonrası bir kapı (değerlendirme, güvenlik, hakem, benchmark) çalışmayı reddetti ve `_revert_model` adaptörleri sildi. | `webhook.notify_on_failure` | `run_name`, `status="reverted"`, `reason` (maskelenmiş, ≤2048 karakter) |
 | `approval.required` | `human_approval.required` | Çalışma başarılı oldu, `evaluation.require_human_approval=true`, model insan incelemesi için staging'de (EU AI Act Madde 14). | `webhook.notify_on_success` | `run_name`, `status="awaiting_approval"`, `model_path` |
 | `pipeline.started` | `pipeline.started` | Çok-aşamalı bir pipeline koşusu başlar, herhangi bir aşama çalışmadan önce. | `webhook.notify_on_start` | `run_name`, `status="started"`, `stage_count` |
@@ -171,13 +171,11 @@ damgasıyla kurabilir. Uygulama: `forgelm/webhook.py`.
 
 ### Bu yaşam döngüsü durumlarından ikisinin neden ayrıldığı
 
-- **`training.failure` vs `training.reverted`** — dashboard'ların
-  "trainer çöktü" ile "trainer başarılı oldu fakat kalite / güvenlik /
-  hakem kapısı reddetti" durumlarını ayırt etmesi gerekir. Her ikisi
-  de operasyonel olarak eyleme dönüşürdür, ancak farklı runbook'lar
-  gerektirir. Faz 8, bir Slack kanalının iki vakayı farklı renk
-  kodlayabilmesi için (`#ff0000` ve `#ff9900`) tam da bu nedenle
-  `notify_reverted`'i tanıttı.
+- **`training.failure` ve `training.reverted`** — `auto_revert: false`
+  olduğunda ölçülen eşik ihlalinde aday saklanır ve `training.failure`
+  gönderilir. Çalışma zamanı hatalarında, eksik değerlendirmelerde ve
+  başarısız silmelerde de `training.failure` gönderilir. Otomatik silme
+  adayı kaldırdığında ForgeLM `training.reverted` gönderir.
 - **`approval.required`** — çalışma başarılı olduktan *sonra*, fakat
   operatör dağıtımı onaylamadan *önce* yayılır. Bu bir başarısızlık
   değil; bir duraklamadır. `training.failure` üzerinde otomatik

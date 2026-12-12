@@ -1343,9 +1343,9 @@ class TestQLoraQuantFlagsEmitted:
 
 
 class TestWebhookConfigDefaultsParity:
-    """P14 — auto_revert.max_acceptable_loss carries default 2.0 like web wizard."""
+    """The loss ceiling is independent of candidate deletion."""
 
-    def test_auto_revert_emits_default_2_0_when_blank(self, isolated_state_dir):
+    def test_auto_revert_does_not_set_a_loss_ceiling_when_blank(self, isolated_state_dir):
         state = wizard._WizardState()
         with patch(
             "builtins.input",
@@ -1360,7 +1360,7 @@ class TestWebhookConfigDefaultsParity:
             ),
         ):
             wizard._orchestrator._step_evaluation(state)
-        assert state.config["evaluation"]["max_acceptable_loss"] == pytest.approx(2.0)
+        assert "max_acceptable_loss" not in state.config["evaluation"]
 
 
 # ---------------------------------------------------------------------------
@@ -1881,6 +1881,7 @@ class TestPRDA2EvaluationHonorsExisting:
             "builtins.input",
             side_effect=_input_returning(
                 "n",  # auto-revert
+                "",  # keep the current loss ceiling
                 "n",  # safety
                 "n",  # benchmark — explicit decline
                 "n",  # judge — explicit decline
@@ -1898,6 +1899,7 @@ class TestPRDA2EvaluationHonorsExisting:
             "builtins.input",
             side_effect=_input_returning(
                 "n",  # answer "no" to auto-revert (override the True default)
+                "",  # keep the current loss ceiling
                 "n",  # safety
                 "n",  # benchmark
                 "n",  # judge
@@ -1911,6 +1913,7 @@ class TestPRDA2EvaluationHonorsExisting:
         # explicit-disable contract: a "no" must override the loaded
         # state, leaving auto_revert disabled (False) on the rebuild.
         assert state.config["evaluation"].get("auto_revert") is False
+        assert state.config["evaluation"]["max_acceptable_loss"] == pytest.approx(1.5)
 
 
 class TestStrictTierSafetyDeclineNotice:
@@ -1927,6 +1930,7 @@ class TestStrictTierSafetyDeclineNotice:
             "builtins.input",
             side_effect=_input_returning(
                 "n",  # decline auto-revert
+                "",  # keep the current loss ceiling
                 "n",  # decline safety eval (default is Y/n under strict tier)
                 "n",  # decline benchmark
                 "n",  # decline judge
@@ -1950,6 +1954,7 @@ class TestStrictTierSafetyDeclineNotice:
             "builtins.input",
             side_effect=_input_returning(
                 "n",  # decline auto-revert
+                "",  # keep the current loss ceiling
                 "n",  # decline safety eval
                 "n",  # decline benchmark
                 "n",  # decline judge

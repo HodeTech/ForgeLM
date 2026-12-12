@@ -7,6 +7,8 @@ log fixtures so the tests stay torch-free and run on every CI matrix combo.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 
 # ---------------------------------------------------------------------------
 # Helpers (mirror tests/test_human_approval_gate.py)
@@ -187,6 +189,42 @@ class TestApprovalsPending:
         assert summary["staging_exists"] is True
         assert summary["metrics"] == {"eval_loss": 0.42}
         assert summary["reason"] == "require_human_approval=true"
+
+    @pytest.mark.skipif(not shutil.which("jq"), reason="needs jq to exercise the documented polling query")
+    def test_documented_overdue_queries_use_numeric_age_from_pending_json(self, tmp_path, capsys):
+        from forgelm.cli import _run_approvals_cmd
+
+        now = datetime.now(timezone.utc)
+        audit_log = tmp_path / "audit_log.jsonl"
+        fixtures = {
+            "overdue": (now - timedelta(days=2)).isoformat(),
+            "recent": (now - timedelta(hours=1)).isoformat(),
+            "future": (now + timedelta(hours=1)).isoformat(),
+            "unknown": "no timestamp",
+        }
+        for run_id, timestamp in fixtures.items():
+            _write_event(audit_log, "human_approval.required", run_id, timestamp=timestamp)
+
+        with pytest.raises(SystemExit) as exc:
+            _run_approvals_cmd(_build_args(tmp_path, pending=True), output_format="json")
+        assert exc.value.code == 0
+        output = capsys.readouterr().out
+        ages = {item["run_id"]: item["age_seconds"] for item in json.loads(output)["pending"]}
+        assert ages["overdue"] > 86400
+        assert 0 < ages["recent"] < 86400
+        assert ages["future"] < 0 and ages["unknown"] is None
+
+        guides = Path(__file__).resolve().parents[1] / "docs" / "guides"
+        for name in ("human_approval_gate.md", "human_approval_gate-tr.md"):
+            page = (guides / name).read_text(encoding="utf-8")
+            polling_blocks = [block for block in page.split("```")[1::2] if "age_seconds" in block]
+            assert len(polling_blocks) == 2
+            for block, expected in zip(polling_blocks, ("::warning::overdue pending >24h", "1")):
+                query = block.split("jq ", 1)[1].split("'", 2)[1]
+                result = subprocess.run(
+                    ["jq", "-r", query], input=output, capture_output=True, text=True, check=True, timeout=10
+                )
+                assert result.stdout.strip() == expected
 
     def test_pending_summary_includes_config_hash(self, tmp_path: Path, capsys) -> None:
         """XP-11 / F-P4-OPUS-05: when the human_approval.required event records

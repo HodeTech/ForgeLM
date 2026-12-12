@@ -33,8 +33,8 @@ Exactly **eight webhook events** exist. A receiver must expect no others from a 
 | `event` | Fires when | Gated by | `status` | Attachment `color` |
 |---|---|---|---|---|
 | `training.start` | A single-stage run entered `train()`, before model load. | `webhook.notify_on_start` | `started` | `#0052cc` |
-| `training.success` | The run completed without a revert and without a pending approval. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
-| `training.failure` | Training itself raised — OOM, dataset error, unhandled exception. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
+| `training.success` | The model was published. | `webhook.notify_on_success` | `succeeded` | `#36a64f` |
+| `training.failure` | Runtime failure, incomplete evaluation, retained failed candidate, failed deletion, or human rejection. | `webhook.notify_on_failure` | `failed` | `#ff0000` |
 | `training.reverted` | Training succeeded, then a post-training gate (evaluation, safety, judge, or benchmark) rejected the run and the adapters were deleted. | `webhook.notify_on_failure` | `reverted` | `#ff9900` |
 | `approval.required` | The run succeeded, `evaluation.require_human_approval: true`, and the model is staged for reviewer sign-off (EU AI Act Art. 14). | `webhook.notify_on_success` | `awaiting_approval` | `#f2c744` |
 | `pipeline.started` | A **fresh** multi-stage pipeline run begins, before any stage executes. Not emitted on `--resume-from` — see [When these events do *not* fire](#when-these-events-do-not-fire). | `webhook.notify_on_start` | `started` | `#0052cc` |
@@ -43,7 +43,7 @@ Exactly **eight webhook events** exist. A receiver must expect no others from a 
 
 Four points a receiver author usually gets wrong:
 
-- **`training.success` does not mean every gate passed.** With `evaluation.auto_revert: true` it does. With the shipped default `auto_revert: false`, it *also* fires when a gate failed, was recorded, and the model was promoted anyway. If your dashboard treats this event as "quality verified", read `metrics` rather than the event name.
+- **`training.success` reports publication.** Read `evaluation.loss_gate_completed` for details about missing validation-loss measurements.
 - **`approval.required` is a pause, not a failure.** A receiver that auto-pages on `training.failure` must not page on this. It is gated by `notify_on_success` on purpose: an operator who silenced success notifications does not want approval pings either.
 - **`pipeline.*` events are emitted *alongside* the per-stage `training.*` events**, not instead of them. Each stage's `ForgeTrainer` still fires its own lifecycle events, so a pre-existing dashboard filtering on `training.failure` keeps working unchanged when its operator adopts a pipeline config.
 - **`pipeline.completed` collides by name with an audit-log event of the same identifier.** This is a known wire/audit collision. Correlate on the payload field set, never on the name alone.

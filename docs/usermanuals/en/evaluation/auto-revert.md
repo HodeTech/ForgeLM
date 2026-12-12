@@ -5,16 +5,11 @@ description: With auto-revert enabled, a measured gate failure triggers candidat
 
 # Auto-Revert
 
-When a gate establishes a measured threshold breach and `evaluation.auto_revert` is enabled, ForgeLM attempts to delete the current candidate, records the incident, and exits with code 3. If blank responses prevent a usable safety verdict, the candidate is kept and training exits with code 2. A breach established by the remaining scored responses still follows the configured auto-revert policy.
+A measured gate breach blocks publication and exits with code 3. When `evaluation.auto_revert` is enabled, ForgeLM attempts to delete the current candidate. A benchmark, safety or judge evaluation without a usable verdict exits with code 2 and retains the candidate.
 
 :::warn
 **Auto-revert deletes the current candidate.** ForgeLM writes candidate weights to a run-specific staging directory. Publication follows successful evaluation and any required human approval. Auto-revert preserves the previous published model.
 :::
-
-Two things are worth separating up front, because they are the two most common surprises:
-
-1. **When `evaluation.auto_revert: false`**, a measured threshold failure is recorded, the model is kept, and training can finish with exit `0`.
-2. **When the gate stops the run for lack of usable evidence**, the model is kept. The cases that exit `2` are listed below.
 
 ## Decision flow
 
@@ -24,7 +19,7 @@ flowchart TD
     Check{Loss, benchmark,<br/>safety and judge gates}
     Enabled{auto_revert: true?}
     OK([Continue to approval or completion])
-    Kept([Keep the model and record the breach])
+    Kept([Keep the candidate<br/>exit 3])
     Incomplete([Keep the model<br/>exit 2])
     Revert([Attempt deletion<br/>exit 3])
     Start --> Check
@@ -51,7 +46,7 @@ Any of these fails the gate. Whether the failure *also* deletes the model depend
 
 ForgeLM keeps the weights and stops with exit `2` when a benchmark or judge evaluation cannot produce usable evidence. This includes benchmark execution errors, an unavailable judge service, and judge evidence below `min_valid_fraction`. A missing or unusable prompt file detected during config preflight exits `1`.
 
-When blank model responses prevent a usable safety verdict, training keeps the weights and stops with exit `2`. For other safety-evaluation problems, such as a classifier that fails to load or emits unreadable verdicts, training can continue with `safety.evaluation_completed: false` in its record. Standalone `forgelm safety-eval` exits `2` whenever it produces no usable verdict.
+Classifier load failures and other unavailable safety verdicts keep the unpublished candidate and stop training with exit 2. See the safety report for details.
 
 When a configured validation-loss gate has no measurement, ForgeLM records `passed: null` and the reason in the `evaluation.loss_gate_completed` audit event. This covers GRPO, a missing validation split, and a trainer that omits `eval_loss`.
 
@@ -75,7 +70,7 @@ The event name is `model.reverted`. It carries exactly two payload fields — `r
 
 2. Removes the candidate directory with `shutil.rmtree`.
 3. If deletion succeeds or the directory is already absent, clears `final_model_path` and `staging_path` and sends the `training.reverted` [webhook](#/operations/webhooks).
-4. If deletion fails, logs the error, writes `model.revert_failed`, retains both paths, and sends `training.failure`. Manual cleanup may be required.
+4. On failed deletion, ForgeLM writes `model.revert_failed`, sends `training.failure`, and reports a remaining directory in `cleanup_path`.
 5. Exits with code 3 in either case.
 
 ## Configuration
@@ -124,11 +119,9 @@ Auto-revert pairs naturally with CI exit codes:
 
 ```yaml
 # .github/workflows/train.yml
-# Requires evaluation.auto_revert: true in configs/run.yaml —
-# With the default (false), a measured breach can still exit 0.
 - name: Train and evaluate
   run: forgelm --config configs/run.yaml
-  # 0: success, 2: evaluation incomplete, 3: candidate reverted
+  # 0: published, 2: evaluation incomplete, 3: measured gate failure
 ```
 
 CI failures from exit 3 are *expected* — they mean the gate caught a regression. Don't suppress them; investigate.
@@ -136,7 +129,7 @@ CI failures from exit 3 are *expected* — they mean the gate caught a regressio
 ## Common pitfalls
 
 :::warn
-**Disabling auto-revert "to ship today".** Almost always the wrong call. If you really need to ship, set the floor lower for one run with a clear comment and a follow-up issue. The audit log will record the override.
+**Confusing retention with approval.** A failed gate blocks publication even when candidate deletion is disabled.
 :::
 
 :::warn
@@ -144,7 +137,7 @@ CI failures from exit 3 are *expected* — they mean the gate caught a regressio
 :::
 
 :::warn
-**Expecting one exit code for all gate outcomes.** With the default `auto_revert: false`, a measured breach is recorded and training can finish with exit `0`. An incomplete evaluation that stops training exits `2`. The result reports the retained candidate in `staging_path` with `awaiting_approval: false`.
+**Locate the retained candidate.** Exit 2 for an incomplete evaluation reports weights already saved in `staging_path`. Exit 3 includes that path only if the candidate was retained. Check `cleanup_path` for remnants after failed deletion. `awaiting_approval: false` means the run has no approval request.
 :::
 
 :::tip

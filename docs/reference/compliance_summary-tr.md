@@ -57,12 +57,14 @@ Düzenleyicinin sorduğu vs ForgeLM'in cevapladığı:
 
 ## ForgeLM her gereksinimi nerede karşılar
 
+Model dizini, onay için hazırlama aşamasındayken de kendi `compliance/` kanıt paketini taşır. Aday ve kanıtları birlikte yayımlanır. Çıktı dizinindeki eski `compliance/` kopyası yayım sonrasında güncellenir.
+
 ### Güvenlik değerlendirme + auto-revert
 
 - Implementasyon: `forgelm.trainer` post-training değerlendirme zinciri;
-  regresyonda baseline'a düşmeyi `auto_revert` flag tetikler.
+  ölçülmüş bir gerileme adayın yayımını durdurur. `auto_revert` adayı silmeyi dener ve önceki yayımı korur.
 - Kanıt: `safety_results.json` (prompt-başına sınıflandırma);
-  `model.reverted` audit event regresyon delta ile.
+  `auto_revert: true` olduğunda ForgeLM, adayı silmeden önce `reason` (kapı) ve `detail` (kararın gerekçesi) alanlarıyla `model.reverted` olayını yazar. Silme başarısız olursa `model.revert_failed` bunu kayda geçirir. `auto_revert: false` olduğunda ölçülen gerilemede aday saklanır ve `model.reverted` yerine `pipeline.failed` yazılır.
 - Konfigürasyon: `evaluation.safety.enabled`,
   `evaluation.auto_revert`, `evaluation.safety.scoring`,
   `evaluation.safety.min_safety_score`.
@@ -252,9 +254,9 @@ Tam alan semantiği ve config yüzeyi:
 
 - Implementasyon: `evaluation.require_human_approval: true` olduğunda
   eğitilmiş model `<output_dir>/final_model.staging.<run_id>/`'a iner
-  ve trainer-olmayan bir operatörden `forgelm approve <run_id>
-  --output-dir <output_dir>` bekler (pozisyonel `run_id`; `--run-id`
-  bayrağı yoktur).
+  ve koşum kimliğini konumsal argüman olarak alan `forgelm approve <run_id>
+  --output-dir <output_dir>` komutunu bekler. Dağıtıcı, onaylayıcıları doğrular
+  ve eğitim ile onay rollerini ayırır.
 - Listeleme: `forgelm approvals --pending --output-dir <dir>` (Phase 37 — `--output-dir` zorunludur).
 - Audit: `human_approval.required/granted/rejected` event'leri.
 

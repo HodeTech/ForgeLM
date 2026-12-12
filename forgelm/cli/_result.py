@@ -31,6 +31,11 @@ def _build_result_json_envelope(result) -> dict:
     # while awaiting approval. Only awaiting_approval permits approval actions.
     if result.staging_path:
         output["staging_path"] = result.staging_path
+    if getattr(result, "audit_error", None):
+        output["audit_error"] = result.audit_error
+        output["published"] = result.published
+    if getattr(result, "cleanup_path", None):
+        output["cleanup_path"] = result.cleanup_path
     if result.benchmark_scores is not None:
         output["benchmark"] = {
             "scores": result.benchmark_scores,

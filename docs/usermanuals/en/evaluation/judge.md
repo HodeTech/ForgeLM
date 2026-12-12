@@ -65,7 +65,7 @@ ForgeLM writes `<output_dir>/judge/judge_results.json`.
 
 `valid_count` counts usable scores. A prompt the target model could not answer has `score: null` and is skipped by the judge. When generation raised, the row also has `generation_failed: true`. Prompt, response and explanation text are stored when `include_eval_samples: true`.
 
-An unavailable judge or evidence below `min_valid_fraction` sets `evaluation_completed: false` and records the reason. Training stops with exit `2` and keeps the weights regardless of `auto_revert`. A completed evaluation with `average_score < min_score` exits `3` and requests deletion when `auto_revert: true`. With `auto_revert: false`, the measured threshold failure is recorded and training can finish with exit `0`.
+Unavailable judge evidence stops training with exit 2 and retains the candidate. A completed evaluation with `average_score < min_score` stops training with exit 3. `auto_revert: true` attempts candidate deletion. The default `false` retains the unpublished candidate.
 
 ## Judge-model choice
 

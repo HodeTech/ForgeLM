@@ -279,6 +279,8 @@ forgelm --config my_config.yaml --compliance-export ./audit/
 
 ## Exit Codes
 
+A measured gate breach stops publication with exit 3. An unavailable safety or judge verdict exits 2. With `min_score: null`, a benchmark task may omit accuracy. With a floor set, a missing task or accuracy metric exits 2. An invalid score or a benchmark execution failure exits 2 with either setting.
+
 | Code | Meaning | CI/CD Action |
 |------|---------|-------------|
 | `0` | Success | Deploy model |

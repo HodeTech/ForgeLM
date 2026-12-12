@@ -23,7 +23,7 @@
 |---|---|---|
 | A.5.1 Bilgi güvenliği için politikalar | FL-helps | `audit_event_catalog.md` neyin loglandığını dokümante eder |
 | A.5.2 Bilgi güvenliği rolleri ve sorumlulukları | FL-helps | `FORGELM_OPERATOR` + `roles_responsibilities.md` |
-| A.5.3 Görev ayrılığı | FL-helps | `human_approval.required/granted` onaylayıcı kimliğini (`FORGELM_OPERATOR`'dan, yoksa OS kullanıcısından) **kaydeder**, böylece eğitici ≠ onaylayıcı denetlenebilir; ForgeLM kendisi self-approval'ı reddetmez. Runner ve reviewer kimliklerini kimlik sağlayıcınızda ayrık tutun |
+| A.5.3 Görev ayrılığı | FL-helps | `human_approval.required` eğitim operatörünü, `human_approval.granted` ve `human_approval.rejected` karar operatörünü kaydeder. Eğitim ve onay rollerinin ayrımını kimlik sağlayıcınızda uygulayın. |
 | A.5.4 Yönetim sorumlulukları | FL-helps | `forgelm doctor`; `compliance_report.json`; `training_manifest.yaml` |
 | A.5.5 Yetkililerle iletişim | OOS | — |
 | A.5.6 Özel ilgi gruplarıyla iletişim | OOS | — |
@@ -49,7 +49,7 @@
 | A.5.26 Bilgi güvenliği olaylarına yanıt | FL-helps | Audit chain HMAC öncesi/sonrası durumu korur |
 | A.5.27 Bilgi güvenliği olaylarından öğrenme | FL-helps | `model.reverted` olayları post-mortem kanıtı biriktirir |
 | A.5.28 Kanıt toplama | FL | `audit_log.jsonl` forensic-grade; `forgelm verify-audit` doğrular |
-| A.5.29 Aksaklık sırasında bilgi güvenliği | FL-helps | `auto_revert` baseline-flip; `model.reverted` olayı |
+| A.5.29 Aksaklık sırasında bilgi güvenliği | FL-helps | Ölçülmüş eşik ihlalinde aday yayımlanmaz. Silme seçildiyse `model.reverted` olayı yazılır. |
 | A.5.30 İş sürekliliği için ICT hazırlığı | OOS | — |
 | A.5.31 Yasal, kanuni, düzenleyici ve sözleşmesel gerekliliklerin tanımlanması | FL-helps | EU AI Act + GDPR mappings; Annex IV bundle |
 | A.5.32 Fikri mülkiyet hakları | FL-helps | HF model-card metadata (SBOM lisans verisi taşımaz) |
@@ -99,14 +99,14 @@ SoA'sının uçtan uca auditable olması için tamlık adına listelenmiştir.
 | Kontrol | Tier | ForgeLM kanıtı |
 |---|---|---|
 | A.8.1 Kullanıcı uç cihazları | FL-helps | `forgelm doctor` env özeti |
-| A.8.2 Ayrıcalıklı erişim hakları | FL-helps | Operator attribution; approval-gate operator separation |
+| A.8.2 Ayrıcalıklı erişim hakları | FL-helps | Denetim kayıtları operatöre atfedilir. Eğitim ve onay rollerini dağıtıcı ayırır. |
 | A.8.3 Bilgi erişim kısıtlaması | FL | Salted identifier hashing; `forgelm reverse-pii` Madde 15 |
 | A.8.4 Kaynak koduna erişim | FL-helps | `model.trust_remote_code=False` default; `model.revision` temel-model deposunu sabitler ve bu, `trust_remote_code: true` ile çalıştırılacak depo-içi kodu sınırlar.  `_fingerprint_hf_revision` yalnızca **dataset** deposunu kapsar ve çalıştırılabilir kod hakkında kanıt değildir |
 | A.8.5 Güvenli kimlik doğrulama | FL-helps | `safe_post` non-HTTPS'de auth header reddeder |
 | A.8.6 Kapasite yönetimi | FL-helps | `forgelm doctor` resource report; `resource_usage` manifest block |
 | A.8.7 Kötü amaçlı yazılıma karşı koruma | OOS | — |
 | A.8.8 Teknik zafiyetlerin yönetimi | FL-helps | SBOM; `pip-audit` nightly; `bandit` CI |
-| A.8.9 Yapılandırma yönetimi | FL | YAML Pydantic ile valide (`extra="forbid"` her config bloğunda); `forgelm --dry-run` eğitim yapmadan resolve + valide eder; koşum başına `config_hash` (bkz. `compute_config_hash`) `training_manifest.yaml`'a, `human_approval.required` audit event'ine ve JSON çıktı zarfına bağlanır; `model_integrity.json`'da (`model.integrity_verified` audit event) çıktı artefaktlarının SHA-256 hash'leri |
+| A.8.9 Yapılandırma yönetimi | FL | YAML Pydantic ile valide (`extra="forbid"` her config bloğunda); `forgelm --dry-run` eğitim yapmadan resolve + valide eder; koşum başına `config_hash` (bkz. `compute_config_hash`) `compliance_report.json` dosyasına, `human_approval.required` audit event'ine ve JSON çıktı zarfına bağlanır; `model_integrity.json`'da (`model.integrity_verified` audit event) çıktı artefaktlarının SHA-256 hash'leri |
 | A.8.10 Bilgi silme | FL | `forgelm purge` Madde 17; salted-hash audit; `data.erasure_warning_memorisation` |
 | A.8.11 Veri maskeleme | FL | `forgelm audit` regex + Presidio ML-NER |
 | A.8.12 Veri sızıntısı önleme | FL | `forgelm reverse-pii` plaintext residual scan |

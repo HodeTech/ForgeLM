@@ -444,6 +444,7 @@ def run_safety_evaluation(
                 empty_response_count=empty_response_count,
             ),
             include_samples=include_samples,
+            run_id=getattr(audit_logger, "run_id", None),
         )
 
     return SafetyResult(

@@ -102,14 +102,11 @@ GPU'su olmayan bir makinede quickstart otomatik olarak daha küçük fallback mo
 
 ## 3. Konfigürasyonu doğrula (`--dry-run`)
 
-Eğitimden önce daima doğrulayın. `--dry-run` YAML'ınızı parse eder, her referans verilen dosyanın varlığını kontrol eder, model ve tokeniser metadata'sını indirir, yapısal sorunları raporlar — tek GPU saniyesi harcamadan:
+Eğitimden önce yapılandırmayı doğrulayın. `--dry-run` YAML şemasını ve yapılandırılmış değerlendirme girdilerini kontrol eder. Eğitim verisine erişim, tokenizer indirme ve çıktı dizinine yazma izinleri eğitim sırasında sınanır.
 
 ```shell
 $ forgelm --config configs/quickstart-customer-support.yaml --dry-run
-✓ config validates
-✓ datasets reachable
-✓ tokenizer downloadable
-✓ output directory writable
+=== DRY RUN COMPLETE — config is valid ===
 ```
 
 :::warn
@@ -157,10 +154,10 @@ Konumsal argüman, çalıştırma özetindeki `Model` satırında yazan temel mo
 
 ```text
 checkpoints/customer-support/          ← training.output_dir
-├── audit_log.jsonl                    ← Article 12 append-only event log, hash zincirli
+├── audit_log.jsonl                    ← hash zincirli eğitim olayları
 ├── audit_log.jsonl.manifest.json      ← genesis pin: verify-audit'in kesilmeyi tespit etmesini sağlar
 ├── compliance/
-│   ├── compliance_report.json         ← Article 11 manifesti (kanonik makine-okunur paket)
+│   ├── compliance_report.json         ← makinece okunabilen eğitim kaydı
 │   ├── training_manifest.yaml         ← koşunun operatör-okunur özeti
 │   ├── data_provenance.json           ← Article 10 veri seti parmak izi
 │   └── data_governance_report.json    ← Article 10 veri yönetimi kanıtı
@@ -181,7 +178,7 @@ Bazı dosyalar yalnızca YAML istediğinde oluşur:
 | `benchmark/benchmark_results.json` | benchmark kapısı açıksa |
 | `final_model/` yerine `final_model.staging.<run_id>/` | `evaluation.require_human_approval` açıksa, `forgelm approve` onu terfi ettirene kadar |
 
-`artifacts/` dizini ve tüm paketi kapsayan tek bir manifest yoktur. İki şey tamper-check'lidir: audit log kendi hash zinciriyle (`forgelm verify-audit`) ve `final_model/` `model_integrity.json` ile (`forgelm verify-integrity`). `compliance/` dosyalarını hiçbir şey hash'lemez; bu yüzden onları bir değişikliğin görüneceği bir yerde tutun, örneğin sürüm kontrolünde ya da bir kez yazılabilir depolamada.
+`forgelm verify-audit` olay zincirini denetler. `forgelm verify-integrity`, `final_model/model_integrity.json` içindeki SHA-256 özetlerini model dosyalarıyla karşılaştırır. `compliance/` dizini ayrı tutulur ve bu iki doğrulamanın kapsamı dışındadır. Bu dosyaların bütünlüğünü saklama katmanında koruyun.
 
 ## Sonraki adımlar
 
