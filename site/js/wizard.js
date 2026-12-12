@@ -80,7 +80,9 @@
   // ``localStorage`` here vs. XDG cache JSON there) and bump on their
   // own state-shape schedules, so a drift between the two numbers is
   // normal and not a synchronisation bug.
-  var STATE_VERSION = 4;
+  // Version 5 distinguishes an omitted policy from an explicit log_only policy.
+  var STATE_VERSION = 5;
+  var retainDefaults = { audit: 1825, staging: 7, ephemeral: 90, raw: 90 };
 
   // Trainer registry — single source of truth for the 6 trainer_type
   // values the schema accepts (TrainingConfig.trainer_type Literal in
@@ -272,7 +274,7 @@
       retentionEphemeral: 90,
       retentionRawDocuments: 90,
       // Training preflight records counts and may warn or block. The policy never deletes files.
-      retentionEnforce: 'log_only',
+      retentionEnforce: 'off',
       // Track which steps the operator tried to advance past while
       // failing required-field validation. The renderer reads this to
       // decide whether to paint inline error messages — so the FIRST
@@ -291,7 +293,7 @@
       var raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       var parsed = JSON.parse(raw);
-      if (!parsed || (parsed.v !== STATE_VERSION && parsed.v !== 3)) return null;
+      if (!parsed || (parsed.v !== STATE_VERSION && parsed.v !== 4 && parsed.v !== 3)) return null;
       // Merge with defaults so newly-added fields don't break old saves.
       var merged = defaultState();
       Object.keys(parsed).forEach(function (k) {
@@ -299,6 +301,14 @@
       });
       // Version 3 only emitted the loss ceiling when deletion was enabled.
       if (parsed.v === 3 && !parsed.autoRevert) merged.maxAcceptableLoss = null;
+      // Previous versions omitted the block when all values matched schema defaults.
+      if (parsed.v < 5 && (!parsed.retentionEnforce || parsed.retentionEnforce === 'log_only')) {
+        var unchanged = merged.retentionAuditLog === retainDefaults.audit &&
+          merged.retentionStaging === retainDefaults.staging &&
+          merged.retentionEphemeral === retainDefaults.ephemeral &&
+          merged.retentionRawDocuments === retainDefaults.raw;
+        merged.retentionEnforce = unchanged ? 'off' : 'log_only';
+      }
       merged.v = STATE_VERSION;
       // ``attemptedSteps`` is per-session — wiping it on every load
       // ensures the operator opens the wizard to a clean form, no
@@ -940,14 +950,7 @@
     // GDPR Article 5(1)(e) + 17 retention horizons. Only emit fields
     // that deviate from schema defaults (1825 / 7 / 90 / 90) so the
     // YAML stays terse for the typical case.
-    var retainDefaults = { audit: 1825, staging: 7, ephemeral: 90, raw: 90 };
-    var nonDefaultRetention =
-      state.retentionAuditLog !== retainDefaults.audit ||
-      state.retentionStaging !== retainDefaults.staging ||
-      state.retentionEphemeral !== retainDefaults.ephemeral ||
-      state.retentionRawDocuments !== retainDefaults.raw ||
-      (state.retentionEnforce && state.retentionEnforce !== 'log_only');
-    if (nonDefaultRetention) {
+    if (state.retentionEnforce && state.retentionEnforce !== 'off') {
       header(0, 'retention');
       if (state.retentionAuditLog !== retainDefaults.audit)
         k(1, 'audit_log_retention_days', String(state.retentionAuditLog));
@@ -957,11 +960,7 @@
         k(1, 'ephemeral_artefact_retention_days', String(state.retentionEphemeral));
       if (state.retentionRawDocuments !== retainDefaults.raw)
         k(1, 'raw_documents_retention_days', String(state.retentionRawDocuments));
-      // Schema default for enforce is 'log_only'; only emit when the
-      // operator picked a stricter mode.
-      if (state.retentionEnforce && state.retentionEnforce !== 'log_only') {
-        k(1, 'enforce', JSON.stringify(state.retentionEnforce));
-      }
+      k(1, 'enforce', JSON.stringify(state.retentionEnforce));
       blank();
     }
 
@@ -3033,6 +3032,10 @@
           var v = parseInt(inp.value, 10);
           if (!isNaN(v) && v >= 0) {
             state[field] = v;
+            if (state.retentionEnforce === 'off') {
+              state.retentionEnforce = 'log_only';
+              enforceSelect.value = 'log_only';
+            }
             persist();
             liveYaml();
           }
@@ -3052,13 +3055,10 @@
       body.appendChild(makeNumberRow('retentionRawDocuments',
         'wizard.retention.raw_documents.label', 'wizard.retention.raw_documents.hint'));
 
-      // ``enforce`` is a 3-way Literal (log_only | warn_on_excess |
-      // block_on_excess) — surfaced as a select. Default ``log_only``
-      // is the safe choice; ``block_on_excess`` is for regulated CI
-      // gates where silent extension of retention horizons is the
-      // bug we're trying to prevent.
+      // 'off' is a wizard-only choice. All three schema modes enable the policy.
       var enforceSelect = el('select', { id: controlId('retentionEnforce'), class: 'wizard-select' });
       [
+        { id: 'off',             labelKey: 'wizard.retention.enforce.off' },
         { id: 'log_only',        labelKey: 'wizard.retention.enforce.log_only' },
         { id: 'warn_on_excess',  labelKey: 'wizard.retention.enforce.warn' },
         { id: 'block_on_excess', labelKey: 'wizard.retention.enforce.block' }

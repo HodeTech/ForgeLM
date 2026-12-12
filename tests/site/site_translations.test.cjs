@@ -66,7 +66,7 @@ test('claims the code does not back stay out of the site copy', () => {
   }
   assert.deepEqual(found, []);
   for (const [locale, table] of Object.entries(translations)) {
-    assert.ok(table['wizard.retention.enforce.hint'].includes('forgelm purge --check-policy'), `${locale}: policy report`);
+    assert.ok(table['wizard.retention.enforce.hint'].includes('forgelm purge --check-policy --config CONFIG --output-dir OUTPUT_DIR'), `${locale}: policy report`);
     assert.ok(table['wizard.retention.enforce.block'].includes('3'), `${locale}: training gate exit code`);
     assert.ok(table['privacy.body'].includes('HF_HUB_DISABLE_TELEMETRY=1'), `${locale}: Hub telemetry default`);
     for (const key of ['wizard.retention.hint', 'wizard.retention.audit_log.hint', 'wizard.retention.staging.hint',
