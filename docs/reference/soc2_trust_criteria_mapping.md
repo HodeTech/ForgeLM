@@ -67,7 +67,7 @@ deployer-side.
 | Control | ForgeLM contribution |
 |---|---|
 | A1.1 Capacity planning | `forgelm doctor` resource report + `resource_usage` manifest |
-| A1.2 Recovery from incidents | `auto_revert` swap-back; audit chain continuity on resume |
+| A1.2 Recovery from incidents | Failed candidates remain unpublished. Candidate deletion preserves the earlier publication. |
 | A1.3 Environmental protections | OOS — substrate-side |
 
 ## Processing Integrity (PI1.x)

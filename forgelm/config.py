@@ -1223,7 +1223,7 @@ class EvaluationConfig(BaseModel):
         default=None,
         ge=0.0,
         allow_inf_nan=False,
-        description="Pre-training baseline loss for regression detection.  Auto-computed when validation set exists.",
+        description="Pre-training baseline loss for regression detection. When omitted or null, ForgeLM measures it with a validation split where supported.",
     )
     benchmark: Optional[BenchmarkConfig] = Field(
         default=None, description="Post-training benchmark via lm-evaluation-harness."

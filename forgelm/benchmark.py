@@ -7,6 +7,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from typing import Any, Dict, List, Optional, Tuple
 
 from ._strict_json import dumps_strict
@@ -97,6 +98,24 @@ def _parse_results(raw_results: Dict[str, Any]) -> Tuple[Dict[str, float], List[
             continue
         scores[task_name] = score
     return scores, invalid
+
+
+def _missing_task_results(tasks: List[str], result: Dict[str, Any], rows: Dict[str, Any]) -> List[str]:
+    """Check requested tasks and the harness's resolved leaves for omitted rows."""
+    configs = result.get("configs", {})
+    groups = result.get("groups", {})
+    subtasks = result.get("group_subtasks", {})
+    expected = set(configs) if isinstance(configs, dict) else set()
+    group_names = set(groups) if isinstance(groups, dict) else set()
+    if isinstance(subtasks, dict):
+        nested = {name: members for name, members in subtasks.items() if isinstance(members, list) and members}
+        group_names.update(nested)
+        expected.update(member for members in nested.values() for member in members if isinstance(member, str))
+    expected.difference_update(group_names)
+    resolved = expected | rows.keys() | group_names
+    missing = expected.difference(rows)
+    missing.update(pattern for pattern in tasks if not any(fnmatchcase(name, pattern) for name in resolved))
+    return sorted(missing)
 
 
 def _save_benchmark_json(
@@ -229,6 +248,7 @@ def run_benchmark(
     # Gated on ``min_score`` so a benchmark run purely for reporting, with no
     # threshold to satisfy, is not turned into a failure by a non-accuracy task.
     missing_tasks = [name for name in raw_results if name not in scores and name not in invalid_names]
+    omitted_tasks = _missing_task_results(tasks, results, raw_results) if min_score is not None else []
     # Fail closed on unusable measurements before consulting the threshold.
     # ``average_score < min_score`` is False when the average is NaN, so a
     # single NaN task score used to carry the whole run to ``passed=True`` —
@@ -236,7 +256,7 @@ def run_benchmark(
     # decision C-1 any invalid task fails the gate; a valid-fraction floor was
     # considered and deferred rather than adding a second threshold to defend
     # on a gate that until now passed NaN outright.
-    if invalid_tasks or (missing_tasks and min_score is not None):
+    if invalid_tasks or omitted_tasks or (missing_tasks and min_score is not None):
         passed = False
         evaluation_completed = False
         problems = []
@@ -247,6 +267,8 @@ def run_benchmark(
                 "A score that is not a finite number in [0.0, 1.0] cannot be compared against "
                 "min_score, so the gate fails rather than averaging around it."
             )
+        if omitted_tasks:
+            problems.append(f"Benchmark returned no results for: {', '.join(omitted_tasks)}.")
         if missing_tasks and min_score is not None:
             problems.append(
                 f"{len(missing_tasks)} task(s) reported no accuracy metric: {', '.join(missing_tasks)}. "

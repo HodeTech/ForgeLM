@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -677,35 +678,24 @@ def _step_evaluation(state: _WizardState) -> None:
     existing_evaluation = state.config.get("evaluation") or {}
     evaluation: Dict[str, Any] = copy.deepcopy(existing_evaluation)
     auto_revert_default = bool(existing_evaluation.get("auto_revert", False))
-    if _prompt_yes_no(
-        "Enable auto-revert (discard model if quality drops)?",
+    evaluation["auto_revert"] = _prompt_yes_no(
+        "Delete the candidate after a measured gate failure?",
         default=auto_revert_default,
-    ):
-        evaluation["auto_revert"] = True
-        existing_max_loss = existing_evaluation.get("max_acceptable_loss")
-        # When auto-revert is on but no explicit threshold is given,
-        # emit the web wizard's safe ``2.0`` default rather than leaving
-        # the field unset.  Mirrors ``site/js/wizard.js`` so the two
-        # surfaces produce equivalent YAMLs for the same answers.
-        prompt_default = str(existing_max_loss) if existing_max_loss is not None else ""
-        max_loss = _prompt("Max acceptable loss (leave empty for default 2.0)", prompt_default)
-        if max_loss.strip():
-            try:
-                evaluation["max_acceptable_loss"] = float(max_loss)
-            except ValueError:
-                _print(f"  '{max_loss}' is not a number; using default 2.0.")
-                evaluation["max_acceptable_loss"] = 2.0
-        else:
-            evaluation["max_acceptable_loss"] = 2.0
-    else:
-        # Explicit "no" — operator turned auto-revert OFF on this run.
-        # The deepcopy of ``existing_evaluation`` would otherwise leave
-        # ``auto_revert: true`` (and a stale ``max_acceptable_loss``)
-        # in the rebuild, ignoring the operator's choice.  Pin the
-        # contract: a "no" answer always disables, regardless of the
-        # loaded state.
-        evaluation["auto_revert"] = False
+    )
+    existing_max_loss = existing_evaluation.get("max_acceptable_loss")
+    default_loss = "" if existing_max_loss is None else str(existing_max_loss)
+    max_loss = _prompt("Max acceptable loss (enter 'none' to clear the ceiling)", default_loss).strip()
+    if not max_loss or max_loss.lower() == "none":
         evaluation.pop("max_acceptable_loss", None)
+    else:
+        try:
+            ceiling = float(max_loss)
+            if not math.isfinite(ceiling) or ceiling < 0:
+                raise ValueError
+        except ValueError:
+            _print("  Enter a finite, non-negative loss ceiling. Keeping the current setting.")
+        else:
+            evaluation["max_acceptable_loss"] = ceiling
     risk = state.config.get("compliance", {}).get("risk_classification", "minimal-risk")
     existing_safety = existing_evaluation.get("safety")
     safety_default_enabled = (risk in _STRICT_RISK_TIERS) or bool(

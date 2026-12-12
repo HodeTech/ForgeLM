@@ -66,7 +66,7 @@ ForgeLM tek-node CLI'dır; availability ağırlıklı olarak operatör-tarafıd�
 | Kontrol | ForgeLM katkısı |
 |---|---|
 | A1.1 Kapasite planlama | `forgelm doctor` resource report + `resource_usage` manifest |
-| A1.2 Olaylardan kurtarma | `auto_revert` swap-back; resume'da audit chain continuity |
+| A1.2 Olaylardan kurtarma | Başarısız aday yayımlanmaz. Silme seçeneği önceki yayımı korur. |
 | A1.3 Çevresel korumalar | OOS — substrate-side |
 
 ## Processing Integrity (PI1.x)

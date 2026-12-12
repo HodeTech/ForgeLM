@@ -61,9 +61,9 @@ What the regulator asks vs. how ForgeLM answers:
 ### Safety evaluation + auto-revert
 
 - Implementation: `forgelm.trainer` post-training evaluation chain;
-  `auto_revert` flag triggers fall-back to baseline on regression.
+  a measured regression blocks publication. `auto_revert` attempts candidate deletion while preserving the previous publication.
 - Evidence: `safety_results.json` (per-prompt classification);
-  `model.reverted` audit event with regression delta.
+  `model.reverted` audit event with `reason` (the gate) and `detail` (the decision).
 - Configuration: `evaluation.safety.enabled`,
   `evaluation.auto_revert`, `evaluation.safety.scoring`,
   `evaluation.safety.min_safety_score`.

@@ -332,7 +332,7 @@ Things deployers get wrong on their first audit:
    Back **both** files up to the same write-once substrate for
    full tamper-detection coverage.
 5. **Treating a retained candidate as published.** Exit 2 or 3 stops
-   the run before publication and approval. Use `staging_path` for investigation.
+   the run before publication when an evaluation stops it. Use `staging_path` for a retained candidate. On a completion audit error, exit 2 can accompany `published: true`.
 6. **Running ForgeLM with `FORGELM_ALLOW_ANONYMOUS_OPERATOR=1` in
    production.** That env var exists for short-lived test runs only.
    Production runs without operator identity are an ISO A.6.4 +

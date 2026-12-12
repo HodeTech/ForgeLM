@@ -22,7 +22,7 @@ evaluation:
 
 ForgeLM görev skorlarının ortalamasını `min_score` ile karşılaştırır. Ortalama eşik altındaysa eğitim kod 3 ile durur. `auto_revert: true` adayın silinmesini dener. Varsayılan `false` adayı yayımlamadan saklar. Kapı geçerse sonraki değerlendirmeler çalışabilir.
 
-Kullanılabilir kanıt üretilemezse eğitim ve `--benchmark-only` kod 2 ile durur. Eğitimde aday korunur. Ayrıntılar `benchmark/benchmark_results.json` dosyasındaki `evaluation_completed` ve `failure_reason` alanlarındadır.
+Eşik tanımlandığında eksik görev veya doğruluk metriği kod 2 üretir. Geçersiz bir skor veya çalıştırılamayan benchmark, eşik ayarından bağımsız olarak kod 2 üretir. Eğitim adayı korur. Ayrıntılar rapordaki `evaluation_completed` ve `failure_reason` alanlarındadır.
 
 ## Desteklenen görevler
 
@@ -65,36 +65,47 @@ Hangi `min_score`'u koyacağınızı bilmek için bir pre-training baseline laz�
 # baseline.yaml
 model:
   name_or_path: "Qwen/Qwen2.5-7B-Instruct"
+lora: {}
+training:
+  output_dir: "checkpoints/run"
+data:
+  dataset_name_or_path: "data/train.jsonl"
 evaluation:
   benchmark:
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
+    tasks: ["hellaswag", "arc_easy"]
+    min_score: null
     output_dir: "baselines/qwen-2.5-7b/"
 ```
 
 ```shell
-$ forgelm --config baseline.yaml --benchmark-only "Qwen/Qwen2.5-7B-Instruct"
-{"hellaswag": 0.61, "arc_easy": 0.75, "truthfulqa": 0.49, "mmlu": 0.52}
+forgelm --config baseline.yaml --benchmark-only Qwen/Qwen2.5-7B-Instruct --output-format json
 ```
 
-Sonuçlar `baselines/qwen-2.5-7b/benchmark_results.json`'a yazılır — `output_dir` dizini adlandırır; dosya adı her zaman `benchmark_results.json`'dur.
-
-Makul bir alt sınır baseline ortalaması eksi 0.03 (stokastik dalgalanma için %3 pay):
-
-```yaml
-evaluation:
-  benchmark:
-    tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
-    min_score: 0.56                    # baseline ortalaması ~0.59 - 0.03
+```json
+{
+  "success": true,
+  "model_path": "Qwen/Qwen2.5-7B-Instruct",
+  "benchmark": {
+    "scores": {"hellaswag": 0.61, "arc_easy": 0.75},
+    "average": 0.68,
+    "passed": true,
+    "evaluation_completed": true
+  }
+}
 ```
+
+`min_score: null` yalnızca raporlama yapar. Doğruluk metriği olmayan görevler ortalamaya katılmaz. Geçersiz skor veya benchmark çalıştırma hatası kod 2 üretir. Ölçtüğünüz ortalamaya göre eğitim yapılandırmanız için `evaluation.benchmark.min_score` belirleyin.
 
 ## Çıktı artifact'ları
 
 Eval'den sonra ForgeLM şunları yazar:
 
 ```text
-checkpoints/run/artifacts/
+checkpoints/run/benchmark/
 └── benchmark_results.json             ← görev başı puanlar + genel geçti/kaldı
 ```
+
+`evaluation.benchmark.output_dir` her iki modda da rapor dizinini belirler. Eğitim varsayılanı `<training.output_dir>/benchmark/`, `--benchmark-only` varsayılanı model argümanının üst dizinindeki `benchmark/` dizinidir. Bu örnek `baselines/qwen-2.5-7b/benchmark_results.json` yazar.
 
 `benchmark_results.json` yapısı:
 
@@ -122,7 +133,7 @@ CI hatları `passed` (bool) ve `average_score`'u parse eder (tek `min_score` alt
 |---|---|---|---|
 | `enabled` | bool | `false` | Ana anahtar. |
 | `tasks` | list | `[]` | lm-eval-harness görev adları. |
-| `min_score` | float | `null` | Minimum ortalama doğruluk alt sınırı (0.0–1.0). Ortalama skor bu değerin altına düşünce otomatik geri alma tetiklenir. |
+| `min_score` | float | `null` | Ortalama doğruluk eşiği (0.0–1.0). Ölçülen ortalama eşik altındaysa yayım durur. |
 | `num_fewshot` | int | `null` | Few-shot örnek sayısı. `null` her görevin belgelenmiş varsayılanını kullanır. |
 | `batch_size` | string | `"auto"` | Eval batch size: `"auto"` veya bir tamsayı string. |
 | `limit` | int | `null` | Görev başı satır sınırı — hızlı smoke test için. |

@@ -332,7 +332,7 @@ Operatörlerin ilk denetimlerinde yanlış yaptığı şeyler:
    tamper-detection kapsaması için **ikisini de** aynı write-once
    substrate'e backup'layın.
 5. **Saklanan adayı yayımlanmış saymak.** Kod 2 veya 3 ile duran koşumun
-   adayı yayım ve onay adımlarına geçmez. `staging_path` inceleme yoludur.
+   adayının durumunu JSON çıktısından doğrulayın. `staging_path` korunan adayı gösterir. Yayım tamamlanıp son denetim kaydı yazılamadığında kod 2 ile `published: true` dönebilir.
 6. **Üretimde `FORGELM_ALLOW_ANONYMOUS_OPERATOR=1` ile ForgeLM
    çalıştırmak.** O env var yalnız kısa-ömürlü test koşumları
    içindir. Operator identity olmadan üretim koşumları ISO A.6.4

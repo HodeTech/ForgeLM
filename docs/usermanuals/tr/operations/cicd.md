@@ -94,9 +94,12 @@ train:
     - pip install forgelm
     - forgelm --config configs/run.yaml --dry-run
     - forgelm --config configs/run.yaml --fit-check
-    - forgelm --config configs/run.yaml
+    - forgelm --config configs/run.yaml --output-format json > training-result.json
+  allow_failure:
+    exit_codes: [4]
   artifacts:
     paths:
+      - training-result.json
       - checkpoints/run/
     when: always
 
@@ -104,14 +107,22 @@ deploy:
   stage: deploy
   tags: [gpu]
   needs: [train]
+  when: manual
   script:
-    # Verify the audit chain before promoting (catches truncate / HMAC tamper).
-    - forgelm verify-audit checkpoints/run/audit_log.jsonl --require-hmac
-    # If `evaluation.require_human_approval` is on, the trainer exits 4 — promote here:
-    #   forgelm approve <run_id> --output-dir checkpoints/run --comment "approved-by-CI"
-    # Otherwise, ship `final_model/` with your existing deployment tooling.
-    - ./scripts/promote-to-prod.sh checkpoints/run/final_model
-  when: manual                          # gate manual promotion to prod
+    - |
+      set -e
+      forgelm verify-audit checkpoints/run/audit_log.jsonl --require-hmac
+      jq -e '.success == true' training-result.json > /dev/null
+      if jq -e '.awaiting_approval == true' training-result.json > /dev/null; then
+        run_id=$(jq -er '.run_id | strings | select(length > 0)' training-result.json)
+        approval=$(forgelm approve "$run_id" --output-dir checkpoints/run --output-format json)
+        model_path=$(printf '%s\n' "$approval" | jq -er --arg run_id "$run_id" \
+          'select(.success == true and .run_id == $run_id) | .final_model_path | strings | select(length > 0)')
+      else
+        model_path=$(jq -er 'select(.awaiting_approval == false) | .final_model_path | strings | select(length > 0)' training-result.json)
+      fi
+      forgelm verify-integrity "$model_path"
+      ./scripts/promote-to-prod.sh "$model_path"
 ```
 
 ## Jenkins

@@ -58,7 +58,7 @@ evaluation:
   require_human_approval: true
 ```
 
-The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. Missing usable evaluation evidence stops training with exit 2.
+The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. An incomplete benchmark, safety or judge verdict stops training with exit 2. Missing validation loss records `passed: null` and allows the remaining gates to run.
 
 ## 2. Configure the trainer's CI runner
 
@@ -135,12 +135,12 @@ FORGELM_OPERATOR="alice@acme.example" \
 
 ## 5. What the audit chain shows
 
-After approval, three rows describe the gate's full lifecycle: the first is the trainer's pause event (`human_approval.required`), the second is the reviewer's terminal decision (`human_approval.granted` or `.rejected`), and the third is the post-promotion artefact record (`compliance.artifacts_exported`) that ties the staging directory to the promoted `final_model/` for end-to-end forensic correlation:
+When compliance files are exported, the trainer writes `compliance.artifacts_exported` before requesting approval. `human_approval.required` identifies the staged candidate. `approve` records promotion in `human_approval.granted` and returns `final_model_path` in its JSON output. Approval refuses an existing publication directory.
 
 ```jsonl
-{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"gha:Acme/pipelines:training:run-42","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{...}}
-{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"alice@acme.example","approver":"alice@acme.example","comment":"Reviewed eval report; S5 max 0.04 acceptable. Ticket #4711.","promote_strategy":"rename"}
-{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"alice@acme.example","artifact_kind":"final_model","source":"final_model.staging.fg-abc123def456","destination":"final_model"}
+{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/compliance","files":["compliance_report.json"],"governance_ok":true}
+{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"ci-runner","gate":"final_model","reason":"require_human_approval=true","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{"eval_loss":0.42}}
+{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"reviewer","gate":"final_model","approver":"reviewer","comment":"Reviewed eval report","promote_strategy":"rename"}
 ```
 
 Each line carries a `prev_hash` linking it to the previous one (SHA-256), and an `_hmac` when `FORGELM_AUDIT_SECRET` is set. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` validates the full chain — a re-signed line with a forged operator id breaks verification.

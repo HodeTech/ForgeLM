@@ -451,9 +451,11 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/cli/_pipeline.py": _DeferredSplit(
-        budget=1362,
+        budget=1379,
         deferred_at_loc=1332,
         budget_history=(
+            "2026-12-12 (1362 -> 1379, +17): Preserve published lineage on a failed filtered "
+            "rerun and expose retained candidates and audit failures on the stage.",
             "2026-12-12 (1347 -> 1362, +15): Validate filtered chaining against completed "
             "stage state and emit structured preflight and dry-run results.",
             "2026-12-12 (1332 -> 1347, +15): Validate prompt files for selected stages before "

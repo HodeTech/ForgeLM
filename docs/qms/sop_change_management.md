@@ -55,7 +55,7 @@ Define the procedure for managing changes to fine-tuned models, training configu
 ### 3.5 Rollback
 
 If the new model is worse:
-- ForgeLM `auto_revert` handles automatic rollback during training
+- A measured gate failure blocks publication. `auto_revert` attempts candidate deletion and preserves the previous publication.
 - For post-deployment rollback:
   1. Redeploy previous model version
   2. Document rollback in incident log

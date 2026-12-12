@@ -198,8 +198,8 @@ training:
 | Alan | Tip | Varsayılan | Açıklama |
 |------|-----|-----------|----------|
 | `auto_revert` | bool | `false` | Ölçülmüş eşik ihlalinde yayımlanmamış adayı silmeyi dene |
-| `max_acceptable_loss` | float | `null` | eval_loss üst sınırı. Sonlu ve negatif olmayan bir sayı olmalı — `.nan` / `.inf` yükleme anında reddedilir, çünkü `loss > nan` her zaman false'tur ve sonlu olmayan bir tavan, kapının reddetmesi istenen her modeli geçirmesine yol açar |
-| `baseline_loss` | float | `null` | `null` ise otomatik hesaplanır. Aynı sonlu, negatif olmayan kısıt geçerlidir |
+| `max_acceptable_loss` | float | `null` | Doğrulama kaybı tavanı. Ölçüm tavanı aşarsa yayım durur. |
+| `baseline_loss` | float | `null` | Regresyon karşılaştırması için eğitim öncesi kayıp. Desteklenen trainer'larda doğrulama kümesi varsa `null` otomatik ölçüm yapar. |
 | `require_human_approval` | bool | `false` | İnsan incelemesi için duraklat (çıkış kodu 4) |
 
 #### `evaluation.benchmark` (İsteğe bağlı)

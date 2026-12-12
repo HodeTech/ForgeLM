@@ -25,7 +25,7 @@ Bu flag ile, bu config'i tüketen her koşum eval başarılı olduktan **sonra**
 - Yapılandırılmış webhook'ta `notify_awaiting_approval`'ı fırlatır.
 - Kod 4 (`EXIT_AWAITING_APPROVAL`) ile çıkar.
 
-Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3, kullanılabilir değerlendirme kanıtı yoksa koşum kod 2 ile durur.
+Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3 üretir. Benchmark, güvenlik veya judge değerlendirmesi kullanılabilir karar üretemezse eğitim kod 2 ile durur. Validation loss ölçülemezse `passed: null` kaydedilir ve diğer kapılar çalışmaya devam eder.
 
 > **Not:** Operatör strict-tier config'i `forgelm --wizard` ile üretirken iptal ederse (Ctrl-C, non-tty reddi, kaydetmeyi reddetme), wizard 5 (`EXIT_WIZARD_CANCELLED`) ile çıkar — bkz. [Çıkış Kodları](#/reference/exit-codes) — ve trainer pipeline'a hiç ulaşmaz. Yalnızca exit 0'ı "wizard temiz tamamlandı" olarak ele alan CI pipeline'ları, exit 5'i ayrı olarak ele alıp "config üretilmedi" mesajını yüzeylemeli, generic başarısızlık olarak işlememelidir.
 

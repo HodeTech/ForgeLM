@@ -56,7 +56,7 @@ kriterlerine yapılan değişiklikleri yönetme prosedürünü tanımla.
 ### 3.5 Geri Alma
 
 Yeni model daha kötüyse:
-- ForgeLM `auto_revert` eğitim sırasında otomatik geri alma yapar
+- Ölçülmüş eşik ihlali yayımı durdurur. `auto_revert` adayı silmeyi dener ve önceki yayımı korur.
 - Dağıtım sonrası geri alma için:
   1. Önceki model sürümünü yeniden dağıt
   2. Geri almayı olay log'una dokümante et

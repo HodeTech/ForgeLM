@@ -318,13 +318,13 @@ class TestRunBenchmarkGateDecision:
     """
 
     @staticmethod
-    def _run(raw_results, min_score=None, tmp_path=None):
+    def _run(raw_results, min_score=None, tmp_path=None, tasks=None, **task_metadata):
         import sys
         import types
         from unittest.mock import patch
 
         fake = types.ModuleType("lm_eval")
-        fake.simple_evaluate = lambda **kw: {"results": raw_results}
+        fake.simple_evaluate = lambda **kw: {"results": raw_results, **task_metadata}
         fake.models = types.ModuleType("lm_eval.models")
         fake.models.huggingface = types.ModuleType("lm_eval.models.huggingface")
         fake.models.huggingface.HFLM = lambda **kw: object()
@@ -342,7 +342,7 @@ class TestRunBenchmarkGateDecision:
             return bm.run_benchmark(
                 model=object(),
                 tokenizer=object(),
-                tasks=["t"],
+                tasks=tasks or (list(raw_results) if isinstance(raw_results, dict) else ["t"]) or ["t"],
                 min_score=min_score,
                 output_dir=str(tmp_path) if tmp_path else None,
             )
@@ -438,3 +438,25 @@ class TestMissingMetric:
     def test_a_clean_run_is_unaffected(self):
         result = self._run({"a": {"acc,none": 0.9}, "b": {"acc_norm,none": 0.8}}, min_score=0.5)
         assert result.passed is True and result.failure_reason is None
+
+    @pytest.mark.parametrize(
+        ("tasks", "metadata"),
+        [
+            (["a", "b"], {}),
+            (["suite"], {"group_subtasks": {"suite": ["a", "b"], "a": [], "b": []}}),
+            (["suite"], {"groups": {"suite": {}}, "configs": {"a": {}, "b": {}}}),
+        ],
+    )
+    def test_a_completely_omitted_task_blocks_a_configured_floor(self, tasks, metadata):
+        result = self._run({"a": {"acc,none": 0.9}}, min_score=0.5, tasks=tasks, **metadata)
+        assert result.passed is False and result.evaluation_completed is False
+        assert "no results for: b" in result.failure_reason
+
+    def test_group_expansion_preserves_a_complete_benchmark(self):
+        result = self._run(
+            {"a": {"acc,none": 0.9}, "b": {"acc,none": 0.7}},
+            min_score=0.5,
+            tasks=["suite"],
+            group_subtasks={"suite": ["subgroup"], "subgroup": ["a", "b"], "a": [], "b": []},
+        )
+        assert result.passed is True and result.average_score == pytest.approx(0.8)

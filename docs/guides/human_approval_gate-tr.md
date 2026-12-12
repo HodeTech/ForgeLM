@@ -58,7 +58,7 @@ evaluation:
   require_human_approval: true
 ```
 
-Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3, kullanılabilir değerlendirme kanıtı yoksa koşum kod 2 ile durur.
+Bu ayar, değerlendirmeler yayımlamaya izin verdiğinde onay kapısını açar. Ölçülmüş eşik ihlali kod 3 üretir. Benchmark, güvenlik veya judge değerlendirmesi kullanılabilir karar üretemezse eğitim kod 2 ile durur. Validation loss ölçülemezse `passed: null` kaydedilir ve diğer kapılar çalışmaya devam eder.
 
 ## 2. Trainer'ın CI runner'ını yapılandır
 
@@ -135,12 +135,12 @@ FORGELM_OPERATOR="alice@acme.example" \
 
 ## 5. Audit zinciri ne gösterir
 
-Onaydan sonra üç satır kapının tam yaşam döngüsünü tarif eder: ilki trainer'ın duraklatma event'idir (`human_approval.required`), ikincisi inceleyenin terminal kararıdır (`human_approval.granted` veya `.rejected`) ve üçüncüsü staging dizinini terfi edilen `final_model/`'e bağlayan terfi-sonrası artifact kaydıdır (`compliance.artifacts_exported`); bu üçlü uçtan uca forensik korelasyonu sağlar:
+Uyumluluk dosyaları üretildiğinde trainer, onay isteğinden önce `compliance.artifacts_exported` yazar. `human_approval.required` bekleyen adayı gösterir. `approve` yayımı `human_approval.granted` ile kaydeder ve JSON çıktısında `final_model_path` döndürür. Var olan yayım dizini varsa onay komutu durur.
 
 ```jsonl
-{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"gha:Acme/pipelines:training:run-42","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{...}}
-{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"alice@acme.example","approver":"alice@acme.example","comment":"Eval raporunu inceledim; S5 max 0.04 kabul edilebilir. Ticket #4711.","promote_strategy":"rename"}
-{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"alice@acme.example","artifact_kind":"final_model","source":"final_model.staging.fg-abc123def456","destination":"final_model"}
+{"event":"compliance.artifacts_exported","run_id":"fg-abc123def456","operator":"ci-runner","output_dir":"outputs/run42/compliance","files":["compliance_report.json"],"governance_ok":true}
+{"event":"human_approval.required","run_id":"fg-abc123def456","operator":"ci-runner","gate":"final_model","reason":"require_human_approval=true","staging_path":"outputs/run42/final_model.staging.fg-abc123def456","metrics":{"eval_loss":0.42}}
+{"event":"human_approval.granted","run_id":"fg-abc123def456","operator":"reviewer","gate":"final_model","approver":"reviewer","comment":"Reviewed eval report","promote_strategy":"rename"}
 ```
 
 Her satır önceki satıra bağlayan bir `prev_hash` (SHA-256) ve `FORGELM_AUDIT_SECRET` set olduğunda bir `_hmac` taşır. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` zincirin tamamını doğrular — sahte operatör id'siyle yeniden imzalanan bir satır doğrulamayı bozar.

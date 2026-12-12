@@ -19,7 +19,7 @@ EXIT_INTEGRITY_FAILURE = 6
 
 | Code | When | Who reads it |
 |---|---|---|
-| **0** | Training completed and published the model. | CI/CD success |
+| **0** | The requested command succeeded, including dry runs and other non-training commands. Confirm publication using the training result and its model path. | CI/CD success |
 | **1** | Config validation failed (YAML schema, Pydantic error). Also used by the `verify-*` subcommands for an operator-actionable input error — the artefact could not be read at all, so nothing was ever compared (plus the one case where everything comparable *was* compared and came out clean; see the 1-vs-6 note below) | CI/CD "fail fast"; user fixes YAML or the verifier's target path |
 | **2** | Runtime failure or benchmark, safety or judge evaluation without usable evidence. A saved candidate stays unpublished on incomplete evaluation. Also used by `verify-*` for genuine runtime I/O failures. | CI/CD retry logic |
 | **3** | A measured loss, benchmark, safety or judge threshold failure blocked publication. `auto_revert` controls candidate deletion. | CI/CD decision: do not deploy |

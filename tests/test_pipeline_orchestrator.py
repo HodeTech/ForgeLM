@@ -1590,6 +1590,41 @@ def _install_crashing_trainer(monkeypatch, *, crash_on_stage_index, exc):
     monkeypatch.setitem(sys.modules, "forgelm.utils", fake_utils_mod)
 
 
+def test_failed_filtered_reruns_keep_signed_pipeline_lineage(tmp_path, monkeypatch):
+    from forgelm.compliance import verify_pipeline_manifest_at_path
+    from tests.test_pipeline_compliance import _write_stage_evidence
+
+    monkeypatch.setenv("FORGELM_AUDIT_SECRET", "test-pipeline-lineage")
+    config = _three_stage_config(tmp_path)
+    output_dir = config.pipeline.output_dir
+    published = str(tmp_path / "stage2" / "final_model")
+    candidate = f"{published}.staging.fg-rerun"
+    for index in range(1, 4):
+        _write_stage_evidence(tmp_path / f"stage{index}" / "compliance" / "annex_iv_metadata.json")
+    _install_trainer_mocks(
+        monkeypatch,
+        [
+            TrainResult(success=True),
+            TrainResult(success=True),
+            TrainResult(success=True),
+            TrainResult(success=False, error="Benchmark below floor", staging_path=candidate),
+            TrainResult(
+                success=False, error="Benchmark unavailable", evaluation_incomplete=True, staging_path=candidate
+            ),
+        ],
+    )
+    orchestrator = PipelineOrchestrator(config, b"yaml bytes")
+    assert orchestrator.run() == EXIT_SUCCESS
+    assert verify_pipeline_manifest_at_path(output_dir) == []
+    for exit_code in (EXIT_EVAL_FAILURE, EXIT_TRAINING_ERROR):
+        assert orchestrator.run(stage_filter="dpo_stage") == exit_code
+        stages = orchestrator._load_state_file().stages
+        assert stages[1].status == "failed"
+        assert stages[1].output_model == stages[2].input_model == published
+        assert stages[1].staging_path == candidate
+        assert verify_pipeline_manifest_at_path(output_dir) == []
+
+
 class TestPerStageTrainingErrorRouting:
     """F-P2-FAB-18: a stage whose trainer CRASHES (vs a gate failure) routes to
     EXIT_TRAINING_ERROR (2), halts the chain, and skips downstream stages."""
@@ -1636,7 +1671,8 @@ class TestPerStageTrainingErrorRouting:
             stages = json.load(state)["stages"]
         assert [stage["status"] for stage in stages] == ["completed", "failed", "skipped_due_to_prior_revert"]
         assert stages[1]["error"] == reason
-        assert stages[1]["output_model"] == kept_path
+        assert stages[1]["output_model"] is None
+        assert stages[1]["staging_path"] == kept_path
         assert stages[1]["auto_revert_triggered"] is False
 
 

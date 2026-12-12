@@ -176,6 +176,47 @@ def test_approval_actions_recipe_preserves_failure_exit_codes(lang, code, tmp_pa
     assert output.read_text(encoding="utf-8") == f"exit_code={code}\n"
 
 
+@pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq for the documented approval recipe")
+@pytest.mark.parametrize("lang", ["en", "tr"])
+@pytest.mark.parametrize("case", ["approved", "audit_failed", "approval_failed", "malformed", "wrong_run"])
+def test_approval_reference_deploy_checks_target_run_and_stops_on_errors(lang, case, tmp_path):
+    suffix = "-tr" if lang == "tr" else ""
+    page = (_REPO_ROOT / "docs" / "reference" / f"approvals_subcommand{suffix}.md").read_text(encoding="utf-8")
+    section = page.split("```bash\nset -euo pipefail", 1)[1].split("```", 1)[0]
+    model = str(tmp_path / "final_model")
+    output = json.dumps(
+        {"success": True, "run_id": "other" if case == "wrong_run" else "reviewed", "final_model_path": model}
+    )
+    producer = """forgelm() {
+      case "$1" in
+        verify-audit) [[ "$CASE" != audit_failed ]];;
+        approve)
+          if [[ "$CASE" == approval_failed ]]; then return 2; fi
+          printf '%s\n' "$APPROVAL_JSON";;
+        verify-integrity) printf '%s\n' "$2";;
+      esac
+    }
+    """
+    result = subprocess.run(
+        [_BASH, "-c", producer + "\nset -euo pipefail" + section],
+        env={
+            **os.environ,
+            "CASE": case,
+            "APPROVAL_JSON": "not JSON" if case == "malformed" else output,
+            "RUN_ID": "reviewed",
+            "OUTPUT_DIR": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    if case == "approved":
+        assert result.returncode == 0 and result.stdout.strip() == model
+    else:
+        assert result.returncode != 0 and result.stdout == ""
+
+
 @pytest.mark.skipif(not _BASH or not _JQ, reason="needs POSIX Bash and jq to execute the documented CI examples")
 @pytest.mark.parametrize("lang", ["en", "tr"])
 @pytest.mark.parametrize("mode", ["training", "pipeline"])

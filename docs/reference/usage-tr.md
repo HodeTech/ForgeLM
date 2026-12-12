@@ -261,7 +261,7 @@ forgelm --config my_config.yaml --compliance-export ./audit/       # Uyumluluk b
 
 ## Çıkış Kodları
 
-Ölçülmüş değerlendirme ihlali kod 3, kullanılabilir benchmark, güvenlik veya judge kanıtının eksikliği kod 2 üretir. Her iki sonuç da yayımı ve onay isteğini engeller. `evaluation.auto_revert`, yalnızca ölçülmüş bir ihlalde adayın silinmesini belirler.
+Ölçülmüş eşik ihlali yayımı kod 3 ile durdurur. Kullanılabilir güvenlik veya judge kararı alınamazsa eğitim kod 2 ile durur. `min_score: null`, doğruluk metriği bildirmeyen benchmark görevlerine izin verir. Bir doğruluk eşiği tanımlandığında eksik görev veya metrik kod 2 üretir. Geçersiz skor ya da çalıştırılamayan benchmark, eşik ayarından bağımsız olarak kod 2 üretir.
 
 | Kod | Anlam | CI/CD Aksiyonu |
 |-----|-------|---------------|

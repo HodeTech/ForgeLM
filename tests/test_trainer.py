@@ -172,7 +172,7 @@ class TestEvaluationChecks:
             result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": 1.5})
         assert result is True
         revert.assert_not_called()
-        assert any("NaN or Inf" in r.getMessage() for r in caplog.records)
+        assert any("non-finite baseline_loss" in r.getMessage() for r in caplog.records)
 
     def test_missing_eval_loss(self):
         trainer = self._make_trainer(max_loss=2.0)
@@ -227,13 +227,19 @@ class TestEvaluationChecks:
         revert.assert_not_called()
         assert "diverged" in caplog.text
 
-    def test_auto_revert_disabled_no_threshold_is_silent_passthrough(self):
-        """No threshold/baseline + auto_revert=false → nothing to detect, early True."""
+    def test_finite_loss_without_thresholds_is_a_noop(self):
         trainer = self._make_trainer(auto_revert=False)
+        assert trainer.execute_evaluation_checks("unused", {"eval_loss": 1.0}) is True
+        trainer.audit.log_event.assert_not_called()
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize("auto_revert", [False, True])
+    def test_non_finite_loss_without_thresholds_fails(self, value, auto_revert):
+        trainer = self._make_trainer(auto_revert=auto_revert)
         with patch.object(trainer, "_revert_model") as revert:
-            result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": float("nan")})
-        assert result is True
-        revert.assert_not_called()
+            assert trainer.execute_evaluation_checks("unused", {"eval_loss": value}) is False
+        assert revert.call_count == int(auto_revert)
+        assert self._loss_gate_calls(trainer)[0].kwargs["passed"] is False
 
     def _loss_gate_calls(self, trainer):
         from forgelm.trainer import _EVT_LOSS_GATE_COMPLETED
@@ -1050,25 +1056,17 @@ class TestBaselineLossCapture:
             trainer.trainer = MagicMock()
         return trainer
 
-    def test_baseline_captured_and_armed(self):
-        trainer = self._make_trainer()
+    @pytest.mark.parametrize("auto_revert", [False, True])
+    def test_baseline_captured_and_armed(self, auto_revert):
+        trainer = self._make_trainer(auto_revert=auto_revert)
         # model without disable_adapter → plain evaluate() path
         model_obj = MagicMock(spec=[])  # no disable_adapter attr
         trainer.trainer.model = model_obj
         trainer.trainer.evaluate = MagicMock(return_value={"eval_loss": 1.25})
         metrics: dict[str, float] = {}
         trainer._measure_baseline_loss(metrics)
-        assert trainer.config.evaluation.baseline_loss == pytest.approx(1.25)
+        assert trainer.config.evaluation.baseline_loss is None
         assert metrics["baseline_eval_loss"] == pytest.approx(1.25)
-
-    def test_baseline_skipped_when_no_auto_revert(self):
-        trainer = self._make_trainer(auto_revert=False)
-        trainer.trainer.evaluate = MagicMock(return_value={"eval_loss": 1.25})
-        metrics: dict[str, float] = {}
-        trainer._measure_baseline_loss(metrics)
-        # Gating condition not met → no evaluate, no mutation.
-        trainer.trainer.evaluate.assert_not_called()
-        assert "baseline_eval_loss" not in metrics
 
     def test_baseline_skipped_when_already_configured(self):
         trainer = self._make_trainer(baseline_loss=0.9)
@@ -1094,9 +1092,10 @@ class TestBaselineLossCapture:
 
         trainer.trainer.model = _Model()
         trainer.trainer.evaluate = MagicMock(return_value={"eval_loss": 0.8})
-        trainer._measure_baseline_loss({})
-        # Fallback evaluate() (with adapters) supplied the baseline.
-        assert trainer.config.evaluation.baseline_loss == pytest.approx(0.8)
+        metrics = {}
+        trainer._measure_baseline_loss(metrics)
+        assert metrics["baseline_eval_loss"] == pytest.approx(0.8)
+        assert trainer.config.evaluation.baseline_loss is None
 
     def test_baseline_skipped_for_grpo_even_with_validation_split(self):
         """GRPO builds its trainer with no eval_dataset, so calling
@@ -1551,13 +1550,12 @@ class TestNonFiniteThresholdFailsClosed:
         revert.assert_not_called()
         assert any("not a finite number" in r.getMessage() for r in caplog.records)
 
-    def test_non_finite_ceiling_reverts_when_auto_revert_is_on(self):
+    def test_non_finite_ceiling_keeps_candidate_when_auto_revert_is_on(self):
         trainer = self._trainer(auto_revert=True, max_loss=float("nan"))
         with patch.object(trainer, "_revert_model") as revert:
             result = trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 999.0})
         assert result is False
-        revert.assert_called_once()
-        assert revert.call_args.kwargs.get("source") == "invalid_threshold"
+        revert.assert_not_called()
 
     def test_a_finite_ceiling_still_passes_a_good_model(self):
         """The guard must not fire on the ordinary path."""
@@ -1674,7 +1672,7 @@ class TestRevertedFlagAtTheCallSite:
             data={"dataset_name_or_path": "org/d"},
             evaluation={"auto_revert": auto_revert},
         )
-        config.evaluation.max_acceptable_loss = float("nan")
+        config.evaluation.max_acceptable_loss = 0.5
         with patch("forgelm.trainer.WebhookNotifier"):
             trainer = ForgeTrainer.__new__(ForgeTrainer)
             trainer.config = config

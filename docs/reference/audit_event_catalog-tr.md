@@ -161,8 +161,8 @@ damgasıyla kurabilir. Uygulama: `forgelm/webhook.py`.
 | Webhook `event` | Denetim günlüğü karşılığı | Tetikleyici | Kapı (gate) | Zorunlu payload alanları |
 |---|---|---|---|---|
 | `training.start` | `training.started` | `train()` çağrıldı, model yüklenmeden önce. | `webhook.notify_on_start` | `run_name`, `status="started"` |
-| `training.success` | `pipeline.completed` | Model yayımlandı. | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
-| `training.failure` | `pipeline.failed` | Çalışma zamanı hatası, tamamlanamayan değerlendirme veya adayın korunduğu eşik ihlali. | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
+| `training.success` | `pipeline.completed`, `human_approval.granted` | Model doğrudan veya onaydan sonra yayımlandı. | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
+| `training.failure` | `pipeline.failed`, `model.revert_failed` | Çalışma zamanı hatası, tamamlanamayan değerlendirme, korunan başarısız aday veya silme hatası. | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
 | `training.reverted` | `model.reverted` | Eğitim sonrası bir kapı (değerlendirme, güvenlik, hakem, benchmark) çalışmayı reddetti ve `_revert_model` adaptörleri sildi. | `webhook.notify_on_failure` | `run_name`, `status="reverted"`, `reason` (maskelenmiş, ≤2048 karakter) |
 | `approval.required` | `human_approval.required` | Çalışma başarılı oldu, `evaluation.require_human_approval=true`, model insan incelemesi için staging'de (EU AI Act Madde 14). | `webhook.notify_on_success` | `run_name`, `status="awaiting_approval"`, `model_path` |
 | `pipeline.started` | `pipeline.started` | Çok-aşamalı bir pipeline koşusu başlar, herhangi bir aşama çalışmadan önce. | `webhook.notify_on_start` | `run_name`, `status="started"`, `stage_count` |

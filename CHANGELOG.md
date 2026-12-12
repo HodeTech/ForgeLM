@@ -4,12 +4,18 @@ All notable changes to ForgeLM are documented here.
 
 ## [Unreleased]
 
-### Changed
+### Breaking
 
-- **CI compatibility:** a measured training gate failure exits `3` even with `evaluation.auto_revert: false`.
+- **Training exit codes:** a measured training gate failure exits `3` even with `evaluation.auto_revert: false`.
   Auto-revert controls deletion of the unpublished candidate. A safety gate without usable evidence exits `2`
   and retains the candidate. Neither outcome requests human approval or replaces a previous publication
   (#87, #89, CR-A02-001, CR-A01-010).
+  In training CI, branch on `0` for publication, `2` for incomplete evaluation or runtime failure,
+  `3` for a rejected candidate, and `4` for pending approval. After an audit error, check `published`.
+- Automatic loss baseline measurement uses the same policy with either value of `evaluation.auto_revert`.
+
+### Changed
+
 - Approval CI examples preserve failure exit codes, and overdue-approval examples read numeric `age_seconds`.
   The English and Turkish evidence guides document operator attribution and the separate audit, compliance and
   model-integrity outputs (#73, #90, #94, #96, #99, #417, #448, #456).

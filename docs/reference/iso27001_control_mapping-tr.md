@@ -49,7 +49,7 @@
 | A.5.26 Bilgi güvenliği olaylarına yanıt | FL-helps | Audit chain HMAC öncesi/sonrası durumu korur |
 | A.5.27 Bilgi güvenliği olaylarından öğrenme | FL-helps | `model.reverted` olayları post-mortem kanıtı biriktirir |
 | A.5.28 Kanıt toplama | FL | `audit_log.jsonl` forensic-grade; `forgelm verify-audit` doğrular |
-| A.5.29 Aksaklık sırasında bilgi güvenliği | FL-helps | `auto_revert` baseline-flip; `model.reverted` olayı |
+| A.5.29 Aksaklık sırasında bilgi güvenliği | FL-helps | Ölçülmüş eşik ihlalinde aday yayımlanmaz. Silme seçildiyse `model.reverted` olayı yazılır. |
 | A.5.30 İş sürekliliği için ICT hazırlığı | OOS | — |
 | A.5.31 Yasal, kanuni, düzenleyici ve sözleşmesel gerekliliklerin tanımlanması | FL-helps | EU AI Act + GDPR mappings; Annex IV bundle |
 | A.5.32 Fikri mülkiyet hakları | FL-helps | HF model-card metadata (SBOM lisans verisi taşımaz) |
@@ -99,7 +99,7 @@ SoA'sının uçtan uca auditable olması için tamlık adına listelenmiştir.
 | Kontrol | Tier | ForgeLM kanıtı |
 |---|---|---|
 | A.8.1 Kullanıcı uç cihazları | FL-helps | `forgelm doctor` env özeti |
-| A.8.2 Ayrıcalıklı erişim hakları | FL-helps | Operator attribution; approval-gate operator separation |
+| A.8.2 Ayrıcalıklı erişim hakları | FL-helps | Denetim kayıtları operatöre atfedilir. Eğitim ve onay rollerini dağıtıcı ayırır. |
 | A.8.3 Bilgi erişim kısıtlaması | FL | Salted identifier hashing; `forgelm reverse-pii` Madde 15 |
 | A.8.4 Kaynak koduna erişim | FL-helps | `model.trust_remote_code=False` default; `model.revision` temel-model deposunu sabitler ve bu, `trust_remote_code: true` ile çalıştırılacak depo-içi kodu sınırlar.  `_fingerprint_hf_revision` yalnızca **dataset** deposunu kapsar ve çalıştırılabilir kod hakkında kanıt değildir |
 | A.8.5 Güvenli kimlik doğrulama | FL-helps | `safe_post` non-HTTPS'de auth header reddeder |

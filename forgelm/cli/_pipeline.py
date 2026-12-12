@@ -129,6 +129,9 @@ class PipelineStageState:
     skipped_reason: Optional[str] = None
     exit_code: Optional[int] = None
     error: Optional[str] = None
+    staging_path: Optional[str] = None
+    cleanup_path: Optional[str] = None
+    audit_error: Optional[str] = None
 
 
 @dataclass
@@ -292,7 +295,16 @@ def _serialise_state(state: PipelineState) -> Dict[str, Any]:
 # with an opaque ``TypeError`` deep inside the skiplist resolution.  Validating
 # them at load time (F-P2-FAB-38) routes the bad file through the existing
 # "structurally invalid; treating as missing" guard instead.
-_STAGE_STR_FIELDS = ("output_model", "input_model", "training_manifest", "error", "skipped_reason")
+_STAGE_STR_FIELDS = (
+    "output_model",
+    "input_model",
+    "training_manifest",
+    "error",
+    "skipped_reason",
+    "staging_path",
+    "cleanup_path",
+    "audit_error",
+)
 
 
 def _deserialise_state(payload: Dict[str, Any]) -> PipelineState:
@@ -458,12 +470,18 @@ class PipelineOrchestrator:
         if prior_names != current_names:
             return fresh
         prior_by_name = {s.name: s for s in existing.stages}
-        for stage_state in fresh.stages:
+        for index, stage_state in enumerate(fresh.stages):
+            prior = prior_by_name[stage_state.name]
             if stage_state.name == stage_filter:
+                downstream = existing.stages[index + 1 : index + 2]
+                if prior.status == "completed" or any(
+                    stage.input_source == "chain" and stage.input_model == prior.output_model for stage in downstream
+                ):
+                    stage_state.output_model = prior.output_model
                 continue
-            prior = prior_by_name.get(stage_state.name)
-            if prior is None:
-                continue
+            stage_state.staging_path = prior.staging_path
+            stage_state.cleanup_path = prior.cleanup_path
+            stage_state.audit_error = prior.audit_error
             stage_state.status = prior.status
             stage_state.output_model = prior.output_model
             stage_state.input_model = prior.input_model
@@ -755,7 +773,11 @@ class PipelineOrchestrator:
         stage_state.exit_code = None
         stage_state.finished_at = None
         stage_state.duration_seconds = None
-        stage_state.output_model = None
+        if stage_filter is None:
+            stage_state.output_model = None
+        stage_state.staging_path = None
+        stage_state.cleanup_path = None
+        stage_state.audit_error = None
         # F-P2-FAB-07 follow-up: also clear metrics from a prior attempt.
         # ``_run_single_stage`` only overwrites ``stage_state.metrics`` when
         # ``_invoke_trainer`` returns a non-None ``TrainResult`` (success or
@@ -1655,8 +1677,12 @@ class PipelineOrchestrator:
         # cannot be misreported as awaiting approval.
         if not result.success:
             stage_state.error = result.error or "Stage gate failed."
-            if not result.reverted:
-                stage_state.output_model = result.staging_path or result.final_model_path
+            stage_state.staging_path = result.staging_path
+            stage_state.cleanup_path = getattr(result, "cleanup_path", None)
+            stage_state.audit_error = getattr(result, "audit_error", None)
+            if getattr(result, "published", False) is True and stage_state.audit_error:
+                stage_state.output_model = result.final_model_path
+                return EXIT_TRAINING_ERROR
             if getattr(result, "evaluation_incomplete", False) is True:
                 return EXIT_TRAINING_ERROR
             return EXIT_EVAL_FAILURE

@@ -69,7 +69,8 @@ stage('Train') {
 | YAML'da typo (ör. `learnng_rate`) | 1 |
 | YAML'da `${HF_TOKEN}` ama env var yok | 1 |
 | `--config` var olmayan dosyaya işaret ediyor | 1 |
-| Eğitim ortasında final loss NaN / OOM / I/O hatası | 2 |
+| Eğitim sırasında OOM veya G/Ç hatası | 2 |
+| Değerlendirme kapısında ölçülen NaN veya sonsuz loss | 3 |
 | `forgelm verify-audit` zincir kopması veya HMAC uyuşmazlığı | 6 (log okundu ve zincir doğrulanmadı — `--require-hmac` secret olmadan gibi bir opsiyon hatası veya eksik log dosyası 1'de kalır; bkz. manuel içindeki [Audit Log Doğrulama](#/compliance/verify-audit) sayfası) |
 | `forgelm verify-audit`, var olan ama **sıfır girdi** tutan bir log üzerinde | Bir genesis manifest ilk girdiyi sabitliyorsa 6 (boşa truncate edilmiş — bir karşılaştırma yapıldı ve başarısız oldu); manifest yoksa 1 (referans yok, hiçbir şey karşılaştırılamadı). Asla 0 değil — boş bir log hiçbir zaman geçerli bir taze-çalıştırma durumu değildir |
 | `forgelm verify-gguf` / `verify-annex-iv` / `verify-integrity` — artefakt okundu, hash/manifest uyuşmuyor | 6 |

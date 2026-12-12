@@ -155,11 +155,11 @@ test('toggles that reveal fields show and hide them at once', () => {
     toggle.events.change();
   };
   const compliance = renderStep(wizard, state(wizard, { autoRevert: false }), 'compliance');
-  assert.ok(!has(compliance, 'wizard-field-max-acceptable-loss'));
+  assert.ok(has(compliance, 'wizard-field-max-acceptable-loss'));
   flip(compliance, 'wizard-field-auto-revert');
-  assert.ok(has(compliance, 'wizard-field-max-acceptable-loss'), 'auto-revert on shows the loss threshold');
+  assert.ok(has(compliance, 'wizard-field-max-acceptable-loss'), 'candidate deletion leaves the loss ceiling visible');
   flip(compliance, 'wizard-field-auto-revert');
-  assert.ok(!has(compliance, 'wizard-field-max-acceptable-loss'), 'auto-revert off hides it');
+  assert.ok(has(compliance, 'wizard-field-max-acceptable-loss'), 'disabling candidate deletion leaves the loss ceiling visible');
 
   const training = renderStep(wizard, state(wizard, { galoreEnabled: false }), 'training');
   assert.ok(has(training, 'wizard-field-lora-r') && !has(training, 'wizard-field-galore-optim'));

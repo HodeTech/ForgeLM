@@ -60,9 +60,9 @@ Düzenleyicinin sorduğu vs ForgeLM'in cevapladığı:
 ### Güvenlik değerlendirme + auto-revert
 
 - Implementasyon: `forgelm.trainer` post-training değerlendirme zinciri;
-  regresyonda baseline'a düşmeyi `auto_revert` flag tetikler.
+  ölçülmüş bir gerileme adayın yayımını durdurur. `auto_revert` adayı silmeyi dener ve önceki yayımı korur.
 - Kanıt: `safety_results.json` (prompt-başına sınıflandırma);
-  `model.reverted` audit event regresyon delta ile.
+  `model.reverted` olayındaki `reason` kapıyı, `detail` kararın gerekçesini gösterir.
 - Konfigürasyon: `evaluation.safety.enabled`,
   `evaluation.auto_revert`, `evaluation.safety.scoring`,
   `evaluation.safety.min_safety_score`.

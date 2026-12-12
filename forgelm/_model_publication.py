@@ -92,10 +92,15 @@ def _model_publication_lock(output_dir: str) -> Iterator[None]:
                 fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
-def _reserve_model_candidate(output_dir: str, final_path: str, run_id: str, config: Any) -> str:
-    """Reserve the run-specific candidate before writing any model files."""
+def _model_candidate_path(output_dir: str, final_path: str, run_id: str, config: Any) -> str:
     candidate = os.path.abspath(f"{final_path}.staging.{run_id}")
     _check_model_destination(output_dir, candidate, config)
+    return candidate
+
+
+def _reserve_model_candidate(output_dir: str, final_path: str, run_id: str, config: Any) -> str:
+    """Reserve the run-specific candidate before writing any model files."""
+    candidate = _model_candidate_path(output_dir, final_path, run_id, config)
     os.makedirs(candidate, exist_ok=False)
     return candidate
 

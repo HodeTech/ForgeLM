@@ -88,3 +88,16 @@ test('locked toggles are disabled in the strict tiers only', () => {
   for (const tier of ['high-risk', 'unacceptable']) assert.ok(disabled(tier).length >= 2, tier);
   for (const tier of ['unknown', 'minimal-risk', 'limited-risk']) assert.deepEqual(disabled(tier), [], tier);
 });
+
+test('the loss ceiling survives toggling candidate deletion and loading saved settings', () => {
+  const wizard = loadWizard();
+  const settings = state(wizard, { autoRevert: false, maxAcceptableLoss: 1.25 });
+  for (const autoRevert of [false, true]) {
+    settings.autoRevert = autoRevert;
+    const input = descendants(renderStep(wizard, settings, 'compliance'))
+      .find(node => isElement(node) && node.getAttribute('id') === idFor('maxAcceptableLoss'));
+    assert.equal(input.getAttribute('value'), '1.25');
+    assert.ok(wizard.buildYaml(settings).includes('max_acceptable_loss: 1.25'));
+  }
+  assert.ok(!wizard.buildYaml(state(wizard)).includes('max_acceptable_loss:'));
+});

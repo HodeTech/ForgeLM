@@ -226,7 +226,7 @@ Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safet
 
 **Exit code mapping:** `0` = success (promoted); `2` = `EXIT_TRAINING_ERROR` (incomplete evaluation, candidate weights kept); `3` = `EXIT_EVAL_FAILURE` (a gate stopped training. Read `reverted` for the deletion outcome); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
 
-In a multi-stage run, a failed stage's `output_model` can point to a retained candidate. The stage status is `failed` and the candidate never becomes input for later stages.
+A failed stage reports a retained candidate in `staging_path`. `output_model` can still reference the prior publication. The candidate never feeds later stages. `cleanup_path` identifies failed deletion residue. When an audit write fails, inspect `audit_error` and `published`. Exit 2 can also mean publication completed and its completion audit entry failed.
 
 ## `forgelm approvals --pending`
 

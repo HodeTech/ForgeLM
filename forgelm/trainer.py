@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 # NOTE: Heavy ML imports (torch, transformers.EarlyStoppingCallback, trl.SFTConfig/SFTTrainer)
 # are deferred to method bodies so `import forgelm.trainer` is cheap. Eagerly importing
@@ -14,6 +14,7 @@ from ._artifact_paths import _check_model_destination, _final_model_path
 from ._eval_inputs import _validate_evaluation_inputs
 from ._model_publication import (
     _merge_collective_candidate,
+    _model_candidate_path,
     _PublicationWorkers,
     _publish_model_candidate,
     _reserve_model_candidate,
@@ -420,22 +421,13 @@ class ForgeTrainer:
 
             _check_lm_eval_available()
 
-        if not eval_cfg or not eval_cfg.auto_revert:
+        if not eval_cfg:
             return
 
-        if not self.dataset.get("validation"):
-            logger.warning(
-                "auto_revert is enabled but no validation split exists. "
-                "Evaluation checks will be skipped. Provide a validation set "
-                "or set auto_revert=false."
-            )
-
-        if eval_cfg.max_acceptable_loss is None and eval_cfg.baseline_loss is None:
-            logger.warning(
-                "auto_revert is enabled but neither max_acceptable_loss nor "
-                "baseline_loss is configured. Baseline will be computed automatically "
-                "if a validation set is available."
-            )
+        if not self.dataset.get("validation") and (
+            eval_cfg.max_acceptable_loss is not None or eval_cfg.baseline_loss is not None
+        ):
+            logger.warning("The configured loss gate has no validation split. Its verdict will be unavailable.")
 
         # Warn if eval_steps is larger than training dataset
         train_size = len(self.dataset.get("train", []))
@@ -797,105 +789,52 @@ class ForgeTrainer:
         Return False for a measured breach even when the candidate is kept.
         A loss gate without measurements records an unavailable verdict.
         """
-        if not self.config.evaluation:
-            return True
-
-        auto_revert = self.config.evaluation.auto_revert
-
-        # Reset per invocation: a library caller running two trainings in one
-        # process would otherwise carry the first run's revert flag into the
-        # second, and report a deletion that belongs to a different model.
+        eval_cfg = self.config.evaluation
+        auto_revert = bool(eval_cfg and eval_cfg.auto_revert)
         self._loss_gate_reverted = False
+        self._revert_audit_error = None
+        self._revert_cleanup_path = None
+        self._revert_delete_failed = False
         self._last_revert_reason = None
 
         final_loss = metrics.get("eval_loss")
-        baseline_loss = self.config.evaluation.baseline_loss
-        max_loss = self.config.evaluation.max_acceptable_loss
-        loss_gate_configured = max_loss is not None or baseline_loss is not None
-
-        if self.config.training.trainer_type == "grpo" or not self.dataset.get("validation"):
-            if loss_gate_configured:
-                reason = (
-                    "GRPO does not produce validation loss."
-                    if self.config.training.trainer_type == "grpo"
-                    else "No validation split is available."
-                )
-                self._log_missing_eval_loss(max_loss, baseline_loss, reason)
-            return True
-
-        # A config-supplied NaN/Inf baseline would silently disable the
-        # regression check (``final_loss > nan`` is always False) and poison the
-        # improvement-percentage log below. Treat it as no baseline.
-        if baseline_loss is not None and (math.isnan(baseline_loss) or math.isinf(baseline_loss)):
-            logger.warning(
-                "Configured baseline_loss is %s (NaN or Inf) — ignoring it; baseline regression check disabled.",
-                baseline_loss,
-            )
+        baseline_loss = eval_cfg.baseline_loss if eval_cfg else None
+        if baseline_loss is None:
+            baseline_loss = metrics.get("baseline_eval_loss")
+        if baseline_loss is not None and not math.isfinite(baseline_loss):
+            logger.warning("Ignoring non-finite baseline_loss %s.", baseline_loss)
             baseline_loss = None
+        max_loss = eval_cfg.max_acceptable_loss if eval_cfg else None
 
-        # The threshold gets the opposite treatment from the baseline above,
-        # and the asymmetry is the point. A non-finite *baseline* disarms a
-        # comparison that is only ever informational, so discarding it is
-        # safe. A non-finite *ceiling* disarms the gate itself: ``final_loss >
-        # nan`` is always False, so every model passes, ``passed=True`` is
-        # written to the audit log, and with ``auto_revert`` on nothing is ever
-        # reverted. Discarding it would be the same fail-open under a different
-        # name, so it fails **closed** — the run is failed with the value
-        # named. ``EvaluationConfig`` refuses these at load time; this covers
-        # the ``model_construct`` / direct-assignment ingress the schema
-        # cannot see.
         if max_loss is not None and not math.isfinite(max_loss):
-            reason = (
-                f"evaluation.max_acceptable_loss is {max_loss!r}, which is not a finite number. "
-                "A non-finite ceiling makes the loss gate pass every model it is asked to reject, "
-                "so the run is failed rather than allowed through with an unusable threshold."
-            )
+            reason = f"evaluation.max_acceptable_loss is {max_loss!r}, which is not a finite number."
             logger.error("EVALUATION FAILED: %s", reason)
-            # ``final_loss`` is passed through as-is, including ``None``.
-            # Synthesising ``float("nan")`` for a run that produced no
-            # ``eval_loss`` wrote a measurement into the Art. 12 log that was
-            # invented at write time — and it was byte-identical to the genuine
-            # divergence branch below, where ``eval_loss: "nan"`` means the
-            # model really did diverge. An auditor could not tell "this model
-            # diverged" from "the operator's ceiling was unusable and nothing
-            # was ever measured". ``None`` serialises as ``null``, which is the
-            # honest record: no measurement exists.
             self._emit_loss_gate_event(False, final_loss, max_loss, baseline_loss)
-            # Record the reason even when nothing is reverted: this path fails
-            # the run either way (an unusable ceiling is a config defect, not a
-            # model verdict), and without this the JSON envelope falls back to
-            # its "no failure reason was recorded" text for a failure whose
-            # cause is known exactly.
             self._last_revert_reason = reason
-            if not auto_revert:
-                logger.warning("auto_revert=false — keeping the unpublished candidate.")
-                return False
-            self._revert_model(final_path, reason, source="invalid_threshold")
             return False
 
-        # When auto_revert is off and no threshold/baseline is configured there is
-        # nothing to detect — keep the original cheap early return.
-        if not auto_revert and max_loss is None and baseline_loss is None:
-            return True
-
-        # Handle missing or invalid eval_loss
-        if final_loss is None:
-            if loss_gate_configured:
-                self._log_missing_eval_loss(max_loss, baseline_loss, "The trainer did not report eval_loss.")
-            else:
-                logger.warning("eval_loss not found in metrics. Skipping evaluation checks.")
-            return True
-
-        if math.isnan(final_loss) or math.isinf(final_loss):
+        if final_loss is not None and not math.isfinite(final_loss):
             reason = f"eval_loss is {final_loss} (NaN or Inf) — training diverged."
             logger.error("EVALUATION FAILED: %s", reason)
             self._emit_loss_gate_event(False, final_loss, max_loss, baseline_loss)
             self._last_revert_reason = reason
             if auto_revert:
                 self._revert_model(final_path, reason, source="nan_inf")
-            else:
-                logger.warning("auto_revert=false — keeping the unpublished candidate.")
             return False
+
+        if max_loss is None and baseline_loss is None:
+            return True
+        if self.config.training.trainer_type == "grpo" or not self.dataset.get("validation"):
+            reason = (
+                "GRPO does not produce validation loss."
+                if self.config.training.trainer_type == "grpo"
+                else "No validation split is available."
+            )
+            self._log_missing_eval_loss(max_loss, baseline_loss, reason)
+            return True
+        if final_loss is None:
+            self._log_missing_eval_loss(max_loss, baseline_loss, "The trainer did not report eval_loss.")
+            return True
 
         # Two independent checks:
         # 1) Hard ceiling (max_acceptable_loss)
@@ -992,17 +931,9 @@ class ForgeTrainer:
         cannot be edited, and an auditor must not read "reverted" over files that
         are still on disk. Callers must carry the return value into the result.
 
-        Centralises the revert flow so every code path that triggers a revert
-        produces both:
-        1. ``_EVT_REVERT_TRIGGERED`` audit event (Article 12 record-keeping
-           — operator-side governance can correlate "model.reverted" webhook
-           ↔ audit entry by ``run_id`` + timestamp).
-        2. ``training.reverted`` webhook lifecycle event (Faz 8 — dashboards).
-
-        Prior to this refactor only ``benchmark``, ``safety``, and ``judge``
-        gates emitted the audit event — the NaN/Inf and threshold paths
-        inside ``execute_evaluation_checks`` reverted silently from the
-        audit log. Foundation PR review I2 closure.
+        The deletion starts only after its audit entry is written. A failed
+        deletion attempts to record a retraction and sends a failure notification.
+        A successful deletion sends ``training.reverted``.
 
         Args:
             final_path: Filesystem path of the artifacts to delete.
@@ -1019,10 +950,17 @@ class ForgeTrainer:
         # Only set once the delete has succeeded (below), so the caller reports what
         # happened rather than what was intended. See the loss-gate call site.
         self._loss_gate_reverted = False
+        self._revert_cleanup_path = None
+        self._revert_delete_failed = False
 
         # Article 12 audit trail — emit before destructive action so the
         # record exists even if the rmtree below explodes.
-        self.audit.log_event(_EVT_REVERT_TRIGGERED, reason=source, detail=reason)
+        self._revert_audit_error = self._record_terminal_audit(
+            lambda: self.audit.log_event(_EVT_REVERT_TRIGGERED, reason=source, detail=reason), _EVT_REVERT_TRIGGERED
+        )
+        if self._revert_audit_error:
+            self.notifier.notify_failure(run_name=self.run_name, reason=reason)
+            return False
 
         logger.warning("Auto-revert enabled. Deleting generated artifacts at %s...", final_path)
         if os.path.exists(final_path):
@@ -1033,12 +971,21 @@ class ForgeTrainer:
                 logger.exception(
                     "Failed to delete reverted artifacts at %s. Manual cleanup may be required.", final_path
                 )
-                self.audit.log_event(_EVT_REVERT_FAILED, reason=source, path=final_path, error_class=type(exc).__name__)
-                # Not a revert: say the opposite of "Artifacts discarded".
-                self.notifier.notify_failure(
-                    run_name=self.run_name,
-                    reason=f"{reason} Auto-revert could NOT delete {final_path}; the artifacts remain on disk.",
+                error_class = type(exc).__name__
+                self._revert_delete_failed = True
+                self._revert_cleanup_path = final_path if os.path.lexists(final_path) else None
+                self._revert_audit_error = self._record_terminal_audit(
+                    lambda: self.audit.log_event(
+                        _EVT_REVERT_FAILED, reason=source, path=final_path, error_class=error_class
+                    ),
+                    _EVT_REVERT_FAILED,
                 )
+                failure = f"{reason} Auto-revert could not delete the candidate. Inspect {final_path}."
+                audit_error = self._record_terminal_audit(
+                    lambda: self.audit.log_event("pipeline.failed", error=failure), "pipeline.failed"
+                )
+                self._revert_audit_error = self._revert_audit_error or audit_error
+                self.notifier.notify_failure(run_name=self.run_name, reason=failure)
                 return False
         self._loss_gate_reverted = True
 
@@ -1317,9 +1264,7 @@ class ForgeTrainer:
         if self._trainer_type == "grpo":
             return
         eval_cfg = self.config.evaluation
-        if not (
-            self.dataset.get("validation") and eval_cfg and eval_cfg.auto_revert and eval_cfg.baseline_loss is None
-        ):
+        if not (self.dataset.get("validation") and eval_cfg and eval_cfg.baseline_loss is None):
             return
 
         logger.info("Measuring baseline eval_loss (pre-training)...")
@@ -1360,42 +1305,40 @@ class ForgeTrainer:
                 baseline_loss,
             )
             return
-        eval_cfg.baseline_loss = baseline_loss
         metrics["baseline_eval_loss"] = baseline_loss
         logger.info("Baseline eval_loss computed: %.4f", baseline_loss)
 
     @staticmethod
-    def _mark_reverted(train_result: TrainResult, reason: Optional[str] = None, *, deleted: bool = True) -> None:
-        """Mark a result as auto-reverted and clear every stale artifact path.
+    def _record_terminal_audit(write: Callable[[], None], event: str) -> Optional[str]:
+        try:
+            write()
+        except (OSError, ConfigError, RuntimeError, ValueError) as exc:
+            logger.exception("Could not record %s.", event)
+            return f"Could not record {event} ({type(exc).__name__})."
+        return None
 
-        ``deleted`` is ``_revert_model``'s return value. When ``True`` the on-disk
-        model is gone, so neither ``final_model_path`` nor ``staging_path`` point at
-        a real directory — the CLI/JSON envelope must not advertise a path that no
-        longer exists. When ``False`` the delete failed: the run still failed its
-        gate, but ``reverted`` stays ``False`` and the paths are kept, because the
-        artifacts are on disk and an operator needs to find them. A failed run is
-        also never "awaiting approval" (exit 3, not 4), so clear the discriminator
-        defensively even though the gate hasn't fired here.
-
-        ``reason`` populates ``TrainResult.error`` so the pipeline stage error
-        and JSON envelope carry the gate's precise failure reason instead of the
-        generic "Stage gate failed." fallback.
-        """
-        train_result.success = False
-        train_result.reverted = deleted
-        if deleted:
-            train_result.staging_path = None
-            train_result.final_model_path = None
-        train_result.awaiting_approval = False
-        if reason:
-            train_result.error = reason if deleted else f"{reason} Auto-revert could not delete the artifacts."
+    def _mark_reverted(self, result: TrainResult, reason: str, *, deleted: bool) -> None:
+        """Record deletion, an audit refusal, or residue after partial deletion."""
+        result.success = False
+        result.awaiting_approval = False
+        result.reverted = deleted
+        result.error = reason
+        result.audit_error = getattr(self, "_revert_audit_error", None)
+        result.cleanup_path = getattr(self, "_revert_cleanup_path", None)
+        if deleted or getattr(self, "_revert_delete_failed", False):
+            result.staging_path = None
+            result.final_model_path = None
+        if not deleted:
+            result.error = f"{reason} Auto-revert could not delete the candidate."
 
     def _fail_retained_candidate(self, reason: str, result: TrainResult) -> None:
         """Fail the run while retaining its unpublished candidate."""
         result.success = False
         result.awaiting_approval = False
         result.error = reason
-        self.audit.log_event("pipeline.failed", error=reason)
+        result.audit_error = self._record_terminal_audit(
+            lambda: self.audit.log_event("pipeline.failed", error=reason), "pipeline.failed"
+        )
         self.notifier.notify_failure(run_name=self.run_name, reason=reason)
 
     def _fail_evaluation(
@@ -1602,6 +1545,14 @@ class ForgeTrainer:
         """Body of train(); split out so train() stays a thin orchestrator."""
         metrics: Dict[str, float] = {}
         workers = _PublicationWorkers()
+        final_path = workers.on_primary(lambda: _final_model_path(self.checkpoint_dir, self.config))
+
+        def check_candidate_available() -> None:
+            candidate = _model_candidate_path(self.checkpoint_dir, final_path, self.audit.run_id, self.config)
+            if os.path.lexists(candidate):
+                raise ConfigError(f"Candidate already exists at {candidate}. Create a new ForgeTrainer to retry.")
+
+        workers.on_primary(check_candidate_available)
         workers.on_primary(lambda: self.audit.log_event("training.started"))
 
         self._measure_baseline_loss(metrics)
@@ -1617,8 +1568,6 @@ class ForgeTrainer:
         # eval_dataset"); skip the post-train eval for GRPO in lockstep.
         if self._trainer_type != "grpo" and self.dataset.get("validation"):
             metrics.update(self.trainer.evaluate())
-
-        final_path = workers.on_primary(lambda: _final_model_path(self.checkpoint_dir, self.config))
 
         gate_path = workers.on_primary(
             lambda: _reserve_model_candidate(self.checkpoint_dir, final_path, self.audit.run_id, self.config)
@@ -1647,8 +1596,12 @@ class ForgeTrainer:
         if self.execute_evaluation_checks(gate_path, result.metrics):
             return True
         reason = getattr(self, "_last_revert_reason", None) or "Loss check failed."
-        if self.config.evaluation and self.config.evaluation.auto_revert:
-            self._mark_reverted(result, reason, deleted=getattr(self, "_loss_gate_reverted", False))
+        if (
+            getattr(self, "_loss_gate_reverted", False)
+            or getattr(self, "_revert_audit_error", None)
+            or getattr(self, "_revert_delete_failed", False)
+        ):
+            self._mark_reverted(result, reason, deleted=self._loss_gate_reverted)
         else:
             self._fail_retained_candidate(reason, result)
         return False
@@ -1691,12 +1644,25 @@ class ForgeTrainer:
         _publish_model_candidate(self.checkpoint_dir, gate_path, final_path, self.config)
         train_result.final_model_path = final_path
         train_result.staging_path = None
-        self.audit.log_event("pipeline.completed", success=True, metrics_summary=train_result.metrics)
+        train_result.published = True
+        train_result.audit_error = self._record_terminal_audit(
+            lambda: self.audit.log_event("pipeline.completed", success=True, metrics_summary=train_result.metrics),
+            "pipeline.completed",
+        )
+        if train_result.audit_error:
+            train_result.success = False
+            train_result.error = "Model published, but the pipeline completion audit record is unavailable."
+            self.notifier.notify_failure(run_name=self.run_name, reason=train_result.error)
+            return
         self.notifier.notify_success(run_name=self.run_name, metrics=train_result.metrics)
 
     def train(self, resume_from_checkpoint: Optional[str] = None) -> TrainResult:
         """Starts the main training loop. Returns TrainResult with status and metrics."""
         _validate_evaluation_inputs(self.config.evaluation)
+        if self.config.evaluation:
+            max_loss = self.config.evaluation.max_acceptable_loss
+            if max_loss is not None and not math.isfinite(max_loss):
+                raise ConfigError("evaluation.max_acceptable_loss must be finite.")
         from transformers import EarlyStoppingCallback
 
         # Store originals so compliance manifest reflects pre-OOM values

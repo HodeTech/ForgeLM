@@ -306,6 +306,127 @@ def test_measured_gate_failure_stops_training_before_approval_or_publication(
     trainer.notifier.notify_awaiting_approval.assert_not_called()
 
 
+@pytest.mark.parametrize("auto_revert", [False, True])
+@pytest.mark.parametrize("post_loss", [1.0, float("nan")])
+def test_automatic_loss_baseline_rejects_without_changing_config(
+    _model_candidate_trainer, tmp_path, auto_revert, post_loss
+):
+    trainer = _model_candidate_trainer
+    trainer.config.evaluation.auto_revert = auto_revert
+    trainer.config.evaluation.max_acceptable_loss = 2.0
+    trainer.dataset["validation"] = ["validation example"]
+    trainer.trainer.evaluate.side_effect = [{"eval_loss": 0.5}, {"eval_loss": post_loss}]
+    final = tmp_path / "final_model"
+    final.mkdir()
+    previous = final / "adapter.safetensors"
+    previous.write_bytes(b"previous model")
+
+    result = trainer.train()
+
+    assert result.success is False and result.reverted is auto_revert
+    assert result.metrics["baseline_eval_loss"] == 0.5
+    assert trainer.config.evaluation.baseline_loss is None
+    assert not result.awaiting_approval
+    assert previous.read_bytes() == b"previous model"
+    assert trainer.trainer.evaluate.call_count == 2
+    if auto_revert:
+        assert result.staging_path is None
+    else:
+        assert (Path(result.staging_path) / "adapter.safetensors").is_file()
+
+
+def test_reusing_trainer_with_retained_candidate_fails_before_training(_model_candidate_trainer):
+    from forgelm.judge import JudgeResult
+
+    trainer = _model_candidate_trainer
+    trainer.config.evaluation.auto_revert = False
+    trainer._run_judge_if_configured = MagicMock(
+        return_value=JudgeResult(passed=False, average_score=3.0, failure_reason="below judge floor")
+    )
+    result = trainer.train()
+    assert Path(result.staging_path).is_dir()
+    with pytest.raises(ConfigError, match="Create a new ForgeTrainer"):
+        trainer.train()
+    trainer._run_with_oom_recovery.assert_called_once()
+    trainer._run_judge_if_configured.assert_called_once()
+
+
+def test_invalid_loss_ceiling_fails_before_training(_model_candidate_trainer):
+    trainer = _model_candidate_trainer
+    trainer.config.evaluation.max_acceptable_loss = float("nan")
+    with pytest.raises(ConfigError, match="max_acceptable_loss must be finite"):
+        trainer.train()
+    trainer._build_trainer.assert_not_called()
+
+
+@pytest.mark.parametrize("event", ["pipeline.failed", "pipeline.completed"])
+def test_terminal_audit_failure_preserves_decision_and_actual_model_path(
+    _patched_seam, _model_candidate_trainer, tmp_path, capsys, event
+):
+    from forgelm.benchmark import BenchmarkResult
+
+    trainer = _model_candidate_trainer
+
+    def reject_audit_write(name, **fields):
+        if name == event:
+            raise OSError("disk full")
+
+    trainer.audit.log_event.side_effect = reject_audit_write
+    if event == "pipeline.failed":
+        trainer.config.evaluation.auto_revert = False
+        trainer._run_benchmark_if_configured = MagicMock(
+            return_value=BenchmarkResult(passed=False, failure_reason="below benchmark floor")
+        )
+
+    code = _run_with_trainer(_patched_seam, trainer, output_format="json")
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["success"] is False and payload["awaiting_approval"] is False
+    assert event in payload["audit_error"]
+    assert trainer.notifier.notify_failure.call_count == 1
+    trainer.notifier.notify_success.assert_not_called()
+    if event == "pipeline.failed":
+        assert code == EXIT_EVAL_FAILURE
+        assert payload["error"] == "below benchmark floor"
+        assert payload["published"] is False
+        assert Path(payload["staging_path"]).is_dir()
+        assert not (tmp_path / "final_model").exists()
+    else:
+        assert code == EXIT_TRAINING_ERROR
+        assert payload["published"] is True
+        assert payload["final_model_path"] == str(tmp_path / "final_model")
+        assert (Path(payload["final_model_path"]) / "adapter.safetensors").read_bytes() == b"new weights"
+        assert "staging_path" not in payload
+
+
+def test_partial_auto_revert_reports_cleanup_residue_not_retained_weights(
+    _patched_seam, _model_candidate_trainer, capsys
+):
+    from forgelm.benchmark import BenchmarkResult
+
+    trainer = _model_candidate_trainer
+    trainer._run_benchmark_if_configured = MagicMock(
+        return_value=BenchmarkResult(passed=False, failure_reason="below benchmark floor")
+    )
+
+    def partial_delete(path):
+        (Path(path) / "adapter.safetensors").unlink()
+        raise OSError("could not delete directory")
+
+    with _patched_seam.context() as patch:
+        patch.setattr("forgelm.trainer.shutil.rmtree", partial_delete)
+        code = _run_with_trainer(patch, trainer, output_format="json")
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == EXIT_EVAL_FAILURE
+    assert payload["reverted"] is False and payload["final_model_path"] is None
+    assert "staging_path" not in payload
+    assert list(Path(payload["cleanup_path"]).iterdir()) == []
+    events = [call.args[0] for call in trainer.audit.log_event.call_args_list]
+    assert events.index("model.revert_failed") < events.index("pipeline.failed")
+    trainer.notifier.notify_failure.assert_called_once()
+
+
 def test_successful_training_replaces_publication_with_complete_candidate(_model_candidate_trainer, tmp_path):
     from forgelm.verify import verify_integrity
 

@@ -70,7 +70,7 @@ The event name is `model.reverted`. It carries exactly two payload fields — `r
 
 2. Removes the candidate directory with `shutil.rmtree`.
 3. If deletion succeeds or the directory is already absent, clears `final_model_path` and `staging_path` and sends the `training.reverted` [webhook](#/operations/webhooks).
-4. If deletion fails, logs the error, writes `model.revert_failed`, retains both paths, and sends `training.failure`. Manual cleanup may be required.
+4. On failed deletion, ForgeLM writes `model.revert_failed`, sends `training.failure`, and reports a remaining directory in `cleanup_path`.
 5. Exits with code 3 in either case.
 
 ## Configuration
@@ -137,7 +137,7 @@ CI failures from exit 3 are *expected* — they mean the gate caught a regressio
 :::
 
 :::warn
-**Locate the retained candidate.** A run stopped with exit 2 or 3 reports retained weights in `staging_path`. `awaiting_approval: false` means the run has no approval request.
+**Locate the retained candidate.** Exit 2 for an incomplete evaluation reports weights already saved in `staging_path`. Exit 3 includes that path only if the candidate was retained. Check `cleanup_path` for remnants after failed deletion. `awaiting_approval: false` means the run has no approval request.
 :::
 
 :::tip

@@ -70,7 +70,7 @@ Olay adı `model.reverted`'dır. Standart zincir alanlarının üzerine tam olar
 
 2. Aday dizinini `shutil.rmtree` ile siler.
 3. Silme başarılıysa veya dizin zaten yoksa `final_model_path` ve `staging_path` alanlarını temizler ve `training.reverted` [webhook bildirimini](#/operations/webhooks) gönderir.
-4. Silme başarısızsa hatayı günlüğe yazar, `model.revert_failed` olayını kaydeder, iki yolu da sonuçta tutar ve `training.failure` bildirimini gönderir. Elle temizlik gerekebilir.
+4. Silme başarısız olursa ForgeLM `model.revert_failed` kaydını yazar, `training.failure` bildirimi gönderir ve kalan dizini `cleanup_path` alanında gösterir.
 5. Her iki durumda da 3 koduyla çıkar.
 
 ## Konfigürasyon
@@ -137,7 +137,7 @@ Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi ya
 :::
 
 :::warn
-**Korunan adayı bulun.** Kod 2 veya 3 ile duran koşumda aday saklandıysa `staging_path` dizin yolunu gösterir. `awaiting_approval: false`, bir onay isteği açılmadığını bildirir.
+**Korunan adayı bulun.** Değerlendirme tamamlanamadığı için kod 2 dönen koşum, önceden kaydedilmiş adayı `staging_path` alanında gösterir. Kod 3'te bu alan yalnızca aday korunduysa bulunur. Kısmi silme kalıntıları `cleanup_path` alanında gösterilir. `awaiting_approval: false`, onay isteği açılmadığını bildirir.
 :::
 
 :::tip

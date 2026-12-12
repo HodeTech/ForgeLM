@@ -203,7 +203,7 @@
       // ``evaluation.require_human_approval`` (Article 14).
       riskClassification: 'limited-risk',
       autoRevert: true,
-      maxAcceptableLoss: 2.0,
+      maxAcceptableLoss: null,
       safetyEval: true,
       humanApproval: false,
       // Optional Annex IV provider metadata (ComplianceMetadataConfig).
@@ -775,7 +775,7 @@
 
     header(0, 'evaluation');
     k(1, 'auto_revert', state.autoRevert ? 'true' : 'false');
-    if (state.autoRevert) {
+    if (typeof state.maxAcceptableLoss === 'number' && Number.isFinite(state.maxAcceptableLoss) && state.maxAcceptableLoss >= 0) {
       k(1, 'max_acceptable_loss', String(state.maxAcceptableLoss));
     }
     // Article 14: require_human_approval stages the model under
@@ -2411,31 +2411,29 @@
     var highRisk = isStrictRisk(state);
     pane.appendChild(makeToggle('autoRevert', 'wizard.eval.auto_revert.label', 'wizard.eval.auto_revert.hint', false, 'wizard.eval.auto_revert.detail', true));
 
-    if (state.autoRevert) {
-      var lossInput = el('input', {
-        id: controlId('maxAcceptableLoss'),
-        type: 'number',
-        class: 'wizard-input',
-        min: '0.1',
-        step: '0.1',
-        value: String(state.maxAcceptableLoss)
-      });
-      lossInput.addEventListener('input', function () {
-        var v = parseFloat(lossInput.value);
-        if (!isNaN(v) && v > 0) {
-          state.maxAcceptableLoss = v;
-          persist();
-          liveYaml();
-        }
-      });
-      var lossRow = el('div', { class: 'wizard-row' }, [
-        el('label', { for: controlId('maxAcceptableLoss'), class: 'wizard-row-label', text: tr('wizard.eval.max_loss.label') }),
-        lossInput,
-        el('span', { class: 'wizard-row-hint', text: tr('wizard.eval.max_loss.hint') })
-      ]);
-      appendDetail(state, lossRow, 'wizard.eval.max_loss.detail');
-      pane.appendChild(lossRow);
-    }
+    var lossInput = el('input', {
+      id: controlId('maxAcceptableLoss'),
+      type: 'number',
+      class: 'wizard-input',
+      min: '0',
+      step: 'any',
+      value: state.maxAcceptableLoss === null ? '' : String(state.maxAcceptableLoss)
+    });
+    lossInput.addEventListener('input', function () {
+      var value = lossInput.value === '' ? null : Number(lossInput.value);
+      if (value === null || (Number.isFinite(value) && value >= 0)) {
+        state.maxAcceptableLoss = value;
+        persist();
+        liveYaml();
+      }
+    });
+    var lossRow = el('div', { class: 'wizard-row' }, [
+      el('label', { for: controlId('maxAcceptableLoss'), class: 'wizard-row-label', text: tr('wizard.eval.max_loss.label') }),
+      lossInput,
+      el('span', { class: 'wizard-row-hint', text: tr('wizard.eval.max_loss.hint') })
+    ]);
+    appendDetail(state, lossRow, 'wizard.eval.max_loss.detail');
+    pane.appendChild(lossRow);
 
     pane.appendChild(makeToggle('safetyEval', 'wizard.eval.safety.label', 'wizard.eval.safety.hint', highRisk, 'wizard.eval.safety.detail'));
     pane.appendChild(makeToggle('humanApproval', 'wizard.compliance.approval.label', 'wizard.compliance.approval.hint', highRisk, 'wizard.compliance.approval.detail'));

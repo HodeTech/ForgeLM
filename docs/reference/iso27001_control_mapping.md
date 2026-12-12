@@ -50,7 +50,7 @@
 | A.5.26 Response to information security incidents | FL-helps | Audit chain HMAC preserves before/after |
 | A.5.27 Learning from information security incidents | FL-helps | `model.reverted` events accumulate post-mortem evidence |
 | A.5.28 Collection of evidence | FL | `audit_log.jsonl` forensic-grade; `forgelm verify-audit` validates |
-| A.5.29 Information security during disruption | FL-helps | `auto_revert` baseline-flip; `model.reverted` event |
+| A.5.29 Information security during disruption | FL-helps | A measured gate breach blocks publication. Candidate deletion records `model.reverted`. |
 | A.5.30 ICT readiness for business continuity | OOS | — |
 | A.5.31 Identification of legal, statutory, regulatory and contractual requirements | FL-helps | EU AI Act + GDPR mappings; Annex IV bundle |
 | A.5.32 Intellectual property rights | FL-helps | HF model-card metadata (the SBOM carries no licence data) |
@@ -100,7 +100,7 @@ completeness so the deployer's SoA is auditable end-to-end.
 | Control | Tier | ForgeLM evidence |
 |---|---|---|
 | A.8.1 User endpoint devices | FL-helps | `forgelm doctor` env summary |
-| A.8.2 Privileged access rights | FL-helps | Operator attribution; approval-gate operator separation |
+| A.8.2 Privileged access rights | FL-helps | Audit entries record the operator. The deployer enforces separate training and approval roles. |
 | A.8.3 Information access restriction | FL | Salted identifier hashing; `forgelm reverse-pii` Article 15 |
 | A.8.4 Access to source code | FL-helps | `model.trust_remote_code=False` default; `model.revision` pins the base-model repo, which bounds the repo-bundled code `trust_remote_code: true` would run.  `_fingerprint_hf_revision` covers the **dataset** repo only and is not evidence about executable code |
 | A.8.5 Secure authentication | FL-helps | `safe_post` rejects auth headers on non-HTTPS |

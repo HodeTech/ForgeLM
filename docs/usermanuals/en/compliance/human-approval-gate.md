@@ -25,7 +25,7 @@ With that flag, every run consuming this config pauses **after** evaluation succ
 - Fires `notify_awaiting_approval` on the configured webhook.
 - Exits with code 4 (`EXIT_AWAITING_APPROVAL`).
 
-The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. Missing usable evaluation evidence stops training with exit 2.
+The gate opens after evaluation permits publication. A measured threshold breach stops training with exit 3. An incomplete benchmark, safety or judge verdict stops training with exit 2. Missing validation loss records `passed: null` and allows the remaining gates to run.
 
 > **Note:** When the operator generates the strict-tier config via `forgelm --wizard` and cancels (Ctrl-C, non-tty refusal, decline-to-save), the wizard exits 5 (`EXIT_WIZARD_CANCELLED`) — see [Exit Codes](#/reference/exit-codes) — and never reaches the trainer pipeline. CI pipelines that only treat exit 0 as "wizard finished cleanly" should branch separately on 5 to surface a "no config produced" message rather than treating it as a generic failure.
 

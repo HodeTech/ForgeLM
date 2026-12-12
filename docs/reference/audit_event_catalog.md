@@ -161,8 +161,8 @@ webhook ping → audit entry by `run_name` + timestamp. Implementation:
 | Webhook `event` | Audit-log mirror | Trigger | Gated by | Required payload fields |
 |---|---|---|---|---|
 | `training.start` | `training.started` | `train()` entered, before model load. | `webhook.notify_on_start` | `run_name`, `status="started"` |
-| `training.success` | `pipeline.completed` | The model was published. | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
-| `training.failure` | `pipeline.failed` | Runtime failure, incomplete evaluation, or a failed gate with the candidate retained. | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
+| `training.success` | `pipeline.completed`, `human_approval.granted` | Model published directly or after approval. | `webhook.notify_on_success` | `run_name`, `status="succeeded"`, `metrics` |
+| `training.failure` | `pipeline.failed`, `model.revert_failed` | Runtime failure, incomplete evaluation, a retained failed candidate, or failed auto-revert deletion. | `webhook.notify_on_failure` | `run_name`, `status="failed"`, `reason` (masked, ≤2048 chars) |
 | `training.reverted` | `model.reverted` | A post-training gate (evaluation, safety, judge, benchmark) rejected the run and `_revert_model` deleted the adapters. | `webhook.notify_on_failure` | `run_name`, `status="reverted"`, `reason` (masked, ≤2048 chars) |
 | `approval.required` | `human_approval.required` | Run succeeded, `evaluation.require_human_approval=true`, model staged for review (EU AI Act Art. 14). | `webhook.notify_on_success` | `run_name`, `status="awaiting_approval"`, `model_path` |
 | `pipeline.started` | `pipeline.started` | A multi-stage pipeline run begins, before any stage executes. | `webhook.notify_on_start` | `run_name`, `status="started"`, `stage_count` |
