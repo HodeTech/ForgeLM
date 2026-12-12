@@ -624,3 +624,20 @@ with patch.object(_telemetry, "_start_telemetry_thread") as worker:
 """
     run = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
+
+
+def test_offline_pipeline_validates_effective_trackers(tmp_path, minimal_config, monkeypatch):
+    path = tmp_path / "pipeline.yaml"
+    config = minimal_config(
+        training={"report_to": "wandb"},
+        pipeline={"stages": [{"name": "local", "training": {"trainer_type": "sft", "report_to": "none"}}]},
+    )
+    path.write_text(yaml.safe_dump(config))
+    for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE"):
+        monkeypatch.setenv(key, "0")
+    with (
+        patch("sys.argv", ["forgelm", "--config", str(path), "--dry-run", "--offline"]),
+        pytest.raises(SystemExit) as exc,
+    ):
+        main()
+    assert exc.value.code == 0

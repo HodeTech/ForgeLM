@@ -293,6 +293,7 @@ class SyntheticDataGenerator:
 
         from .model import (
             ROLE_TEACHER_MODEL,
+            _checkpoint_path,
             _model_cache_kwargs,
             _offline_load_kwargs,
             prepare_revision_pin,
@@ -312,11 +313,10 @@ class SyntheticDataGenerator:
         # synthetic-data generation must never execute repo-bundled code from
         # an arbitrary teacher checkpoint.  Operators that genuinely need a
         # custom architecture should fork and pre-convert.
-        tokenizer = AutoTokenizer.from_pretrained(
-            self.synth_cfg.teacher_model, trust_remote_code=False, revision=pin, **cache
-        )
+        path = _checkpoint_path(self.synth_cfg.teacher_model, pin, offline=bool(cache))
+        tokenizer = AutoTokenizer.from_pretrained(path, trust_remote_code=False, revision=pin, **cache)
         model = AutoModelForCausalLM.from_pretrained(
-            self.synth_cfg.teacher_model,
+            path,
             # ``dtype`` is the transformers-5 name for the former ``torch_dtype``.
             dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
             device_map="auto" if torch.cuda.is_available() else None,

@@ -13,26 +13,31 @@ Before going air-gapped, pre-cache:
 
 | Resource | Where to cache |
 |---|---|
-| Base model | `~/.cache/huggingface/hub/` |
+| Base model | `$HF_HUB_CACHE` |
 | Tokeniser | (same — bundled with model) |
-| Llama Guard | `~/.cache/huggingface/hub/` |
-| `lm-evaluation-harness` task definitions | `~/.cache/lm-evaluation-harness/` |
+| Llama Guard | `$HF_HUB_CACHE` |
+| `lm-evaluation-harness` task datasets | `$HF_DATASETS_CACHE` |
 | Python packages (`forgelm` + extras) | local pip wheel cache |
 
 Pre-cache from a connected machine:
 
 ```shell
+$ export HF_HUB_CACHE="$(pwd)/airgap-bundle/huggingface/hub"
+$ export HF_DATASETS_CACHE="$(pwd)/airgap-bundle/huggingface/datasets"
 $ forgelm cache-models \
     --model "Qwen/Qwen2.5-7B-Instruct" \
     --safety "meta-llama/Llama-Guard-3-8B" \
-    --output ./airgap-bundle/
+    --output "$HF_HUB_CACHE"
 
 $ forgelm cache-tasks \
     --tasks hellaswag,arc_easy,truthfulqa,mmlu \
-    --output ./airgap-bundle/
+    --output "$HF_DATASETS_CACHE"
 ```
 
-Transfer `airgap-bundle/` to the offline host (USB, scp, whatever your security policy allows).
+Copy local training files separately. For a Hub dataset, run
+`python3 -c 'from datasets import load_dataset; load_dataset("org/corpus")'` with your dataset ID in the same connected shell.
+`cache-tasks` prepares only the selected evaluation tasks. Transfer `airgap-bundle/` to the offline host,
+preserving subdirectories and symlinks. Run the following commands from its parent directory.
 
 ## On the air-gapped host
 
@@ -40,6 +45,8 @@ Set these variables before starting Python so Hugging Face clients use the local
 
 ```shell
 $ export HF_HOME="$(pwd)/airgap-bundle/huggingface"
+$ export HF_HUB_CACHE="$HF_HOME/hub"
+$ export HF_DATASETS_CACHE="$HF_HOME/datasets"
 $ export TRANSFORMERS_OFFLINE=1
 $ export HF_HUB_OFFLINE=1
 $ export HF_DATASETS_OFFLINE=1

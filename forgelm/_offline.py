@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from contextlib import contextmanager
+from threading import RLock
+from typing import TYPE_CHECKING, Iterator
 
 if TYPE_CHECKING:
     from .config import ForgeConfig
@@ -16,7 +18,7 @@ def _validate_offline(config: ForgeConfig) -> None:
             "Offline mode requires synthetic.teacher_backend to be local or file. Disable the API teacher."
         )
     stages = config.pipeline.stages if config.pipeline else []
-    for stage in [None, *stages]:
+    for stage in stages or [None]:
         if not (offline or (stage and stage.model and stage.model.offline)):
             continue
         scope = f"pipeline stage {stage.name!r}" if stage else "root config"
@@ -30,3 +32,26 @@ def _validate_offline(config: ForgeConfig) -> None:
                 f"Offline mode forbids evaluation.llm_judge.judge_api_key_env in {scope}. "
                 "Configure a local judge or disable the API judge."
             )
+
+
+# Datasets checks import-time flags *before* it consults DownloadConfig.
+# Serialize scoped overrides, including nested calls from evaluation tasks.
+_HF_CACHE_LOCK = RLock()
+
+
+@contextmanager
+def _hf_cache_scope(offline: bool) -> Iterator[None]:
+    """Apply offline flags even when Datasets, Hub or TRL was imported before the CLI."""
+    with _HF_CACHE_LOCK:
+        if not offline:
+            yield
+            return
+        from datasets import config
+        from huggingface_hub import constants
+
+        previous = config.HF_HUB_OFFLINE, config.HF_DATASETS_OFFLINE, constants.HF_HUB_OFFLINE
+        try:
+            config.HF_HUB_OFFLINE = config.HF_DATASETS_OFFLINE = constants.HF_HUB_OFFLINE = True
+            yield
+        finally:
+            config.HF_HUB_OFFLINE, config.HF_DATASETS_OFFLINE, constants.HF_HUB_OFFLINE = previous

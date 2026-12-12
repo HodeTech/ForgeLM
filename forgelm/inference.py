@@ -8,7 +8,9 @@ lazily so that --help and config parsing remain lightweight.
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from threading import Thread
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -38,6 +40,46 @@ def _pick_tokenizer_source(path: str, adapter: Optional[str]) -> str:
     return path
 
 
+def _adapter_sources(
+    path: str, adapter: Optional[str], revision: Optional[str], offline: bool
+) -> Tuple[str, Optional[str], Optional[str]]:
+    """Use the published base pin only when it belongs to the selected base."""
+    from .model import _cached_adapter_path
+
+    if adapter:
+        adapter = _cached_adapter_path(adapter, offline=offline)
+    directory = Path(adapter or path)
+    if (directory / "forgelm_context.json").is_file():
+        metadata = json.loads((directory / "adapter_config.json").read_text(encoding="utf-8"))
+        base = metadata.get("base_model_name_or_path") if isinstance(metadata, dict) else None
+        if not isinstance(base, str) or not base:
+            raise ValueError("Missing base model in adapter_config.json.")
+        if not adapter:
+            adapter, path = path, base
+        if path == base and revision is None:
+            revision = metadata.get("revision")
+    return path, adapter, revision
+
+
+def _adapter_context_kwargs(
+    path: str, adapter: Optional[str], revision: Optional[str], offline: bool, trust_remote_code: bool
+) -> Dict[str, Any]:
+    """Restore effective text settings before constructing attention and rotary layers."""
+    from .model import _load_model_config, _text_config
+
+    if not adapter or not (sidecar := Path(adapter) / "forgelm_context.json").is_file():
+        return {}
+    settings = json.loads(sidecar.read_text(encoding="utf-8"))
+    allowed = {"rope_parameters", "rope_scaling", "sliding_window", "use_sliding_window", "layer_types"}
+    if not isinstance(settings, dict) or not settings or not set(settings) <= allowed:
+        raise ValueError("Invalid adapter context in forgelm_context.json.")
+    config = _load_model_config(path, trust_remote_code=trust_remote_code, revision=revision, offline=offline)
+    text = _text_config(config)
+    for key, value in settings.items():
+        setattr(text, key, value)
+    return {"config": config}
+
+
 def load_model(
     path: str,
     adapter: Optional[str] = None,
@@ -48,6 +90,7 @@ def load_model(
     device_map: Optional[str] = "auto",
     *,
     revision: Optional[str] = None,
+    offline: bool = False,
 ) -> Tuple[Any, Any]:
     """Load a causal LM and tokenizer for inference.
 
@@ -61,6 +104,7 @@ def load_model(
         trust_remote_code: Allow execution of model-bundled code.
         device_map: Passed directly to ``from_pretrained``; ``"auto"`` for
             multi-GPU, ``None`` to skip placement (e.g. CPU-only).
+        offline: Resolve checkpoints and adapters from local files only.
         revision: Optional Hub revision for the base model and its tokenizer.
             Does not apply to an adapter or its local tokenizer.
 
@@ -77,12 +121,15 @@ def load_model(
             load_in_4bit=load_in_4bit,
             load_in_8bit=load_in_8bit,
             revision=revision,
+            offline=offline,
         )
 
-    from .model import _cached_adapter_path, _offline_load_kwargs, _prepare_explicit_revision
+    from .model import _checkpoint_path, _offline_load_kwargs, _prepare_explicit_revision
 
-    pin = _prepare_explicit_revision(path, revision)
-    offline_kwargs = _offline_load_kwargs()
+    offline_kwargs = _offline_load_kwargs(offline)
+    path, adapter, revision = _adapter_sources(path, adapter, revision, bool(offline_kwargs))
+    pin = _prepare_explicit_revision(path, revision, offline=offline)
+    path = _checkpoint_path(path, pin, offline=bool(offline_kwargs))
 
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -121,6 +168,7 @@ def load_model(
 
             model_kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
 
+    model_kwargs.update(_adapter_context_kwargs(path, adapter, pin, bool(offline_kwargs), trust_remote_code))
     model = AutoModelForCausalLM.from_pretrained(path, **model_kwargs)
     model.eval()
 
@@ -128,8 +176,7 @@ def load_model(
         logger.info("Loading PEFT adapter from %s, merging into base model.", adapter)
         from peft import PeftModel
 
-        adapter_path = _cached_adapter_path(adapter, offline=bool(offline_kwargs))
-        model = PeftModel.from_pretrained(model, adapter_path, **offline_kwargs)
+        model = PeftModel.from_pretrained(model, adapter, **offline_kwargs)
         model = model.merge_and_unload()
         logger.info("Adapter merged and unloaded.")
 
@@ -144,6 +191,7 @@ def _load_unsloth(
     load_in_4bit: bool = False,
     load_in_8bit: bool = False,
     revision: Optional[str] = None,
+    offline: bool = False,
 ) -> Tuple[Any, Any]:
     """Load model via the Unsloth backend for faster inference."""
     # Reject the unsupported adapter combination before the expensive import +
@@ -166,7 +214,7 @@ def _load_unsloth(
 
     from .model import _offline_load_kwargs, _prepare_explicit_revision, _unsloth_pin_kwargs, _verify_unsloth_pin
 
-    pin = _prepare_explicit_revision(path, revision)
+    pin = _prepare_explicit_revision(path, revision, offline=offline)
     pin_kwargs = _unsloth_pin_kwargs(FastLanguageModel, pin)
 
     # Default to 4-bit when neither flag is set (Unsloth's primary mode)
@@ -180,7 +228,7 @@ def _load_unsloth(
         load_in_8bit=load_in_8bit,
         trust_remote_code=trust_remote_code,
         **pin_kwargs,
-        **_offline_load_kwargs(),
+        **_offline_load_kwargs(offline),
     )
     _verify_unsloth_pin(model, path, pin)
     FastLanguageModel.for_inference(model)

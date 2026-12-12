@@ -500,7 +500,13 @@ def _load_local_judge(
     """
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from .model import _model_cache_kwargs, _offline_load_kwargs, prepare_revision_pin, record_loaded_revision
+    from .model import (
+        _checkpoint_path,
+        _model_cache_kwargs,
+        _offline_load_kwargs,
+        prepare_revision_pin,
+        record_loaded_revision,
+    )
 
     logger.info("Loading local judge model: %s", judge_model)
     pin, revision_record = prepare_revision_pin(
@@ -511,6 +517,7 @@ def _load_local_judge(
     # judge model is consulted by the auto-revert gate, so loading must not
     # execute arbitrary repo code at load time.  Operators with a custom
     # architecture should fork and pre-convert.
+    judge_model = _checkpoint_path(judge_model, pin, offline=bool(cache))
     tok = AutoTokenizer.from_pretrained(judge_model, trust_remote_code=False, revision=pin, **cache)
     mdl = AutoModelForCausalLM.from_pretrained(
         judge_model, device_map="auto", trust_remote_code=False, revision=pin, **_model_cache_kwargs(cache, pin)

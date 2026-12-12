@@ -109,15 +109,19 @@ def _model_cache_kwargs(cache: Dict[str, bool], revision: Optional[str]) -> Dict
 
 
 def _cached_adapter_path(path: str, *, offline: bool) -> str:
-    """Resolve cached adapter files locally before PEFT can probe the Hub."""
+    return _checkpoint_path(path, None, offline=offline)
+
+
+def _checkpoint_path(path: str, revision: Optional[str], *, offline: bool) -> str:
+    """Resolve a single local snapshot before loaders can build Hub request headers."""
     if not offline:
         return path
     if os.path.isdir(path):
         return os.path.abspath(path)
     from huggingface_hub import snapshot_download
 
-    # Some PEFT versions probe file_exists() even with local_files_only.
-    return snapshot_download(path, local_files_only=True)
+    kwargs = {"revision": revision} if revision is not None else {}
+    return snapshot_download(path, local_files_only=True, **kwargs)
 
 
 def _normalize_model_revision(revision: Optional[str]) -> Optional[str]:
@@ -362,7 +366,7 @@ def _benchmark_base_revision(base_path: str, configured_base: str, revision: Opt
     return None
 
 
-def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optional[str]:
+def _prepare_explicit_revision(repo_id: str, revision: Optional[str], *, offline: bool = False) -> Optional[str]:
     """Resolve an opt-in post-training Hub revision without querying for unset or local inputs."""
     if revision is None:
         return None
@@ -373,7 +377,7 @@ def _prepare_explicit_revision(repo_id: str, revision: Optional[str]) -> Optiona
                 "Pass the local PEFT checkpoint separately with --adapter (adapter= in Python)."
             )
         return None
-    pin, _ = prepare_revision_pin(repo_id, role=ROLE_BASE_MODEL, requested=revision)
+    pin, _ = prepare_revision_pin(repo_id, role=ROLE_BASE_MODEL, requested=revision, offline=offline)
     return _require_revision_sha(pin) if pin is not None else None
 
 
@@ -581,6 +585,26 @@ def _merge_rope_parameters(current: dict, requested: dict) -> dict:
     return {**current, "full_attention": {**per_layer_type["full_attention"], **requested}}
 
 
+def _validate_longrope_dimension(text: Any, requested: dict) -> None:
+    """Match Transformers' rotary frequency count before allocating checkpoint weights."""
+    from .config import ConfigError
+
+    current = getattr(text, "rope_parameters", None) or {}
+    current = current.get("full_attention", current)
+    partial = requested.get(
+        "partial_rotary_factor", current.get("partial_rotary_factor", getattr(text, "partial_rotary_factor", 1.0))
+    )
+    head_dim = getattr(text, "head_dim", None) or text.hidden_size // text.num_attention_heads
+    rotary_dim = int(head_dim * partial)
+    expected = len(range(0, rotary_dim, 2))
+    for name in ("short_factor", "long_factor"):
+        actual = len(requested[name])
+        if actual != expected:
+            raise ConfigError(
+                f"training.rope_scaling.{name} requires {expected} factors for rotary dimension {rotary_dim}, got {actual}."
+            )
+
+
 def _config_with_rope_scaling(
     name_or_path: str,
     rope_scaling: dict,
@@ -609,6 +633,8 @@ def _config_with_rope_scaling(
     requested = dict(rope_scaling)
     if "type" in requested:
         requested.setdefault("rope_type", requested.pop("type"))
+    if requested.get("rope_type") == "longrope":
+        _validate_longrope_dimension(target, requested)
     if hasattr(target, "rope_parameters"):
         target.rope_parameters = _merge_rope_parameters(dict(getattr(target, "rope_parameters", None) or {}), requested)
     else:
@@ -826,6 +852,10 @@ def get_model_and_tokenizer(config: Any) -> Tuple[Any, Any]:
         offline=getattr(config.model, "offline", False),
     )
 
+    path = _checkpoint_path(config.model.name_or_path, pin, offline=bool(_offline_load_kwargs(config.model.offline)))
+    if path != config.model.name_or_path:
+        # Keep the caller's Hub identity for provenance and portable PEFT exports.
+        config = config.model_copy(update={"model": config.model.model_copy(update={"name_or_path": path})})
     tokenizer = _load_tokenizer(config, trust_remote_code, revision=pin)
     model_kwargs = _build_model_kwargs(config, trust_remote_code, revision=pin)
 

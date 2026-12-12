@@ -1510,7 +1510,8 @@ class TestGrpoRewardModelRevisionPin:
         assert len(funcs) == 1
         assert seen["requested"] == self.SHA
 
-    def test_model_offline_flag_reaches_the_resolver(self, tmp_path, stub_resolver):
+    def test_model_offline_flag_reaches_the_resolver(self, tmp_path, stub_resolver, monkeypatch):
+        monkeypatch.setattr("huggingface_hub.snapshot_download", lambda *args, **kwargs: str(tmp_path))
         seen = stub_resolver(resolution_source="unresolved")
         trainer = self._grpo_trainer(tmp_path, self.SHA, offline=True)
         tok_patch, model_patch, cuda_patch = self._patched_loads({})
@@ -1794,3 +1795,36 @@ class TestAuditLogDoesNotFabricateAMeasurement:
         trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 1.25})
         kwargs = trainer.audit.log_event.call_args.kwargs
         assert kwargs["eval_loss"] == 1.25
+
+
+def test_offline_trainer_construction_suppresses_preimported_hub_telemetry(tmp_path, minimal_config, monkeypatch):
+    from huggingface_hub import constants
+    from huggingface_hub.utils import _telemetry
+
+    from forgelm.config import ForgeConfig
+    from forgelm.trainer import ForgeTrainer
+
+    cfg = ForgeConfig(
+        **minimal_config(
+            model={"name_or_path": "org/demo", "offline": True},
+            training={"output_dir": str(tmp_path), "report_to": "none"},
+        )
+    )
+    trainer = ForgeTrainer(None, None, cfg, {"train": ["text"]})
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(constants, "HF_HUB_DISABLE_TELEMETRY", False)
+
+    def build(**kwargs):
+        _telemetry.send_telemetry("trl/SFTTrainer")
+        return object()
+
+    with (
+        patch("trl.SFTTrainer", side_effect=build) as construct,
+        patch.object(_telemetry, "_start_telemetry_thread") as worker,
+        patch.object(_telemetry, "_TELEMETRY_QUEUE") as queue,
+    ):
+        trainer._build_trainer([])
+        construct.assert_called_once()
+        worker.assert_not_called()
+        queue.put.assert_not_called()
+    assert not constants.HF_HUB_OFFLINE

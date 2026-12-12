@@ -171,7 +171,7 @@
     },
     "run_benchmark": {
       "kind": "callable",
-      "signature": "(model: Any, tokenizer: Any, tasks: List[str], num_fewshot: Optional[int] = None, batch_size: str = 'auto', limit: Optional[int] = None, output_dir: Optional[str] = None, min_score: Optional[float] = None) -> forgelm.benchmark.BenchmarkResult"
+      "signature": "(model: Any, tokenizer: Any, tasks: List[str], num_fewshot: Optional[int] = None, batch_size: str = 'auto', limit: Optional[int] = None, output_dir: Optional[str] = None, min_score: Optional[float] = None, *, offline: bool = False) -> forgelm.benchmark.BenchmarkResult"
     },
     "setup_authentication": {
       "kind": "callable",

@@ -33,7 +33,7 @@ flowchart LR
 
 ```yaml
 model:
-  name_or_path: "Qwen/Qwen2.5-7B-Instruct"
+  name_or_path: "mistralai/Mistral-7B-Instruct-v0.1"
   max_length: 32768
   load_in_4bit: true
 
@@ -45,14 +45,16 @@ training:
   trainer_type: "sft"
   packing: true                         # throughput için kritik
   neftune_noise_alpha: 5.0              # eğitim-zamanı embedding gürültüsü
-  rope_scaling:
-    type: "linear"
-    factor: 4.0                         # örnek katsayı, modelin özgün bağlam uzunluğunu kontrol edin
-  sliding_window_attention: 4096        # model ve katman desteği gerekir
+  sliding_window_attention: 2048
 
 data:
   dataset_name_or_path: "data/long-docs.jsonl"
 ```
+
+[Mistral v0.1 yapılandırması](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.1/blob/main/config.json) 32.768 konum ve 4.096 tokenlık bir kayan pencere tanımlar.
+Örnek, pencereyi 2.048 tokene indirir. Bu bağlam uzunluğu için RoPE ölçeklemesi gerekmez.
+Bir adaptörü taşırken `forgelm_context.json` dosyasını yanında tutun. ForgeLM, model katmanlarını
+oluşturmadan önce bu dosyadaki etkin RoPE ve pencere ayarlarını uygular.
 
 ## RoPE scaling tipleri
 

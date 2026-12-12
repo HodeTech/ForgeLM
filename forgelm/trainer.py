@@ -13,14 +13,17 @@ from typing import Any, Callable, Dict, Optional
 from ._artifact_paths import _check_model_destination, _final_model_path
 from ._eval_inputs import _validate_evaluation_inputs
 from ._model_publication import (
+    _local_peft_base,
     _merge_collective_candidate,
     _model_candidate_path,
     _PublicationWorkers,
     _publish_model_candidate,
     _reserve_model_candidate,
+    _save_adapter_metadata,
     _save_collective_model,
     _verify_collective_checkpoint,
 )
+from ._offline import _hf_cache_scope
 from ._strict_json import dumps_strict
 from ._trl_compat import _resolve_preference_symbol
 from .config import ConfigError
@@ -1012,10 +1015,12 @@ class ForgeTrainer:
             "callbacks": callbacks,
         }
 
-        if tt == "grpo":
-            self.trainer = self._build_grpo_trainer(trainer_kwargs, callbacks)
-        else:
-            self.trainer = self._build_simple_trl_trainer(tt, trainer_kwargs)
+        # TRL sends Hub telemetry during construction, including on OOM rebuilds.
+        with _hf_cache_scope(getattr(getattr(self.config, "model", None), "offline", False) is True):
+            if tt == "grpo":
+                self.trainer = self._build_grpo_trainer(trainer_kwargs, callbacks)
+            else:
+                self.trainer = self._build_simple_trl_trainer(tt, trainer_kwargs)
 
     def _build_simple_trl_trainer(self, tt: str, trainer_kwargs: Dict[str, Any]) -> Any:
         """Build any non-GRPO TRL trainer. GRPO needs reward-func wiring and is handled separately."""
@@ -1109,17 +1114,18 @@ class ForgeTrainer:
         *,
         offline: bool = False,
     ):
-        """Wrap an HF sequence-classification model as a TRL reward callable.
-
-        Model and tokenizer share one pin: scoring completions with weights
-        from one commit under a tokenizer from another silently shifts the
-        reward scale. Provenance is registered only after both loads return.
-        """
+        """Build a GRPO reward from a classifier and tokenizer pinned to the same checkpoint."""
         import torch as _rw_torch
         from transformers import AutoModelForSequenceClassification
         from transformers import AutoTokenizer as _AutoTok
 
-        from .model import _model_cache_kwargs, _offline_load_kwargs, _resolve_bnb_compute_dtype, prepare_revision_pin
+        from .model import (
+            _checkpoint_path,
+            _model_cache_kwargs,
+            _offline_load_kwargs,
+            _resolve_bnb_compute_dtype,
+            prepare_revision_pin,
+        )
         from .model import record_loaded_revision as _record_revision
 
         _rw_pin, _rw_revision_record = prepare_revision_pin(
@@ -1135,6 +1141,7 @@ class ForgeTrainer:
         # can fork and pre-convert; this code path is the GRPO classifier
         # reward, which is always a SequenceClassification head.
         cache = _offline_load_kwargs(offline)
+        reward_model_path = _checkpoint_path(reward_model_path, _rw_pin, offline=bool(cache))
         _rw_tok = _AutoTok.from_pretrained(reward_model_path, trust_remote_code=False, revision=_rw_pin, **cache)
         # Load the reward classifier at the same compute dtype the rest of the
         # pipeline resolves (bf16 if supported, else fp16) rather than the
@@ -1598,7 +1605,7 @@ class ForgeTrainer:
             lambda: _reserve_model_candidate(self.checkpoint_dir, final_path, self.audit.run_id, self.config)
         )
         if workers.size > 1:
-            workers.save_on_all_ranks(lambda: _save_collective_model(self.trainer, gate_path))
+            _save_collective_model(self.trainer, gate_path, self.config, workers)
             workers.on_primary(lambda: self._complete_collective_candidate(gate_path))
         elif self.config.training.merge_adapters:
             self._save_final_artifacts(gate_path, allow_merge_fallback=False)
@@ -1613,6 +1620,7 @@ class ForgeTrainer:
 
     def _complete_collective_candidate(self, gate_path: str) -> None:
         _verify_collective_checkpoint(gate_path)
+        _save_adapter_metadata(gate_path, self.trainer.model, self.config)
         self.tokenizer.save_pretrained(gate_path)
         if self.config.training.merge_adapters:
             _merge_collective_candidate(self.checkpoint_dir, gate_path, self.config)
@@ -1748,6 +1756,11 @@ class ForgeTrainer:
     def _save_final_artifacts(self, final_path: str, *, allow_merge_fallback: bool) -> None:
         _check_model_destination(self.checkpoint_dir, final_path, self.config)
         os.makedirs(final_path, exist_ok=True)
+        with _local_peft_base(self.trainer.model, self.config):
+            self._write_model_files(final_path, allow_merge_fallback)
+        _save_adapter_metadata(final_path, self.trainer.model, self.config)
+
+    def _write_model_files(self, final_path: str, allow_merge_fallback: bool) -> None:
         merge_adapters = bool(getattr(self.config.training, "merge_adapters", False))
 
         # Prefer adapter-only save for PEFT models. This keeps artifacts small and makes revert safe.
@@ -1823,6 +1836,7 @@ class ForgeTrainer:
             limit=bench_cfg.limit,
             output_dir=output_dir if write_report else None,
             min_score=bench_cfg.min_score,
+            offline=self.config.model.offline,
         )
 
     def _generate_model_card(
@@ -2061,25 +2075,7 @@ class ForgeTrainer:
     def _export_compliance_if_needed(
         self, metrics: Dict[str, float], result: TrainResult, *, compliance_dir: Optional[str] = None
     ) -> None:
-        """Export compliance artifacts if evaluation config is present.
-
-        Produces the evidence in the candidate's ``compliance/`` directory:
-
-        - ``compliance_report.json`` — Article 11 full manifest (canonical machine-readable bundle).
-        - ``training_manifest.yaml`` — operator-readable summary (consumed by
-          ``forgelm approve``'s ``_load_metrics_from_manifest``).
-        - ``data_provenance.json`` — Article 10 provenance subset.
-        - ``annex_iv_metadata.json`` — flat-key Annex IV index.
-        - ``data_governance_report.json`` — Article 10 data-governance evidence
-          (per-split sample counts, schema, length distribution; inlines the
-          ``data_audit_report.json`` produced by ``forgelm audit`` when it
-          lives next to the trainer's ``output_dir``).
-
-        The governance report had been implemented and unit-tested but never
-        wired into a production caller; the Article 10 evidence shipped only
-        when an operator generated it by hand. It is now a sibling of the
-        Article 11 manifest by default.
-        """
+        """Write the candidate's manifest, provenance, Annex IV index and data governance report."""
         try:
             from .compliance import (
                 export_compliance_artifacts,

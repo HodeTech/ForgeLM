@@ -302,13 +302,21 @@ def _load_single_dataset(path: str, *, offline: bool = False):
     :func:`_resolve_hub_dataset_revision`.  When resolution is unavailable
     the call falls back to the historical unpinned form.
 
-    ``offline`` carries ``model.offline`` down from the caller so the
-    revision resolution never reaches the network in an air-gapped run even
-    when no ``HF_*_OFFLINE`` env var was exported.  It governs *our* lookup
-    only; ``datasets.load_dataset`` reads the env vars itself.
+    Apply the same offline policy to metadata discovery and file downloads.
     """
-    from datasets import load_dataset
+    from ._offline import _hf_cache_scope
 
+    offline = offline or _hf_offline_mode()
+    with _hf_cache_scope(offline):
+        return _load_dataset_source(path, offline)
+
+
+def _load_dataset_source(path: str, offline: bool):
+    from datasets import DownloadConfig, load_dataset
+
+    kwargs = {"download_config": DownloadConfig(local_files_only=True)} if offline else {}
+    if offline and "://" in path and not os.path.exists(path):
+        raise ValueError("Offline mode requires a local dataset or a cached Hub dataset ID.")
     if os.path.isfile(path):
         _, ext_with_dot = os.path.splitext(path)
         ext = ext_with_dot.lstrip(".").lower()
@@ -319,7 +327,7 @@ def _load_single_dataset(path: str, *, offline: bool = False):
                 f"Cannot determine file format for '{path}': {reason}. "
                 "Rename the file with a supported extension: .json, .jsonl, .csv, or .parquet."
             )
-        return load_dataset(builder, data_files=path)
+        return load_dataset(builder, data_files=path, **kwargs)
 
     if _looks_like_hub_dataset_id(path):
         revision = _resolve_hub_dataset_revision(path, offline=offline)
@@ -334,7 +342,9 @@ def _load_single_dataset(path: str, *, offline: bool = False):
             logger.info("Loaded dataset '%s' pinned to Hub revision %s.", path, revision)
             return dataset
 
-    return load_dataset(path)
+    dataset = load_dataset(path, **kwargs)
+    _RESOLVED_DATASET_REVISIONS.pop(path, None)
+    return dataset
 
 
 def _process_text_format(examples: dict, clean_text: bool, add_eos: bool, eos_token: str) -> dict:

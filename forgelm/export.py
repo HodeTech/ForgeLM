@@ -169,11 +169,13 @@ def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str, *, revis
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    from .model import _cached_adapter_path, _offline_load_kwargs, _prepare_explicit_revision
+    from .inference import _adapter_context_kwargs, _adapter_sources
+    from .model import _checkpoint_path, _offline_load_kwargs, _prepare_explicit_revision
 
-    pin = _prepare_explicit_revision(model_path, revision)
     offline_kwargs = _offline_load_kwargs()
-    adapter_path = _cached_adapter_path(adapter_path, offline=bool(offline_kwargs))
+    model_path, adapter_path, revision = _adapter_sources(model_path, adapter_path, revision, bool(offline_kwargs))
+    pin = _prepare_explicit_revision(model_path, revision)
+    model_path = _checkpoint_path(model_path, pin, offline=bool(offline_kwargs))
     loader_kwargs: Dict[str, Any] = {**offline_kwargs}
     if pin is not None:
         loader_kwargs["revision"] = pin
@@ -184,6 +186,7 @@ def _merge_adapter(model_path: str, adapter_path: str, merged_dir: str, *, revis
     # architecture should fork and pre-convert before exporting.
     tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=False, **loader_kwargs)
     model_kwargs = {"adapter_kwargs": loader_kwargs} if loader_kwargs else {}
+    model_kwargs.update(_adapter_context_kwargs(model_path, adapter_path, pin, bool(offline_kwargs), False))
     model = AutoModelForCausalLM.from_pretrained(
         model_path, dtype=torch.float16, device_map="cpu", trust_remote_code=False, **loader_kwargs, **model_kwargs
     )

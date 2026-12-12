@@ -534,3 +534,27 @@ class TestMissingMetric:
             assert result.average_score == pytest.approx(0.8)
         else:
             assert result.failure_reason == "Benchmark returned no results for: custom_b."
+
+
+def test_offline_benchmark_limits_task_datasets(monkeypatch, tmp_path, hf_http_guard):
+    import sys
+
+    import datasets
+    from huggingface_hub import constants
+
+    monkeypatch.setattr(datasets.config, "HF_DATASETS_CACHE", tmp_path)
+    monkeypatch.setattr(datasets.config, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    harness = MagicMock()
+
+    def evaluate(**kwargs):
+        datasets.load_dataset("org/uncached")
+
+    harness.simple_evaluate.side_effect = evaluate
+    monkeypatch.setitem(sys.modules, "lm_eval", harness)
+    monkeypatch.setitem(sys.modules, "lm_eval.models.huggingface", harness.models.huggingface)
+    with hf_http_guard() as send:
+        result = run_benchmark(None, None, ["task"], offline=True)
+        send.assert_not_called()
+    assert not result.evaluation_completed and "org/uncached" in result.failure_reason
+    assert not constants.HF_HUB_OFFLINE and not datasets.config.HF_HUB_OFFLINE

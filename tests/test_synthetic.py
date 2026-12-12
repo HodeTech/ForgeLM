@@ -701,7 +701,8 @@ class TestLocalTeacherRevisionPin:
                     gen._load_local_teacher()
         assert model_mod.get_loaded_model_revision("org/teacher", model_mod.ROLE_TEACHER_MODEL) is None
 
-    def test_model_offline_flag_reaches_the_resolver(self, minimal_config, stub_resolver):
+    def test_model_offline_flag_reaches_the_resolver(self, minimal_config, stub_resolver, monkeypatch, tmp_path):
+        monkeypatch.setattr("huggingface_hub.snapshot_download", lambda *args, **kwargs: str(tmp_path))
         seen = stub_resolver(resolution_source="unresolved")
         cfg = ForgeConfig(
             **minimal_config(

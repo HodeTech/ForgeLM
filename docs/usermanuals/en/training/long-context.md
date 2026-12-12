@@ -33,7 +33,7 @@ flowchart LR
 
 ```yaml
 model:
-  name_or_path: "Qwen/Qwen2.5-7B-Instruct"
+  name_or_path: "mistralai/Mistral-7B-Instruct-v0.1"
   max_length: 32768
   load_in_4bit: true
 
@@ -45,14 +45,16 @@ training:
   trainer_type: "sft"
   packing: true                         # critical for throughput
   neftune_noise_alpha: 5.0              # add training-time embedding noise
-  rope_scaling:
-    type: "linear"
-    factor: 4.0                         # example multiplier, check the native context length
-  sliding_window_attention: 4096        # requires model and layer support
+  sliding_window_attention: 2048
 
 data:
   dataset_name_or_path: "data/long-docs.jsonl"
 ```
+
+The [Mistral v0.1 configuration](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.1/blob/main/config.json) supports 32,768 positions and a 4,096-token sliding window.
+This example narrows the window to 2,048 tokens. The native context length needs no RoPE scaling.
+Keep `forgelm_context.json` with the adapter when moving it. ForgeLM restores the effective RoPE and
+window settings from that file before constructing the model layers.
 
 ## RoPE scaling types
 

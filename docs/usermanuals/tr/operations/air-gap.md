@@ -13,26 +13,31 @@ Air-gap'e geçmeden önce şunları önceden cache'leyin:
 
 | Kaynak | Cache yeri |
 |---|---|
-| Base model | `~/.cache/huggingface/hub/` |
+| Base model | `$HF_HUB_CACHE` |
 | Tokenizer | (aynı — modelle birlikte) |
-| Llama Guard | `~/.cache/huggingface/hub/` |
-| `lm-evaluation-harness` görev tanımları | `~/.cache/lm-evaluation-harness/` |
+| Llama Guard | `$HF_HUB_CACHE` |
+| `lm-evaluation-harness` görev veri kümeleri | `$HF_DATASETS_CACHE` |
 | Python paketleri (`forgelm` + extra'lar) | yerel pip wheel cache |
 
 Bağlı bir makineden önceden cache'leyin:
 
 ```shell
+$ export HF_HUB_CACHE="$(pwd)/airgap-bundle/huggingface/hub"
+$ export HF_DATASETS_CACHE="$(pwd)/airgap-bundle/huggingface/datasets"
 $ forgelm cache-models \
     --model "Qwen/Qwen2.5-7B-Instruct" \
     --safety "meta-llama/Llama-Guard-3-8B" \
-    --output ./airgap-bundle/
+    --output "$HF_HUB_CACHE"
 
 $ forgelm cache-tasks \
     --tasks hellaswag,arc_easy,truthfulqa,mmlu \
-    --output ./airgap-bundle/
+    --output "$HF_DATASETS_CACHE"
 ```
 
-`airgap-bundle/`'i offline host'a aktarın (USB, scp, ne tür güvenlik politikanız izin veriyorsa).
+Eğitim dosyalarını ayrıca kopyalayın. Hub'daki bir veri kümesi için bağlı makinede aynı ortamda
+`python3 -c 'from datasets import load_dataset; load_dataset("org/corpus")'` komutunu kendi veri kümesi kimliğinizle çalıştırın.
+`cache-tasks` yalnızca seçilen değerlendirme görevlerini hazırlar. `airgap-bundle/` dizinini alt dizinleri ve
+sembolik bağlantıları koruyarak çevrimdışı makineye taşıyın. Komutları bu dizinin üst dizininde çalıştırın.
 
 ## Air-gap host üzerinde
 
@@ -40,6 +45,8 @@ Hugging Face istemcilerinin ilk içe aktarmadan itibaren yerel önbelleği kulla
 
 ```shell
 $ export HF_HOME="$(pwd)/airgap-bundle/huggingface"
+$ export HF_HUB_CACHE="$HF_HOME/hub"
+$ export HF_DATASETS_CACHE="$HF_HOME/datasets"
 $ export TRANSFORMERS_OFFLINE=1
 $ export HF_HUB_OFFLINE=1
 $ export HF_DATASETS_OFFLINE=1

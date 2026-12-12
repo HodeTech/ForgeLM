@@ -5,7 +5,7 @@ import logging
 import os
 import shutil
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, TypeVar, cast
 
@@ -24,6 +24,27 @@ class _PublicationWorkers:
         self._group = distributed if distributed.is_available() and distributed.is_initialized() else None
         self.size = self._group.get_world_size() if self._group is not None else 1
         self.is_primary = self._group is None or self._group.get_rank() == 0
+
+    @classmethod
+    def from_launcher(cls, config: Any) -> "_PublicationWorkers":
+        """Coordinate preflight checks and pipeline writes before TRL starts."""
+        from torch import distributed
+
+        # A launcher may not have created the process group yet. Initialize it
+        # before the early CLI check, otherwise ranks could disagree before TRL starts.
+        strategy = getattr(getattr(config, "distributed", None), "strategy", None)
+        if (
+            distributed.is_available()
+            and not distributed.is_initialized()
+            and (strategy or distributed.is_torchelastic_launched())
+        ):
+            from accelerate import PartialState
+            from torch import accelerator
+
+            # Gloo uses CPU tensors for control messages. MPS cannot broadcast them.
+            device = accelerator.current_accelerator() if accelerator.is_available() else None
+            PartialState(cpu=device is None or device.type in {"cpu", "mps"})
+        return cls()
 
     def on_primary(self, operation: Callable[[], _T]) -> _T:
         """Run a filesystem operation or gate decision once and share its outcome."""
@@ -105,7 +126,14 @@ def _reserve_model_candidate(output_dir: str, final_path: str, run_id: str, conf
     return candidate
 
 
-def _save_collective_model(trainer: Any, candidate: str) -> None:
+def _save_collective_model(trainer: Any, candidate: str, config: Any, workers: _PublicationWorkers) -> None:
+    """Confirm all ranks have a local base before any enters the collective."""
+    with ExitStack() as stack:
+        workers.save_on_all_ranks(lambda: stack.enter_context(_local_peft_base(trainer.model, config)))
+        workers.save_on_all_ranks(lambda: _write_collective_model(trainer, candidate))
+
+
+def _write_collective_model(trainer: Any, candidate: str) -> None:
     """Use Trainer's collective path and consolidate the final FSDP state."""
     if not trainer.is_fsdp_enabled:
         trainer.save_model(candidate, _internal_call=True)
@@ -181,6 +209,62 @@ def _checkpoint_tensor_names(weights: Path) -> set[str]:
     return {name for name, value in state.items() if isinstance(value, torch.Tensor)}
 
 
+@contextmanager
+def _local_peft_base(model: Any, config: Any) -> Iterator[None]:
+    """Let PEFT compare embedding sizes against local config.json, including Trainer saves."""
+    from .model import _checkpoint_path, _offline_load_kwargs, get_loaded_model_revision
+
+    adapters = getattr(model, "peft_config", None)
+    if not isinstance(adapters, dict) or not _offline_load_kwargs(config.model.offline):
+        yield
+        return
+    originals = []
+    try:
+        for adapter in adapters.values():
+            base = adapter.base_model_name_or_path
+            if not base or os.path.isdir(base):
+                continue
+            revision = (
+                adapter.revision
+                or (get_loaded_model_revision(base) or {}).get("revision_pinned")
+                or config.model.revision
+            )
+            local = _checkpoint_path(base, revision, offline=True)
+            originals.append((adapter, base))
+            adapter.base_model_name_or_path = local
+        yield
+    finally:
+        for adapter, base in originals:
+            adapter.base_model_name_or_path = base
+
+
+def _save_adapter_metadata(candidate: str, model: Any, config: Any) -> None:
+    """Keep Hub identity portable and persist only effective decoder context settings."""
+    from ._strict_json import dumps_strict
+    from .model import _offline_load_kwargs, _text_config, get_loaded_model_revision
+
+    directory = Path(candidate)
+    metadata = directory / "adapter_config.json"
+    if not metadata.is_file():
+        return
+    base = config.model.name_or_path
+    if _offline_load_kwargs(config.model.offline) and not os.path.isdir(base):
+        data = json.loads(metadata.read_text(encoding="utf-8"))
+        data["base_model_name_or_path"] = base
+        data["revision"] = (get_loaded_model_revision(base) or {}).get("revision_pinned") or config.model.revision
+        metadata.write_text(dumps_strict(data, indent=2), encoding="utf-8")
+
+    keys = []
+    if config.training.rope_scaling:
+        keys.append("rope_parameters" if hasattr(_text_config(model.config), "rope_parameters") else "rope_scaling")
+    if config.training.sliding_window_attention:
+        keys.extend(("sliding_window", "use_sliding_window", "layer_types"))
+    if keys:
+        text = _text_config(model.config)
+        settings = {key: getattr(text, key) for key in keys if hasattr(text, key)}
+        (directory / "forgelm_context.json").write_text(dumps_strict(settings, indent=2), encoding="utf-8")
+
+
 def _merge_collective_candidate(output_dir: str, candidate: str, config: Any) -> None:
     """Merge the saved adapter on one rank using the exact loaded base revision."""
     from .inference import load_model
@@ -198,6 +282,7 @@ def _merge_collective_candidate(output_dir: str, candidate: str, config: Any) ->
                 device_map="cpu",
                 trust_remote_code=config.model.trust_remote_code,
                 revision=revision,
+                offline=config.model.offline,
             )
             model.save_pretrained(merged)
             tokenizer.save_pretrained(merged)

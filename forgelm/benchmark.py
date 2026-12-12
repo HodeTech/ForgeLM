@@ -196,6 +196,8 @@ def run_benchmark(
     limit: Optional[int] = None,
     output_dir: Optional[str] = None,
     min_score: Optional[float] = None,
+    *,
+    offline: bool = False,
 ) -> BenchmarkResult:
     """Run lm-evaluation-harness benchmarks on a model.
 
@@ -207,6 +209,7 @@ def run_benchmark(
         batch_size: Batch size for evaluation. "auto" for automatic.
         limit: Limit number of samples per task (None = all).
         output_dir: Directory to save benchmark results JSON.
+        offline: Restrict Hugging Face task data to the local cache.
         min_score: Minimum average accuracy threshold. If below, result.passed = False.
 
     Returns:
@@ -216,40 +219,44 @@ def run_benchmark(
         logger.warning("No benchmark tasks specified. Skipping benchmark.")
         return BenchmarkResult(passed=True)
 
-    _check_lm_eval_available()
+    from ._offline import _hf_cache_scope
+    from .data import _hf_offline_mode
 
-    import lm_eval
-    from lm_eval.models.huggingface import HFLM
+    with _hf_cache_scope(offline or _hf_offline_mode()):
+        _check_lm_eval_available()
 
-    def unavailable(reason: str) -> BenchmarkResult:
-        if output_dir:
-            _save_benchmark_json(output_dir, tasks, {}, 0.0, False, num_fewshot, limit, reason, False)
-        return BenchmarkResult(passed=False, failure_reason=reason, evaluation_completed=False)
+        import lm_eval
+        from lm_eval.models.huggingface import HFLM
 
-    logger.info("Starting benchmark evaluation with tasks: %s", tasks)
+        def unavailable(reason: str) -> BenchmarkResult:
+            if output_dir:
+                _save_benchmark_json(output_dir, tasks, {}, 0.0, False, num_fewshot, limit, reason, False)
+            return BenchmarkResult(passed=False, failure_reason=reason, evaluation_completed=False)
 
-    try:
-        lm_obj = HFLM(pretrained=model, tokenizer=tokenizer, batch_size=batch_size)
-    except Exception as e:  # noqa: BLE001 — HFLM construction crosses HF model introspection, tokenizer validation and CUDA initialization.  # NOSONAR python:S5754
-        logger.exception("Failed to initialize lm-eval model wrapper")
-        return unavailable(f"Model wrapper initialization failed: {e}")
+        logger.info("Starting benchmark evaluation with tasks: %s", tasks)
 
-    task_kwargs: Dict[str, Any] = {}
-    if num_fewshot is not None:
-        task_kwargs["num_fewshot"] = num_fewshot
+        try:
+            lm_obj = HFLM(pretrained=model, tokenizer=tokenizer, batch_size=batch_size)
+        except Exception as e:  # noqa: BLE001 — HFLM construction crosses HF model introspection, tokenizer validation and CUDA initialization.  # NOSONAR python:S5754
+            logger.exception("Failed to initialize lm-eval model wrapper")
+            return unavailable(f"Model wrapper initialization failed: {e}")
 
-    requested: set[str] = set()
-    try:
-        if min_score is not None:
-            task_manager, loaded_names = _benchmark_task_manager()
-            task_kwargs["task_manager"] = task_manager
-        results = lm_eval.simple_evaluate(model=lm_obj, tasks=tasks, limit=limit, **task_kwargs)
-        if min_score is not None:
-            # Older harness versions call load_task_or_group instead of load.
-            requested = loaded_names or _resolve_task_selectors(tasks, task_manager)
-    except Exception as e:  # noqa: BLE001 — lm-eval crosses task validation, dataset loading and model generation.  # NOSONAR python:S5754
-        logger.exception("Benchmark evaluation failed")
-        return unavailable(f"Evaluation execution failed: {e}")
+        task_kwargs: Dict[str, Any] = {}
+        if num_fewshot is not None:
+            task_kwargs["num_fewshot"] = num_fewshot
+
+        requested: set[str] = set()
+        try:
+            if min_score is not None:
+                task_manager, loaded_names = _benchmark_task_manager()
+                task_kwargs["task_manager"] = task_manager
+            results = lm_eval.simple_evaluate(model=lm_obj, tasks=tasks, limit=limit, **task_kwargs)
+            if min_score is not None:
+                # Older harness versions call load_task_or_group instead of load.
+                requested = loaded_names or _resolve_task_selectors(tasks, task_manager)
+        except Exception as e:  # noqa: BLE001 — lm-eval crosses task validation, dataset loading and model generation.  # NOSONAR python:S5754
+            logger.exception("Benchmark evaluation failed")
+            return unavailable(f"Evaluation execution failed: {e}")
 
     raw_results = results.get("results") if isinstance(results, dict) else None
     group_names, expected = _group_membership(results) if isinstance(results, dict) else (set(), set())

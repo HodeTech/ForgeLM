@@ -1136,3 +1136,55 @@ class TestModelCardRevisionSnippet:
         body = open(path, encoding="utf-8").read()
         assert 'from_pretrained("org/model")' in body
         assert "revision=" not in body
+
+
+@pytest.mark.parametrize("count", [1, 2, 7, 9])
+def test_longrope_factors_must_match_checkpoint(tmp_path, count):
+    from forgelm.config import ConfigError
+
+    TestWithSlidingWindow._qwen2().save_pretrained(tmp_path)
+    cfg = _cfg(
+        model={"name_or_path": str(tmp_path), "load_in_4bit": False},
+        training={
+            "rope_scaling": {
+                "type": "longrope",
+                "short_factor": [1.0] * count,
+                "long_factor": [2.0] * count,
+                "factor": 2.0,
+            }
+        },
+    )
+    with pytest.raises(ConfigError, match="requires 8 factors for rotary dimension 16"):
+        model_mod._build_model_kwargs(cfg, False)
+
+
+def test_manual_mistral_window_changes_attention():
+    from pathlib import Path
+
+    import torch
+    import yaml
+    from transformers import MistralConfig, MistralForCausalLM
+
+    for lang in ("en", "tr"):
+        page = (Path(__file__).parents[1] / "docs" / "usermanuals" / lang / "training" / "long-context.md").read_text(
+            encoding="utf-8"
+        )
+        example = yaml.safe_load(page.split("```yaml\n", 1)[1].split("```", 1)[0])
+        assert example["model"]["name_or_path"] == "mistralai/Mistral-7B-Instruct-v0.1"
+        assert example["training"]["sliding_window_attention"] == 2048
+    cfg = MistralConfig(
+        vocab_size=64,
+        hidden_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        intermediate_size=64,
+        sliding_window=4096,
+    )
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed(55)
+        full = MistralForCausalLM(cfg).eval()
+        windowed = MistralForCausalLM(model_mod._with_sliding_window(MistralConfig.from_dict(cfg.to_dict()), 4)).eval()
+        windowed.load_state_dict(full.state_dict())
+        ids = torch.arange(1, 12).unsqueeze(0)
+        assert not torch.allclose(full(input_ids=ids).logits[:, -1], windowed(input_ids=ids).logits[:, -1])
