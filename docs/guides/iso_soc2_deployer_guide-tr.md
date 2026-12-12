@@ -96,7 +96,7 @@ ForgeLM artefaktı + grep / komut ile.
 
 ### S1: "Son 90 günde her model promotion için audit trail göster"
 
-Her tamamlanmış koşum için `audit_log.jsonl` ve `audit_log.jsonl.manifest.json` dosyalarını aynı değişmez arşivden `./archive` altına salt okunur bağlayın. Çalışan sürecin yazdığı günlüğü sorgulamayın. Doğrulama ile sorgu arasında yeni satırlar eklenebilir. Sorgu, ForgeLM’in UTC zaman damgalarını saniye hassasiyetinde karşılaştırır.
+Her tamamlanmış koşum için `audit_log.jsonl` ve `audit_log.jsonl.manifest.json` dosyalarını aynı değişmez arşivden `./archive` altına salt okunur bağlayın. Çalışan sürecin yazdığı günlüğü sorgulamayın. Doğrulama ile sorgu arasında yeni satırlar eklenebilir. Sorgu, ForgeLM'in UTC zaman damgalarını saniye hassasiyetinde karşılaştırır.
 
 ```bash
 test -s ./archive/audit_log.jsonl.manifest.json && \
