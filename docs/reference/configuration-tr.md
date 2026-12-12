@@ -199,7 +199,7 @@ training:
 |------|-----|-----------|----------|
 | `auto_revert` | bool | `false` | Ölçülmüş eşik ihlalinde yayımlanmamış adayı silmeyi dene |
 | `max_acceptable_loss` | float | `null` | Doğrulama kaybı tavanı. Ölçüm tavanı aşarsa yayım durur. |
-| `baseline_loss` | float | `null` | Regresyon karşılaştırması için eğitim öncesi kayıp. Doğrulama kümesi varsa desteklenen trainer’lar `null` değerinde otomatik ölçüm yapar. DeepSpeed ile regresyon karşılaştırması için açıkça baseline girin. Mutlak kayıp tavanı ayrıca uygulanır. |
+| `baseline_loss` | float | `null` | Regresyon karşılaştırması için eğitim öncesi kayıp. Doğrulama kümesi varsa desteklenen trainer'lar `null` değerinde otomatik ölçüm yapar. DeepSpeed ile regresyon karşılaştırması için açıkça baseline girin. Mutlak kayıp tavanı ayrıca uygulanır. |
 | `require_human_approval` | bool | `false` | İnsan incelemesi için duraklat (çıkış kodu 4) |
 
 #### `evaluation.benchmark` (İsteğe bağlı)

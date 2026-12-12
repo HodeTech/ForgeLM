@@ -485,12 +485,17 @@ class TestFinalizedModelIntegrity:
             tmp_path, monkeypatch, minimal_config, require_approval=require_approval, final_model_dir=final_model_dir
         )
         manifest = json.loads((model_dir / "model_integrity.json").read_text(encoding="utf-8"))
-        assert {entry["file"] for entry in manifest["artifacts"]} == {
+        expected_files = {
             "adapter_model.safetensors",
             "tokenizer_config.json",
             "README.md",
             "deployer_instructions.md",
+            "compliance/compliance_report.json",
+            "compliance/data_governance_report.json",
+            "compliance/data_provenance.json",
+            "compliance/training_manifest.yaml",
         }
+        assert {entry["file"] for entry in manifest["artifacts"]} == expected_files
         audit_path = Path(trainer.audit.log_path)
         audit_before_verification = audit_path.read_bytes()
         assert audit_before_verification.startswith(prefix)
@@ -499,19 +504,21 @@ class TestFinalizedModelIntegrity:
         assert exc.value.code == 0
         envelope = json.loads(capsys.readouterr().out)
         assert envelope["valid"] is True
-        assert envelope["verified_count"] == 4
+        assert envelope["verified_count"] == len(expected_files)
         assert envelope["changed"] == envelope["removed"] == envelope["added"] == []
         assert audit_path.read_bytes() == audit_before_verification
 
         if require_approval:
-            bundle = {path.name: path.read_bytes() for path in model_dir.iterdir()}
+            bundle = {path.relative_to(model_dir): path.read_bytes() for path in model_dir.rglob("*") if path.is_file()}
             # model_path records the writer's generation location, not a deployment pointer.
-            assert json.loads(bundle["model_integrity.json"])["model_path"] == str(model_dir)
+            assert json.loads(bundle[Path("model_integrity.json")])["model_path"] == str(model_dir)
             assert trainer._handle_human_approval_gate(str(model_dir), result, already_saved=True)
             assert result.awaiting_approval is True
             promoted = Path(trainer.config.training.output_dir) / final_model_dir
             assert _atomic_rename_or_move(str(model_dir), str(promoted)) == "rename"
-            assert {path.name: path.read_bytes() for path in promoted.iterdir()} == bundle
+            assert {
+                path.relative_to(promoted): path.read_bytes() for path in promoted.rglob("*") if path.is_file()
+            } == bundle
             assert verify_integrity(str(promoted)).valid is True
             with pytest.raises(SystemExit) as promoted_exit:
                 _run_verify_integrity_cmd(SimpleNamespace(path=str(promoted)), output_format="json")
@@ -527,7 +534,7 @@ class TestFinalizedModelIntegrity:
         events = [json.loads(line) for line in audit_path.read_bytes().splitlines()]
         integrity_events = [event for event in events if event["event"] == "model.integrity_verified"]
         assert len(integrity_events) == 1
-        assert integrity_events[0]["artifacts"] == 4
+        assert integrity_events[0]["artifacts"] == len(expected_files)
         assert verify_audit_log(str(audit_path)).valid is True
 
     @pytest.mark.parametrize("staged", [False, True])
@@ -543,11 +550,13 @@ class TestFinalizedModelIntegrity:
         sentinel.write_bytes(b"keep sibling")
         audit_path = Path(trainer.audit.log_path)
         prefix = audit_path.read_bytes()
-        compliance = {p: p.read_bytes() for p in (tmp_path / "output/compliance").iterdir()}
+        previous_evidence = tmp_path / "output/compliance/compliance_report.json"
+        previous_evidence.parent.mkdir()
+        previous_evidence.write_bytes(b"previous publication evidence")
         assert trainer._revert_model(str(model_dir), "rejected", source="threshold") is True
         assert not model_dir.exists()
         assert sentinel.read_bytes() == b"keep sibling"
-        assert {p: p.read_bytes() for p in compliance} == compliance
+        assert previous_evidence.read_bytes() == b"previous publication evidence"
         assert audit_path.read_bytes().startswith(prefix)
         assert verify_audit_log(str(audit_path)).valid is True
 

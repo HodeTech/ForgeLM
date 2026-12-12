@@ -11,7 +11,7 @@ ForgeLM'in exit kodları kamuya açık bir kontrattır. CI/CD hatları, schedule
 
 | Exit | Sabit | Anlam | Tipik CI aksiyonu |
 |---|---|---|---|
-| **0** | `EXIT_SUCCESS` | Komut başarıyla tamamlandı. Başarılı tek model eğitiminde model yayımlanır ve `pipeline.completed` yazılır. Çok aşamalı pipeline’ın kök denetim kaydı mümkün olduğunda yazılır. | Hattı sürdürün |
+| **0** | `EXIT_SUCCESS` | Komut başarıyla tamamlandı. Başarılı tek model eğitiminde model yayımlanır ve `pipeline.completed` yazılır. Çok aşamalı pipeline'ın kök denetim kaydı mümkün olduğunda yazılır. | Hattı sürdürün |
 | **1** | `EXIT_CONFIG_ERROR` | YAML geçersiz, dosya yok, env var ayarsız veya argüman bozuk. | Hızlı başarısız |
 | **2** | `EXIT_TRAINING_ERROR` | Çalışma zamanı hatası veya kullanılabilir kanıt üretemeyen benchmark, güvenlik ya da judge değerlendirmesi. | Günlüğü ve raporu inceleyin |
 | **3** | `EXIT_EVAL_FAILURE` | Ölçülmüş eşik ihlali yayımı durdurdu. `evaluation.auto_revert` adayın silinmesinin denenip denenmeyeceğini belirler. | İhlali inceleyin |
