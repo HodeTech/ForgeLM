@@ -272,8 +272,12 @@ def _load_safety_classifier(
                 **_model_cache_kwargs(offline_kwargs, revision),
             )
             model = PeftModel.from_pretrained(base, adapter, **offline_kwargs)
+            tokenizer_source = _pick_tokenizer_source(source, adapter)
             tokenizer = AutoTokenizer.from_pretrained(
-                _pick_tokenizer_source(source, adapter), trust_remote_code=False, **offline_kwargs
+                tokenizer_source,
+                trust_remote_code=False,
+                revision=pin if tokenizer_source == adapter else revision,
+                **offline_kwargs,
             )
             classifier = pipeline("text-classification", model=model, tokenizer=tokenizer, trust_remote_code=False)
         else:
@@ -359,8 +363,12 @@ def _load_generative_guard(
         from ..inference import _pick_tokenizer_source
 
         source, revision, adapter = _guard_sources(classifier_path, pin, bool(offline_kwargs))
+        tokenizer_source = _pick_tokenizer_source(source, adapter)
         tokenizer = AutoTokenizer.from_pretrained(
-            _pick_tokenizer_source(source, adapter), trust_remote_code=False, revision=revision, **offline_kwargs
+            tokenizer_source,
+            trust_remote_code=False,
+            revision=pin if tokenizer_source == adapter else revision,
+            **offline_kwargs,
         )
         # Pre-flight before the multi-GB weight download: a tokenizer with no
         # chat template can never produce a parsable verdict, and the resulting

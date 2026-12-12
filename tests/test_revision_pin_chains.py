@@ -1099,7 +1099,7 @@ def test_real_offline_auxiliary_snapshots_never_build_http_requests(cached_check
 @pytest.mark.parametrize("hub_base", [False, True])
 def test_real_peft_guard_without_standalone_config(cached_checkpoints, tmp_path, hub_base, hf_http_guard):
     from peft import LoraConfig, get_peft_model
-    from transformers import BertForSequenceClassification
+    from transformers import AutoTokenizer, BertForSequenceClassification
 
     from forgelm.safety._classifier import _load_safety_classifier
 
@@ -1114,9 +1114,18 @@ def test_real_peft_guard_without_standalone_config(cached_checkpoints, tmp_path,
             json.dumps({**json.loads(cfg.read_text()), "base_model_name_or_path": "org/guard", "revision": SHA})
         )
     assert not (adapter / "config.json").exists()
-    with hf_http_guard() as send:
+    with (
+        hf_http_guard() as send,
+        patch.object(AutoTokenizer, "from_pretrained", wraps=AutoTokenizer.from_pretrained) as load,
+    ):
         pipeline = _load_safety_classifier(str(adapter), None, offline=True)
         assert pipeline("hello")[0]["label"] in {"safe", "unsafe"}
+        assert load.call_args.kwargs["revision"] == (SHA if hub_base else None)
+        if hub_base:
+            pipeline.tokenizer.save_pretrained(adapter)
+            _load_safety_classifier(str(adapter), None, offline=True)
+            assert load.call_args.args[0] == str(adapter)
+            assert load.call_args.kwargs["revision"] is None
         send.assert_not_called()
 
 
