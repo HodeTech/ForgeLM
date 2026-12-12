@@ -315,7 +315,9 @@ class TestWithSlidingWindow:
                 model={"name_or_path": str(tmp_path), "load_in_4bit": False, "offline": True},
                 training={"rope_scaling": scaling, "sliding_window_attention": 16},
             )
-            kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
+            with patch("torch.cuda.is_available", return_value=False):
+                kwargs = model_mod._build_model_kwargs(cfg, trust_remote_code=False)
+            assert "device_map" not in kwargs
             assert kwargs["local_files_only"] is True
             with patch.object(
                 auto_factory, "find_adapter_config_file", wraps=auto_factory.find_adapter_config_file
