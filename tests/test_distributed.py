@@ -20,16 +20,20 @@ def _publication_worker(rank, root):
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
 
+    import torch
     import torch.distributed as dist
+    from peft import LoraConfig
+    from safetensors.torch import save_file
 
     from forgelm import trainer as trainer_module
+    from forgelm.config import ConfigError
 
     root = Path(root)
     dist.init_process_group(
         "gloo", init_method=(root / "store").as_uri(), rank=rank, world_size=2, timeout=timedelta(seconds=30)
     )
     try:
-        for case in ("publish", "save-failure", "merge-failure", "recovery-only"):
+        for case in ("publish", "save-failure", "merge-failure", "recovery-only", "malformed", "config-failure"):
             output = root / case
             trainer = trainer_module.ForgeTrainer.__new__(trainer_module.ForgeTrainer)
             trainer.config = ForgeConfig(
@@ -38,6 +42,8 @@ def _publication_worker(rank, root):
                 data={"dataset_name_or_path": "example/data"},
                 training={"output_dir": str(output), "merge_adapters": case == "merge-failure"},
             )
+            if case == "config-failure":
+                trainer.config.training.final_model_dir = "../outside"
             trainer.checkpoint_dir = str(output)
             trainer.run_name = "collective-save"
             trainer.audit = MagicMock(run_id=f"fg-rank{rank}")
@@ -54,8 +60,14 @@ def _publication_worker(rank, root):
                 assert target.name == "final_model.staging.fg-rank0"
                 assert _internal_call
                 if rank == 0:
-                    (target / "adapter_model.safetensors").write_bytes(b"collectively saved weights")
-                    (target / "adapter_config.json").write_text("{}", encoding="utf-8")
+                    weights = target / "adapter_model.safetensors"
+                    LoraConfig(base_model_name_or_path=str(root / "base"), target_modules=["c_attn"]).save_pretrained(
+                        target
+                    )
+                    if case == "malformed":
+                        weights.write_bytes(b"truncated")
+                    else:
+                        save_file({"base_model.model.c_attn.lora_A.weight": torch.ones(1, 2)}, weights)
                     if case == "recovery-only":
                         (target / "latest").write_text("global_step1", encoding="utf-8")
                 if case == "save-failure" and rank == 1:
@@ -81,8 +93,8 @@ def _publication_worker(rank, root):
                 try:
                     result = trainer._run_training_pipeline(None)
                     outcome = {"path": result.final_model_path, "run_id": result.run_id}
-                except RuntimeError as exc:
-                    outcome = {"error": str(exc)}
+                except (ConfigError, RuntimeError) as exc:
+                    outcome = {"error": str(exc), "type": type(exc).__name__}
             (output / f"result-{rank}.json").write_text(json.dumps(outcome), encoding="utf-8")
     finally:
         dist.destroy_process_group()
@@ -92,11 +104,12 @@ def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_
     import multiprocessing
 
     import torch.distributed as dist
+    from safetensors import safe_open
 
     if not dist.is_available() or not dist.is_gloo_available():
         pytest.skip("PyTorch Gloo is unavailable")
     (tmp_path / "base").mkdir()
-    for name in ("publish", "save-failure", "merge-failure", "recovery-only"):
+    for name in ("publish", "save-failure", "merge-failure", "recovery-only", "malformed", "config-failure"):
         previous = tmp_path / name / "final_model"
         previous.mkdir(parents=True)
         (previous / "previous.weights").write_bytes(b"previous weights")
@@ -119,7 +132,8 @@ def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_
 
     success = tmp_path / "publish"
     final = success / "final_model"
-    assert (final / "adapter_model.safetensors").read_bytes() == b"collectively saved weights"
+    with safe_open(final / "adapter_model.safetensors", framework="pt") as checkpoint:
+        assert checkpoint.get_tensor("base_model.model.c_attn.lora_A.weight").tolist() == [[1.0, 1.0]]
     assert not (final / "previous.weights").exists()
     assert {p.name for p in success.glob("published-by-*")} == {"published-by-0"}
     for rank in (0, 1):
@@ -132,17 +146,20 @@ def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_
         "save-failure": "worker save failed",
         "merge-failure": "merge did not finish",
         "recovery-only": "wrote a DeepSpeed recovery checkpoint",
+        "malformed": "SafetensorError",
+        "config-failure": "final_model_dir",
     }
     for case, message in failures.items():
         failed = tmp_path / case
         assert (failed / "final_model" / "previous.weights").read_bytes() == b"previous weights"
         assert not list(failed.glob("published-by-*"))
         candidate = failed / "final_model.staging.fg-rank0"
-        assert (candidate / "adapter_model.safetensors").is_file()
+        assert (candidate / "adapter_model.safetensors").is_file() is (case != "config-failure")
         assert not (failed / "final_model.staging.fg-rank1").exists()
         for rank in (0, 1):
             outcome = json.loads((failed / f"result-{rank}.json").read_text(encoding="utf-8"))
             assert message in outcome["error"]
+            assert outcome["type"] == ("ConfigError" if case == "config-failure" else "RuntimeError")
 
 
 # --- DistributedConfig ---

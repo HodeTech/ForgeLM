@@ -29,15 +29,22 @@ class _PublicationWorkers:
         """Run a filesystem operation or gate decision once and share its outcome."""
         if self._group is None or self.size == 1:
             return operation()
+        from .config import ConfigError
+
         payload: list[Any] = [None, None]
         if self.is_primary:
             try:
                 payload[0] = operation()
+            except ConfigError as exc:
+                payload[1] = ("config", str(exc))
             except Exception as exc:  # noqa: BLE001 — forward rank-zero failures before workers leave the same barrier.
-                payload[1] = f"{type(exc).__name__}: {exc}"
+                payload[1] = ("runtime", f"{type(exc).__name__}: {exc}")
         self._group.broadcast_object_list(payload, src=0)
         if payload[1] is not None:
-            raise RuntimeError(payload[1])
+            kind, message = payload[1]
+            if kind == "config":
+                raise ConfigError(message)
+            raise RuntimeError(message)
         return cast(_T, payload[0])
 
     def save_on_all_ranks(self, operation: Callable[[], None]) -> None:
@@ -119,27 +126,54 @@ def _verify_collective_checkpoint(candidate: str) -> None:
 
     # A Trainer backend may return without writing loadable weights, or
     # fall back to a backend-native recovery checkpoint.
-    layouts = {
-        "adapter_config.json": ("adapter_model.safetensors", "adapter_model.bin"),
-        "config.json": ("model.safetensors", "pytorch_model.bin"),
-    }
-    for config_file, weight_files in layouts.items():
-        if (root / config_file).is_file() and any(
-            weights.is_file() and weights.stat().st_size for weights in (root / name for name in weight_files)
-        ):
-            return
+    if (root / "adapter_config.json").is_file():
+        from peft import PeftConfig
 
-    for name in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
-        index = root / name
-        if not index.is_file() or not (root / "config.json").is_file():
-            continue
-        weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
-        shards = set(weight_map.values())
-        if shards and all(
-            Path(shard).name == shard and (root / shard).is_file() and (root / shard).stat().st_size for shard in shards
-        ):
+        adapter_config = PeftConfig.from_pretrained(root)
+        if adapter_config.peft_type and adapter_config.base_model_name_or_path:
+            for name in ("adapter_model.safetensors", "adapter_model.bin"):
+                if (root / name).is_file() and _checkpoint_tensor_names(root / name):
+                    return
+    elif (root / "config.json").is_file():
+        model_config = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        if isinstance(model_config, dict) and model_config.get("model_type") and _has_full_checkpoint_weights(root):
             return
     raise RuntimeError(f"Collective save did not produce complete model weights at {candidate!r}.")
+
+
+def _has_full_checkpoint_weights(root: Path) -> bool:
+    for name in ("model.safetensors", "pytorch_model.bin"):
+        if (root / name).is_file():
+            return bool(_checkpoint_tensor_names(root / name))
+    for name in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
+        index = root / name
+        if not index.is_file():
+            continue
+        weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        expected: dict[str, set[str]] = {}
+        for tensor, shard in weight_map.items():
+            if Path(shard).name != shard:
+                return False
+            expected.setdefault(shard, set()).add(tensor)
+        return bool(expected) and all(
+            (root / shard).is_file() and tensors.issubset(_checkpoint_tensor_names(root / shard))
+            for shard, tensors in expected.items()
+        )
+    return False
+
+
+def _checkpoint_tensor_names(weights: Path) -> set[str]:
+    if weights.suffix == ".safetensors":
+        from safetensors import safe_open
+
+        # Opening a safetensors file validates header offsets against its size.
+        with safe_open(weights, framework="pt", device="cpu") as checkpoint:
+            return set(checkpoint.keys())
+    import torch
+
+    # Safely inspect legacy weights without allocating a second set of CPU tensors.
+    state = torch.load(weights, map_location="meta", weights_only=True)
+    return {name for name, value in state.items() if isinstance(value, torch.Tensor)}
 
 
 def _merge_collective_candidate(output_dir: str, candidate: str, config: Any) -> None:
