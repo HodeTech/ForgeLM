@@ -169,7 +169,7 @@ def _stub_trainer(config, dataset, tmp_path):
 
     trainer = ForgeTrainer.__new__(ForgeTrainer)
     trainer.model = MagicMock()
-    trainer.tokenizer = MagicMock()
+    trainer.tokenizer = MagicMock(return_value={"input_ids": [1, 2]})
     trainer.config = config
     trainer.dataset = dataset
     trainer.checkpoint_dir = str(tmp_path)
@@ -187,7 +187,7 @@ def _stub_trainer(config, dataset, tmp_path):
 def test_reward_func_used_when_no_classifier(tmp_path):
     """Without grpo_reward_model, the trainer wires a list of callable reward funcs."""
     config = _make_grpo_config(reward_model_path=None, output_dir=tmp_path)
-    trainer = _stub_trainer(config, dataset={"train": list(range(4))}, tmp_path=tmp_path)
+    trainer = _stub_trainer(config, dataset={"train": [{"prompt": "Solve 2+2"}] * 4}, tmp_path=tmp_path)
 
     captured: dict = {}
 
@@ -201,6 +201,7 @@ def test_reward_func_used_when_no_classifier(tmp_path):
     ):
         trainer._build_trainer(callbacks=[])
 
+    assert captured["train_dataset"] == trainer.dataset["train"]
     reward_funcs = captured.get("reward_funcs")
     assert reward_funcs is not None, "reward_funcs must always be set on GRPOTrainer"
     assert isinstance(reward_funcs, list)
@@ -223,7 +224,7 @@ def test_reward_func_uses_classifier_when_configured(tmp_path):
     import torch as _torch
 
     config = _make_grpo_config(reward_model_path="org/reward-model", output_dir=tmp_path)
-    trainer = _stub_trainer(config, dataset={"train": list(range(4))}, tmp_path=tmp_path)
+    trainer = _stub_trainer(config, dataset={"train": [{"prompt": "Solve 2+2"}] * 4}, tmp_path=tmp_path)
 
     mock_rw_model = MagicMock()
     mock_rw_model.device = "cpu"
@@ -252,6 +253,7 @@ def test_reward_func_uses_classifier_when_configured(tmp_path):
     ):
         trainer._build_trainer(callbacks=[])
 
+    assert captured["train_dataset"] == trainer.dataset["train"]
     reward_funcs = captured.get("reward_funcs")
     assert reward_funcs is not None
     assert callable(reward_funcs[0])
