@@ -45,6 +45,8 @@ See [Multi-stage pipelines](#/training/pipelines) for stage behavior and
 the [PipelineStageState source](https://github.com/HodeTech/ForgeLM/blob/main/forgelm/cli/_pipeline.py)
 for the nested stage fields.
 
+Pipeline `--dry-run` returns `{"success": true, "validated_stages": N}` on success. On validation failure it exits `1` and includes the list of stage errors under `errors`. Training preflight failures exit `1` and put stage diagnostics in `error`.
+
 ## `forgelm doctor`
 
 Environment check. See [Doctor command](#/getting-started/first-run).
@@ -162,7 +164,7 @@ The training pipeline (`forgelm --config <yaml> --output-format json`) runs a to
 
 ## `forgelm` (training) — result envelope
 
-When training runs to completion the pipeline emits a result envelope on **stdout**. The same envelope shape covers all three outcomes; the `success` + `awaiting_approval` + `reverted` keys discriminate between them.
+Training writes the result envelope to **stdout**. Read `success`, `awaiting_approval`, `reverted` and `evaluation_incomplete` together with the process exit code.
 
 **Success envelope** (model promoted; exit `0`):
 
@@ -197,7 +199,7 @@ When training runs to completion the pipeline emits a result envelope on **stdou
 {
   "success": false,
   "metrics": {"eval_loss": 0.91},
-  "final_model_path": "/work/output/final_model",
+  "final_model_path": null,
   "reverted": true,
   "awaiting_approval": false,
   "error": "Final eval_loss (0.9100) exceeded max_acceptable_loss (0.8000)."

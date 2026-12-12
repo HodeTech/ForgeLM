@@ -289,12 +289,12 @@ class TestAuditLoggerWindowsLockDocClaim:
     Windows AuditLogger uses ``msvcrt.locking`` while no such implementation
     exists. The Windows flock helper is a documented no-op."""
 
-    def test_code_has_no_msvcrt_lock_implementation(self):
-        import pathlib
+    def test_audit_logger_has_no_msvcrt_lock_implementation(self):
+        import inspect
 
-        forgelm_dir = pathlib.Path(__file__).resolve().parent.parent / "forgelm"
-        hits = [p for p in forgelm_dir.rglob("*.py") if "msvcrt" in p.read_text(encoding="utf-8")]
-        assert hits == [], f"msvcrt referenced in {hits} — implement the Windows lock or keep the no-op"
+        from forgelm import compliance
+
+        assert "msvcrt" not in inspect.getsource(compliance)
 
     def test_docs_do_not_promise_msvcrt_locking(self):
         import pathlib

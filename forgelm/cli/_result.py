@@ -27,8 +27,8 @@ def _build_result_json_envelope(result) -> dict:
         output["run_id"] = result.run_id
     if getattr(result, "config_hash", None) is not None:
         output["config_hash"] = result.config_hash
-    # Only present when the human-approval gate fired; carries the on-disk
-    # staging directory the operator passes to `forgelm approve/reject`.
+    # An unpublished candidate may be retained after a stopped evaluation or
+    # while awaiting approval. Only awaiting_approval permits approval actions.
     if result.staging_path:
         output["staging_path"] = result.staging_path
     if result.benchmark_scores is not None:

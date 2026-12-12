@@ -46,6 +46,8 @@ Aşama davranışı için [Çok aşamalı pipeline'lar](#/training/pipelines) sa
 iç içe aşama alanları için
 [PipelineStageState kaynağına](https://github.com/HodeTech/ForgeLM/blob/main/forgelm/cli/_pipeline.py) bakın.
 
+Pipeline `--dry-run` başarılı olduğunda `{"success": true, "validated_stages": N}` döndürür. Doğrulama hatasında `1` ile çıkar ve aşama hatalarını `errors` listesine yazar. Eğitim ön kontrolündeki hatalar `1` ile çıkar ve aşama tanılarını `error` alanına yazar.
+
 ## `forgelm doctor`
 
 Ortam kontrolü. Bkz. [Doctor komutu](#/getting-started/first-run).
@@ -163,7 +165,7 @@ Eğitim pipeline'ı (`forgelm --config <yaml> --output-format json`) ağır stac
 
 ## `forgelm` (eğitim) — sonuç envelope'u
 
-Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç envelope'u emit eder. Aynı envelope şekli üç sonucu da kapsar; `success` + `awaiting_approval` + `reverted` anahtarları aralarında ayrım yapar.
+Eğitim sonuç zarfını **stdout** akışına yazar. `success`, `awaiting_approval`, `reverted` ve `evaluation_incomplete` alanlarını süreç çıkış koduyla birlikte okuyun.
 
 **Başarı envelope'u** (model promote edildi; exit `0`):
 
@@ -198,7 +200,7 @@ Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç en
 {
   "success": false,
   "metrics": {"eval_loss": 0.91},
-  "final_model_path": "/work/output/final_model",
+  "final_model_path": null,
   "reverted": true,
   "awaiting_approval": false,
   "error": "Final eval_loss (0.9100) exceeded max_acceptable_loss (0.8000)."

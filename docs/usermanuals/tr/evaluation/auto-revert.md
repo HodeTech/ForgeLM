@@ -80,7 +80,7 @@ Olay adı `model.reverted`'dır. Standart zincir alanlarının üzerine tam olar
 
 ## Konfigürasyon
 
-Komutu çalıştıracağınız dizinde bir judge prob dosyası hazırlayın. Kendi değerlendirmeniz için bu prompt’ları görevinize uygun bir test kümesiyle değiştirin.
+Komutu çalıştıracağınız dizinde bir judge prob dosyası hazırlayın. Kendi değerlendirmeniz için bu istemleri görevinize uygun bir test kümesiyle değiştirin.
 
 ```shell
 cat > eval_prompts.jsonl <<'JSONL'

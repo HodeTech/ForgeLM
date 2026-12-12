@@ -102,7 +102,7 @@ Implemented in the `forgelm/verify/` sub-package (moved out of the `forgelm/cli/
 | Symbol | Tier | Signature | Description |
 |---|---|---|---|
 | `forgelm.run_benchmark` | Experimental | `run_benchmark(model, tokenizer, tasks: List[str], num_fewshot: Optional[int] = None, batch_size: str = "auto", limit: Optional[int] = None, output_dir: Optional[str] = None, min_score: Optional[float] = None) -> BenchmarkResult` | Wraps `lm-eval-harness`. Requires the `[eval]` extra. |
-| `forgelm.BenchmarkResult` | Experimental | `dataclass-like` | Canonical fields: `scores: Dict[str, float]`, `average_score: float`, `passed: bool`, `failure_reason: Optional[str]`, `raw_results: Dict[str, Any]`, `evaluation_completed: bool`. |
+| `forgelm.BenchmarkResult` | Experimental | `dataclass-like` | Canonical fields: `scores: Dict[str, float]`, `average_score: float`, `passed: bool`, `failure_reason: Optional[str]`, `raw_results: Optional[Dict[str, Any]]`, `evaluation_completed: bool`. |
 | `forgelm.SyntheticDataGenerator` | Experimental | `SyntheticDataGenerator(config: ForgeConfig)` | Teacher-distillation generator. The `teacher_backend in {"api", "local", "file"}` switch will likely grow new modes. |
 
 ### Auxiliary

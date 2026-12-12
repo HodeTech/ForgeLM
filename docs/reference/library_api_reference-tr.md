@@ -102,7 +102,7 @@ Best-effort. Şekil, major artış olmadan minor sürümde değişebilir. Çağr
 | Sembol | Katman | İmza | Açıklama |
 |---|---|---|---|
 | `forgelm.run_benchmark` | Experimental | `run_benchmark(model, tokenizer, tasks: List[str], num_fewshot: Optional[int] = None, batch_size: str = "auto", limit: Optional[int] = None, output_dir: Optional[str] = None, min_score: Optional[float] = None) -> BenchmarkResult` | `lm-eval-harness`'ı sarmalar. `[eval]` extra'sını gerektirir. |
-| `forgelm.BenchmarkResult` | Experimental | `dataclass-benzeri` | Kanonik alanlar: `scores: Dict[str, float]`, `average_score: float`, `passed: bool`, `failure_reason: Optional[str]`, `raw_results: Dict[str, Any]`, `evaluation_completed: bool`. |
+| `forgelm.BenchmarkResult` | Experimental | `dataclass-benzeri` | Kanonik alanlar: `scores: Dict[str, float]`, `average_score: float`, `passed: bool`, `failure_reason: Optional[str]`, `raw_results: Optional[Dict[str, Any]]`, `evaluation_completed: bool`. |
 | `forgelm.SyntheticDataGenerator` | Experimental | `SyntheticDataGenerator(config: ForgeConfig)` | Teacher-distillation jeneratörü. `teacher_backend in {"api", "local", "file"}` switch'i muhtemelen yeni modlar büyütecek. |
 
 ### Yardımcı
