@@ -24,7 +24,7 @@ ISO / SOC 2 denetçisinin en çok önem verdiği dört sütun, doğrudan ForgeLM
 
 Derin rehber her birini tam `jq` / CLI komutu + döndürdüğü artefakt ile yanıtlar:
 
-1. "Son 90 gündeki her model promotion için audit trail'i göster" → `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` + `jq 'select(.event == "human_approval.granted")'`.
+1. "Son 90 gündeki her model promotion için audit trail'i göster" → `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac && jq 'select(.event == "human_approval.granted")' ./outputs/audit_log.jsonl`. Her günlük için tekrarlayın ve `timestamp` alanından son 90 gündeki kayıtları seçin.
 2. "Bu modeli kim onayladı?" → `training.started` ve `human_approval.granted` olaylarını kimliği doğrulanmış CI ve kimlik sağlayıcı kayıtlarıyla karşılaştırın. Beyana dayalı iki operatör adı tek başına görev ayrılığını kanıtlamaz.
 3. "Veri lineage'ını göster" → `data_provenance.json`; `sha256` + `hf_revision` corpus'u pinler — ancak yalnızca `hf_revision_source` `loaded` olduğunda. `unverified`, SHA'nın paket yazılırken yapılan ve yüklemeyle hiçbir bağı olmayan bir Hub sorgusu olduğu anlamına gelir; `unresolved` ise hiçbir SHA alınmadığı ve hiçbir iddiada bulunulmadığı anlamına gelir.
 4. "Tedarik zincirini göster" → [İşletim sisteminize ve Python sürümünüze ait envanteri indirin](#/operations/supply-chain) ve beyan edilen lisansları model koşullarından ayrı değerlendirin. Kullandığınız ForgeLM sürümünün kaynak kodu kök dizininde, dağıtım ortamının Python yorumlayıcısıyla `python3 tools/generate_sbom.py` çalıştırın. Wheel paketi bu betiği içermez. `qlora`, `ingestion` ve `eval` bağımlılıkları dahil ek paketlerin lisanslarını ayrıca inceleyin.
