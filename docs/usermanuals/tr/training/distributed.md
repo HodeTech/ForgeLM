@@ -66,7 +66,7 @@ ZeRO-2 optimizer state'i sharder (Adam gibi adaptif optimizer'larda en ağır VR
 ```yaml
 distributed:
   strategy: "deepspeed"
-  deepspeed_config: "zero2"             # Packaged default or path to a custom DeepSpeed JSON
+  deepspeed_config: "zero2"             # Varsayılan ön ayar veya özel DeepSpeed JSON dosyasının yolu
 
 training:
   gradient_accumulation_steps: 4

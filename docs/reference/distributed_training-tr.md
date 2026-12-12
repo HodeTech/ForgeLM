@@ -71,7 +71,7 @@ ile denetleyin. Eğitim için Windows dışındaki desteklenen bir sistemde `dis
 distributed:
   strategy: "deepspeed"
   deepspeed_config: "./my_ds_config.json"  # Kendi JSON'unuzun yolu (her kurulumda çalışır)
-  # deepspeed_config: "zero2"       # Packaged default
+  # deepspeed_config: "zero2"       # Paketteki varsayılan ön ayar
 ```
 
 ### ZeRO Aşama Karşılaştırması
