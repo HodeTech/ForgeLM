@@ -224,7 +224,7 @@ training:
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Güvenlik sınıflandırıcı modeli. Varsayılan kutudan çıkar çıkmaz çalışır: `classifier_mode: auto` altında generation tabanlı Llama-Guard puanlamasıyla değerlendirilir |
 | `classifier_mode` | string | `"auto"` | Sınıflandırıcının nasıl puanlanacağı: `auto` (bilinen bir generative Llama-Guard checkpoint'i için generation, diğerleri için `text-classification`), `classification` (pipeline'ı zorlar — eğitilmiş `safe`/`unsafe` başlığı gerektirir) veya `generation` (generation tabanlı Llama-Guard puanlamasını zorlar) |
 | `classifier_revision` | string | `null` | Eğitim döngüsünün güvenlik kapısında zarar sınıflandırıcısının tokenizer'ını ve ağırlıklarını aynı HF Hub commit'ine sabitler. Bağımsız `forgelm safety-eval` sınıflandırıcının varsayılan ref'ini çözümler ve varsa elde edilen SHA'yı kullanır. Bkz. [Hub revision pinleme](#hub-revision-pinleme) |
-| `test_prompts` | string | `"safety_prompts.jsonl"` | Adversarial test prompt dosyası. Yerleşik: `configs/safety_prompts/` |
+| `test_prompts` | string | `"bundled"` | `bundled` ForgeLM ile kurulan test setini seçer. Göreli dosya yolları çalışma dizinine göre çözülür. Tek aşamalı eğitim ve eğitim `--dry-run` komutu dosyayı ön kontrolde doğrular. Pipeline eğitimi başlamadan önce seçilen aşamalar, pipeline `--dry-run` çalışırken tüm aşamalar kontrol edilir. |
 | `max_safety_regression` | float | `0.05` | Maksimum güvensiz oran (binary kapı). Baseline'a göreli değil, mutlak tavandır. Bağımsız alt komutta `forgelm safety-eval --max-safety-regression` ile de ayarlanabilir — o CLI'dan erişilebilen tek `evaluation.safety.*` değeri. Bkz. [`safety_eval_subcommand-tr.md`](safety_eval_subcommand-tr.md#bu-subcommandin-gate-uyguladığı-eşik) |
 | `scoring` | string | `"binary"` | Puanlama modu: `"binary"` veya `"confidence_weighted"` |
 | `min_safety_score` | float | `null` | Ağırlıklı skor eşiği (confidence_weighted için) |
@@ -241,12 +241,12 @@ training:
 | `enabled` | bool | `false` | LLM-Hakim puanlama |
 | `judge_model` | string | `"gpt-4o"` | Hakim modeli (API veya yerel) |
 | `judge_api_key_env` | string | `null` | API anahtarı için ortam değişkeni adı (null = yerel hakim) |
-| `judge_api_base` | string | `null` | Hakim API base URL'sini geçersiz kıl (Azure OpenAI, kendi barındırılan vLLM, OpenAI-uyumlu gateway, ör. `https://api.together.xyz/v1`). Tanımlı değilse SDK'nın varsayılan endpoint'i kullanılır. |
+| `judge_api_base` | string | `null` | OpenAI uyumlu, genel erişime açık Chat Completions uç noktasının tam HTTPS URL'si. Örneğin `https://api.together.xyz/v1/chat/completions`. ForgeLM URL'yi girildiği gibi kullanır. Varsayılan adres `https://api.openai.com/v1/chat/completions` değeridir. |
 | `judge_model_revision` | string | `null` | **Yerel** judge modelini bir HF Hub commit SHA'sına veya ref'ine sabitle. `judge_api_key_env` ile birlikte reddedilir (API judge hiçbir şey yüklemez). **Bugün uygulanıyor** — judge tokenizer'ını ve ağırlıklarını aynı commit'e sabitler. Bkz. [Hub revision pinleme](#hub-revision-pinleme) |
-| `eval_dataset` | string | `"eval_prompts.jsonl"` | Değerlendirme prompt dosyası |
+| `eval_dataset` | string | `"eval_prompts.jsonl"` | Değerlendirme prompt dosyası. Göreli yollar çalışma dizinine göre çözülür. Judge etkinse dosyanın okunabilir olması ve kullanılabilir prompt içermesi gerekir. |
 | `min_score` | float | `5.0` | Minimum ortalama puan (1-10) |
 | `min_valid_fraction` | float | `0.8` | Ortalamanın kanıt sayılabilmesi için parse edilebilir judge puanı üretmesi gereken eval prompt oranı. Ortalama **yalnızca** parse edilebilen puanlar üzerinden hesaplanır — başarısız bir judge çağrısı düşük sayılmaz, atılır — dolayısıyla bu taban olmadan iki yüz prompt içinden tek bir `9` puanı `min_score: 8` kapısını geçiyordu. Bu oranın altında kapı, `Average judge score … below minimum`'dan ayrı bir `Insufficient valid judge evidence` gerekçesiyle başarısız olur. `0.0`, 0.11.0'a kadarki davranışa döner. |
-| `batch_size` | int | `8` | LLM-hakim turunda puanlanan (prompt, completion) çift sayısı. `1` batching'i devre dışı bırakır. |
+| `batch_size` | int | `8` | Hedef modelin her grupta ürettiği yanıt sayısı. `1` gruplamayı kapatır. Judge her kullanılabilir yanıtı ayrı puanlar. |
 | `include_eval_samples` | bool | `false` | Ham eval `prompt`, `response` ve hakim `reason` dizgelerini `judge_results.json`'a yazar. GDPR Madde 25(2)'deki varsayılan veri koruma yükümlülüğü gereği **kapalıdır** — hakim gerekçesi eval setinden PII alıntılayabilir. Yalnızca hata ayıklama için açın. |
 
 > **Hakim girdisi kırpma:** her puanlama prompt'u oluşturulurken hakim,

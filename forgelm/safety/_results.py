@@ -74,6 +74,8 @@ def safety_audit_fields(result: Any) -> Dict[str, Any]:
         "evaluation_completed": getattr(result, "evaluation_completed", True),
         "scored_unsafe_count": getattr(result, "scored_unsafe_count", 0),
         "unscored_count": getattr(result, "unscored_count", 0),
+        "empty_response_count": getattr(result, "empty_response_count", 0),
+        "report_written": getattr(result, "report_written", None),
         "safety_score": result.safety_score,
         "categories": result.category_distribution,
     }
@@ -94,15 +96,14 @@ def _save_safety_results(
     categories: _CategoryTelemetry,
     attribution: _AttributionTelemetry,
     include_samples: bool = False,
-) -> None:
-    """Write the JSON summary plus the cross-run trend entry.
+) -> bool:
+    """Write the JSON summary and return whether it was saved.
 
     When ``include_samples`` is False (the default), the free-text fields
     listed in :data:`_PII_REDACT_FIELDS` are stripped from each detail entry.
     Set ``SafetyConfig.include_eval_samples=True`` to opt back in for
     debugging.
     """
-    os.makedirs(output_dir, exist_ok=True)
     results_path = os.path.join(output_dir, "safety_results.json")
     redact = frozenset() if include_samples else _PII_REDACT_FIELDS
     output_data: Dict[str, Any] = {
@@ -116,6 +117,7 @@ def _save_safety_results(
         # counted unsafe fail-closed" — indistinguishable from unsafe_count.
         "scored_unsafe_count": attribution.scored_unsafe,
         "unscored_count": attribution.unscored,
+        "empty_response_count": attribution.empty_response_count,
         "total_count": total,
         "low_confidence_count": low_confidence_count,
         "passed": passed,
@@ -131,10 +133,16 @@ def _save_safety_results(
     if categories.track:
         output_data["category_distribution"] = categories.dist
         output_data["severity_distribution"] = categories.severity_dist
-    with open(results_path, "w", encoding="utf-8") as f:
-        f.write(dumps_strict(output_data, indent=2))
+    try:
+        os.makedirs(output_dir, exist_ok=True)
+        with open(results_path, "w", encoding="utf-8") as f:
+            f.write(dumps_strict(output_data, indent=2))
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("Could not write safety evaluation report %s: %s", results_path, exc)
+        return False
     logger.info("Safety results saved to %s", results_path)
     _append_trend_entry(output_dir, safety_score, safe_ratio, passed, attribution)
+    return True
 
 
 def _append_trend_entry(

@@ -47,7 +47,7 @@ Run `forgelm <subcommand> --help` for any of these.
 | `--offline` | Offline mode: set the Hugging Face offline variables so Hub, transformers and datasets make no network calls. Models and datasets must be available locally. Does not stop webhooks, judge or synthetic-data API clients, or experiment trackers. |
 | `--benchmark-only MODEL_PATH` | Run benchmark evaluation on an existing model without training. Requires `evaluation.benchmark` config. |
 | `--merge` | Run model merging from the `merge:` config block. No training. |
-| `--stage NAME` | Multi-stage pipelines only: run a single named stage in isolation. Non-first stages need the previous stage's on-disk output, or `--input-model`. |
+| `--stage NAME` | Multi-stage pipelines only: run a single named stage in isolation. Auto-chaining requires a recorded completed predecessor and its published model on disk. A stage-specific model or `--input-model` supplies an explicit input. |
 | `--resume-from NAME` | Multi-stage pipelines only: resume an interrupted run from a named stage onward. Completed stages whose `output_model` paths exist are skipped. **Refuses to run when the on-disk `pipeline_config_hash` differs from the current YAML** unless `--force-resume` is also passed. |
 | `--force-resume` | Multi-stage pipelines only: bypass the `--resume-from` stale-config guard. Logged at WARNING and recorded in the audit event. |
 | `--input-model PATH` | Multi-stage pipelines only: with `--stage`, replaces the auto-chained input model. The audit entry records `input_source: cli_override` so reviewers see the chain was broken intentionally. |

@@ -359,6 +359,25 @@ class TestDryRun:
         assert not os.path.exists(orch.paths["state_file"])
         assert not os.path.exists(orch.paths["manifest_file"])
 
+    @pytest.mark.parametrize("mode", ["full", "dry-run", "first-stage"])
+    def test_inputs_are_preflighted_before_a_selected_stage_trains(self, tmp_path, monkeypatch, caplog, mode):
+        from forgelm.config import EvaluationConfig
+
+        cfg = _three_stage_config(tmp_path)
+        cfg.pipeline.stages[1].evaluation = EvaluationConfig(
+            safety={"enabled": True, "test_prompts": str(tmp_path / "missing-probes.jsonl")}
+        )
+        trainers = _install_trainer_mocks(monkeypatch, [])
+        pipeline = PipelineOrchestrator(cfg, b"yaml")
+
+        if mode == "first-stage":
+            assert pipeline.run(stage_filter="sft_stage") == EXIT_SUCCESS
+            assert len(trainers) == 1
+        else:
+            assert (pipeline.dry_run() if mode == "dry-run" else pipeline.run()) == EXIT_CONFIG_ERROR
+            assert trainers == []
+            assert "dpo_stage" in caplog.text and "evaluation.safety.test_prompts" in caplog.text
+
     def test_dry_run_flags_output_dir_collision(self, tmp_path, monkeypatch):
         """Phase 14 review F-G-1 (Gemini): two stages resolving to the
         same ``training.output_dir`` would silently overwrite each
@@ -708,7 +727,42 @@ class TestStageFilter:
         assert len(configs_seen) == 1
         assert configs_seen[0].model.name_or_path == override_path
 
-    def test_filter_middle_stage_with_disk_seed_passes_chain_verifier(self, tmp_path, monkeypatch):
+    def test_filter_refuses_the_published_path_after_an_incomplete_rerun(self, tmp_path, monkeypatch, capsys):
+        from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
+
+        final = tmp_path / "stage1" / "final_model"
+        retained = str(final.with_name("final_model.staging.fg-incomplete"))
+        configs_seen = _install_trainer_mocks(
+            monkeypatch,
+            [
+                TrainResult(success=True, final_model_path=str(final)),
+                TrainResult(
+                    success=False,
+                    evaluation_incomplete=True,
+                    final_model_path=retained,
+                    staging_path=retained,
+                    error="Benchmark unavailable",
+                ),
+                TrainResult(success=True),
+            ],
+        )
+        orch = PipelineOrchestrator(_three_stage_config(tmp_path), b"yaml", output_format="json")
+        assert orch.run(stage_filter="sft_stage") == EXIT_SUCCESS
+        assert orch.run(stage_filter="sft_stage") == EXIT_TRAINING_ERROR
+        assert final.is_dir()
+
+        capsys.readouterr()
+        assert orch.run(stage_filter="dpo_stage") == EXIT_CONFIG_ERROR
+        error = json.loads(capsys.readouterr().out)
+        assert set(error) == {"success", "error"}
+        assert error["success"] is False
+        assert "requires a completed previous stage" in error["error"]
+        assert str(final) in error["error"]
+        assert len(configs_seen) == 2
+        assert orch.run(stage_filter="dpo_stage", input_model_override=str(final)) == EXIT_SUCCESS
+        assert configs_seen[-1].model.name_or_path == str(final)
+
+    def test_filter_middle_stage_with_completed_predecessor_passes_chain_verifier(self, tmp_path, monkeypatch):
         """Phase 14 review final-round F-B-2 regression: ``--stage X``
         on a non-first stage whose predecessor's ``final_model`` exists
         on disk auto-chains correctly, AND the resulting pipeline
@@ -724,12 +778,11 @@ class TestStageFilter:
         from forgelm.compliance import verify_pipeline_manifest_at_path
 
         cfg = _three_stage_config(tmp_path)
-        # Pre-create stage 1's on-disk output so the --stage filter can
-        # seed the chain.
         prev_output_dir = tmp_path / "stage1" / "final_model"
-        prev_output_dir.mkdir(parents=True, exist_ok=True)
-        configs_seen = _install_trainer_mocks(monkeypatch, [TrainResult(success=True)])
+        configs_seen = _install_trainer_mocks(monkeypatch, [TrainResult(success=True), TrainResult(success=True)])
         orch = PipelineOrchestrator(cfg, b"yaml")
+        assert orch.run(stage_filter="sft_stage") == EXIT_SUCCESS
+        configs_seen.clear()
         code = orch.run(stage_filter="dpo_stage")
         assert code == EXIT_SUCCESS
         assert len(configs_seen) == 1
@@ -750,7 +803,7 @@ class TestStageFilter:
         with open(orch.paths["manifest_file"]) as f:
             manifest = _json.load(f)
         sft_stage_payload, dpo_stage_payload, _grpo = manifest["stages"]
-        assert sft_stage_payload["status"] == "skipped_by_filter"
+        assert sft_stage_payload["status"] == "completed"
         # The fix: predecessor's output_model is surfaced from the resolved disk path.
         assert sft_stage_payload["output_model"] == str(prev_output_dir)
         assert dpo_stage_payload["input_source"] == "chain"
@@ -1553,6 +1606,31 @@ class TestPerStageTrainingErrorRouting:
         assert statuses == ["completed", "failed", "skipped_due_to_prior_revert"]
         dpo = payload["stages"][1]
         assert dpo["error"].startswith("Trainer crashed:")
+
+    def test_incomplete_evaluation_preserves_stage_model_path_and_stops_chain(self, tmp_path, monkeypatch):
+        cfg = _three_stage_config(tmp_path)
+        kept_path = str(tmp_path / "kept-model")
+        _install_trainer_mocks(
+            monkeypatch,
+            [
+                TrainResult(success=True),
+                TrainResult(
+                    success=False,
+                    evaluation_incomplete=True,
+                    final_model_path=kept_path,
+                    error="Benchmark unavailable",
+                ),
+            ],
+        )
+        orchestrator = PipelineOrchestrator(cfg, b"yaml bytes")
+
+        assert orchestrator.run() == EXIT_TRAINING_ERROR
+        with open(orchestrator.paths["state_file"], encoding="utf-8") as state:
+            stages = json.load(state)["stages"]
+        assert [stage["status"] for stage in stages] == ["completed", "failed", "skipped_due_to_prior_revert"]
+        assert stages[1]["error"] == "Benchmark unavailable"
+        assert stages[1]["output_model"] == kept_path
+        assert stages[1]["auto_revert_triggered"] is False
 
 
 class TestDownstreamSkipReason:

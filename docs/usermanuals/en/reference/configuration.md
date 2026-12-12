@@ -158,7 +158,7 @@ evaluation:
     enabled: false
     classifier: "meta-llama/Llama-Guard-3-8B"  # default works out of the box via generation-based scoring
     classifier_mode: "auto"                   # auto | classification | generation — see [Llama Guard Safety](#/evaluation/safety)
-    test_prompts: "safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05               # absolute post-training unsafe-ratio ceiling — see [Llama Guard Safety](#/evaluation/safety)
     scoring: "binary"                         # binary | confidence_weighted
     min_safety_score: null                    # used only when scoring: confidence_weighted
@@ -171,7 +171,7 @@ evaluation:
     enabled: false
     judge_model: "gpt-4o"                     # plain string — API model name or local model path
     judge_api_key_env: null                   # env var carrying the judge API key; null = local judge model
-    judge_api_base: null                      # override the judge API base URL
+    judge_api_base: null                      # full public HTTPS chat-completions URL
     eval_dataset: "eval_prompts.jsonl"
     min_score: 5.0                            # 1.0-10.0 scale
     batch_size: 8

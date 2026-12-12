@@ -248,7 +248,10 @@ def _main_inner() -> None:
     log_level = "WARNING" if args.quiet else args.log_level
     _setup_logging(log_level, json_format=json_output)
 
-    config = _load_config_or_exit(args.config, json_output)
+    preflight_evaluation = args.dry_run or not any(
+        (args.fit_check, args.benchmark_only, args.merge, args.generate_data, args.compliance_export)
+    )
+    config = _load_config_or_exit(args.config, json_output, preflight_evaluation=preflight_evaluation)
     _apply_offline_flag(config, args.offline)
     _warn_inert_fsdp_options(config)
 

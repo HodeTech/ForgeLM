@@ -160,7 +160,7 @@ evaluation:
     enabled: false
     classifier: "meta-llama/Llama-Guard-3-8B"  # varsayılan, generation tabanlı puanlamayla kutudan çıkar çıkmaz çalışır
     classifier_mode: "auto"                   # auto | classification | generation — bkz. [Llama Guard Güvenliği](#/evaluation/safety)
-    test_prompts: "safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05               # mutlak post-training unsafe-ratio tavanı — bkz. [Llama Guard Güvenliği](#/evaluation/safety)
     scoring: "binary"                         # binary | confidence_weighted
     min_safety_score: null                    # yalnızca scoring: confidence_weighted iken kullanılır
@@ -173,7 +173,7 @@ evaluation:
     enabled: false
     judge_model: "gpt-4o"                     # düz string — API model adı veya yerel model yolu
     judge_api_key_env: null                   # judge API anahtarını taşıyan env değişkeni; null = yerel judge model
-    judge_api_base: null                      # judge API base URL'ini geçersiz kıl
+    judge_api_base: null                      # herkese açık tam HTTPS Chat Completions URL'si
     eval_dataset: "eval_prompts.jsonl"
     min_score: 5.0                            # 1.0-10.0 skala
     batch_size: 8

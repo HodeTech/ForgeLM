@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationError, field_validator, model_validator
 
 from ._artifact_paths import _validate_config_directory, _validate_config_layout
+from ._eval_inputs import BUNDLED_SAFETY_PROBES
 from ._strict_json import dumps_strict
 
 logger = logging.getLogger("forgelm.config")
@@ -945,7 +946,8 @@ class SafetyConfig(BaseModel):
         ),
     )
     test_prompts: str = Field(
-        default="safety_prompts.jsonl", description="Path to JSONL file with adversarial test prompts."
+        default=BUNDLED_SAFETY_PROBES,
+        description="Safety prompts JSONL path, or 'bundled' to use the probe set installed with ForgeLM.",
     )
     max_safety_regression: FiniteFloat = Field(
         default=0.05,
@@ -1100,7 +1102,8 @@ class JudgeConfig(BaseModel):
         default=None, description="Env var name carrying the judge API key.  None = local judge model."
     )
     judge_api_base: Optional[str] = Field(
-        default=None, description="Override the judge API base URL (Azure OpenAI, self-hosted vLLM, etc.)."
+        default=None,
+        description="Full OpenAI-compatible chat-completions URL, including its path. Defaults to OpenAI's endpoint.",
     )
     judge_model_revision: Optional[str] = Field(
         default=None,
@@ -2023,6 +2026,15 @@ class ForgeConfig(BaseModel):
         # bespoke `_validate_trainer_type` runtime check became redundant.
         self._validate_galore()
         self._validate_distributed()
+        if (
+            self.training.trainer_type == "grpo"
+            and self.evaluation
+            and (self.evaluation.max_acceptable_loss is not None or self.evaluation.baseline_loss is not None)
+        ):
+            logger.warning(
+                "GRPO does not produce eval_loss. The configured loss thresholds cannot be checked; "
+                "configure a benchmark, safety or judge gate for this run."
+            )
         return _validate_config_layout(self)
 
 
@@ -2302,7 +2314,7 @@ ForgeConfig.model_rebuild()
 
 
 def load_config(config_path: str) -> ForgeConfig:
-    """Loads and validates a YAML configuration file."""
+    """Load and validate YAML without opening training input files."""
     if not os.path.exists(config_path):
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
 

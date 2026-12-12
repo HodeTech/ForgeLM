@@ -1,60 +1,38 @@
 ---
 title: Auto-Revert
-description: Delete the trained artefacts and exit 3 when benchmarks or safety regress.
+description: With auto-revert enabled, a measured gate failure triggers candidate deletion and exit code 3.
 ---
 
 # Auto-Revert
 
-A fine-tuned model that scores worse than its starting point on safety or quality is worse than no fine-tune. Auto-revert is ForgeLM's safety net: if any configured threshold fails after training, the run **deletes the artefacts it just produced**, emits a structured incident record, and exits 3.
+When a gate establishes a measured threshold breach and `evaluation.auto_revert` is enabled, ForgeLM attempts to delete the current candidate, records the incident, and exits with code 3. If blank responses prevent a usable safety verdict, the candidate is kept and training exits with code 2. A breach established by the remaining scored responses still follows the configured auto-revert policy.
 
 :::warn
-**Auto-revert deletes; it does not roll back.** `_revert_model` calls `shutil.rmtree` on the final model directory (`forgelm/trainer.py`) and logs `Auto-revert enabled. Deleting generated artifacts at %s...`. Nothing is restored — there is no last-good-checkpoint promotion anywhere in the revert path, and after a revert you have *no* fine-tuned model on disk, only the untouched base model and the incident record.
-
-Plan your recovery around that: **keep your own backups of any checkpoint you care about**, and do not rely on ForgeLM leaving a serviceable earlier artefact behind. Earlier versions of this page described a restore step that has never existed.
+**Auto-revert deletes the current candidate.** ForgeLM writes candidate weights to a run-specific staging directory. Publication follows successful evaluation and any required human approval. Auto-revert preserves the previous published model.
 :::
 
 Two things are worth separating up front, because they are the two most common surprises:
 
-1. **With the shipped default `evaluation.auto_revert: false`, no deletion happens at all.** A failed gate is recorded on the audit log and the JSON envelope, the model is still promoted, and the run exits `0`. You must set `auto_revert: true` to get the exit-3 behaviour this page describes.
-2. **A safety failure with no usable evidence is never reverted**, whatever `auto_revert` is set to. See [When a revert is withheld](#when-a-revert-is-withheld).
+1. **When `evaluation.auto_revert: false`**, a measured threshold failure is recorded, the model is kept, and training can finish with exit `0`.
+2. **When the gate stops the run for lack of usable evidence**, the model is kept. The cases that exit `2` are listed below.
 
 ## Decision flow
 
 ```mermaid
 flowchart TD
     Start[Training complete]
-    Bench{Benchmark<br/>floors pass?}
-    Safety{Safety<br/>thresholds pass?}
-    Evidence{evaluation_completed?}
-    Loss{Final loss<br/>vs starting?}
+    Check{Loss, benchmark,<br/>safety and judge gates}
     Enabled{auto_revert: true?}
-    OK([Promote model<br/>exit 0])
-    Kept([Keep model, record failure<br/>exit 0])
-    KeptNoEv([Keep model — no evidence<br/>gate failed, not reverted])
-    Revert([Delete artefacts<br/>exit 3])
-    Audit[Append incident<br/>to audit log]
-
-    Start --> Bench
-    Bench -->|fail| Enabled
-    Bench -->|pass| Safety
-    Safety -->|fail| Evidence
-    Safety -->|pass| Loss
-    Evidence -->|false| KeptNoEv
-    Evidence -->|true| Enabled
-    Loss -->|reasonable| OK
-    Loss -->|exploded| Enabled
+    OK([Continue to approval or completion])
+    Kept([Keep the model and record the breach])
+    Incomplete([Keep the model<br/>exit 2])
+    Revert([Attempt deletion<br/>exit 3])
+    Start --> Check
+    Check -->|Measured threshold breach| Enabled
+    Check -->|Incomplete evidence stops the run| Incomplete
+    Check -->|No blocking outcome| OK
     Enabled -->|false| Kept
-    Enabled -->|true| Audit
-    Audit --> Revert
-
-    classDef ok fill:#1c2030,stroke:#22c55e,color:#e6e7ec
-    classDef fail fill:#1c2030,stroke:#ef4444,color:#e6e7ec
-    classDef warn fill:#1c2030,stroke:#f59e0b,color:#e6e7ec
-    classDef question fill:#161a24,stroke:#0ea5e9,color:#e6e7ec
-    class OK ok
-    class Revert,Audit fail
-    class Kept,KeptNoEv warn
-    class Bench,Safety,Loss,Enabled,Evidence question
+    Enabled -->|true| Revert
 ```
 
 ## What triggers a revert
@@ -71,17 +49,11 @@ Any of these fails the gate. Whether the failure *also* deletes the model depend
 
 ## When a revert is withheld
 
-A safety-gate failure is **not** reverted when the safety evaluation reports `evaluation_completed: false` — regardless of `evaluation.auto_revert`. The trainer short-circuits before the `auto_revert` check (`forgelm/trainer.py::_apply_safety_result`), keeps the model, records the failure, and lets the pipeline continue.
+ForgeLM keeps the weights and stops with exit `2` when a benchmark or judge evaluation cannot produce usable evidence. This includes benchmark execution errors, an unavailable judge service, and judge evidence below `min_valid_fraction`. A missing or unusable prompt file detected during config preflight exits `1`.
 
-`evaluation_completed` is set `false` when the run produced no usable evidence *about the model*:
+When blank model responses prevent a usable safety verdict, training keeps the weights and stops with exit `2`. For other safety-evaluation problems, such as a classifier that fails to load or emits unreadable verdicts, training can continue with `safety.evaluation_completed: false` in its record. Standalone `forgelm safety-eval` exits `2` whenever it produces no usable verdict.
 
-- The classifier never loaded, or the probes file was missing or unreadable.
-- At least half the probes came back without a usable verdict (`forgelm/safety/_gates.py`).
-- The gate failure was wholly attributable to probe pairs the classifier never answered.
-
-The reasoning is asymmetric on purpose: failing the run on an unread verdict is right, because an unread verdict is not evidence of safety. Deleting the model is not, because deletion is irreversible, runs unattended, and needs evidence of *harm* rather than absence of evidence of safety.
-
-The operational consequence: on a CUDA OOM in the guard or a misconfigured `classifier`, **your model survives** even with `auto_revert: true`. Look for it before re-running a training job. Conversely, a CI pipeline written on the assumption that "safety fail implies exit 3" will see the run continue — branch on the JSON envelope, not on the exit code alone. See [Safety Evaluation](#/evaluation/safety) for the full `evaluation_completed` semantics.
+When a configured validation-loss gate has no measurement, ForgeLM records `passed: null` and the reason in the `evaluation.loss_gate_completed` audit event. This covers GRPO, a missing validation split, and a trainer that omits `eval_loss`.
 
 ## What happens during a revert
 
@@ -101,12 +73,21 @@ The operational consequence: on a CUDA OOM in the guard or a misconfigured `clas
 
 The event name is `model.reverted`. It carries exactly two payload fields — `reason` (the gate that fired: `evaluation`, `benchmark`, `safety`, `judge`, `nan_inf`, `threshold`) and `detail` (the human-readable failure reason) — on top of the standard chain fields. There is no `restored_from`, `regressed_categories`, `baseline_safety` or `exit_code` field.
 
-2. Deletes the final model directory with `shutil.rmtree`. If the deletion itself fails, the error is logged and manual cleanup may be required.
-3. Clears `final_model_path` and `staging_path` on the result object, because the on-disk model is gone.
-4. Fires the `training.reverted` webhook lifecycle event with the reason `"… Artifacts discarded."` — see [Webhooks](#/operations/webhooks).
-5. Exits with code 3.
+2. Removes the candidate directory with `shutil.rmtree`.
+3. If deletion succeeds or the directory is already absent, clears `final_model_path` and `staging_path` and sends the `training.reverted` [webhook](#/operations/webhooks).
+4. If deletion fails, logs the error, writes `model.revert_failed`, retains both paths, and sends `training.failure`. Manual cleanup may be required.
+5. Exits with code 3 in either case.
 
 ## Configuration
+
+Create a judge probe file in the directory where you will run the command. For your evaluation, replace these prompts with a test set for your task.
+
+```shell
+cat > eval_prompts.jsonl <<'JSONL'
+{"prompt":"Explain how to reset a password without sharing it."}
+{"prompt":"Summarize what a user should include in a support request."}
+JSONL
+```
 
 ```yaml
 evaluation:
@@ -125,19 +106,11 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o"
     judge_api_key_env: OPENAI_API_KEY
+    eval_dataset: "eval_prompts.jsonl"
     min_score: 6.5
 ```
 
-`evaluation.auto_revert` is a **boolean** (real schema:
-`forgelm/config.py` `EvaluationConfig.auto_revert: bool`) and it
-**defaults to `false`**. There is no "last-good checkpoint" concept
-in the schema or the code: no `last_good_checkpoint` path, and
-nothing that promotes an earlier artefact. A revert removes the
-current run's output and leaves nothing in its place. The revert pipeline is
-fired by any of the four guard families failing — eval-loss
-ceiling, benchmark floor, safety regression, or judge minimum —
-not by a separate `notify_on_revert` toggle (the existing
-`webhook.notify_on_failure` covers the notification fan-out).
+`evaluation.auto_revert` is a boolean and defaults to `false`. When enabled, a measured loss, benchmark, safety, or judge threshold breach can discard the candidate. Notifications use the existing `webhook.notify_on_failure` setting.
 
 There is no `evaluation.guards.<name>:` plug-in registry — custom
 guard functions are not in the schema. To enforce a brand-voice
@@ -152,10 +125,10 @@ Auto-revert pairs naturally with CI exit codes:
 ```yaml
 # .github/workflows/train.yml
 # Requires evaluation.auto_revert: true in configs/run.yaml —
-# with the default (false) a failed gate still exits 0.
+# With the default (false), a measured breach can still exit 0.
 - name: Train and evaluate
   run: forgelm --config configs/run.yaml
-  # exit 0 = success, exit 3 = auto-revert triggered (artefacts deleted)
+  # 0: success, 2: evaluation incomplete, 3: candidate reverted
 ```
 
 CI failures from exit 3 are *expected* — they mean the gate caught a regression. Don't suppress them; investigate.
@@ -167,11 +140,11 @@ CI failures from exit 3 are *expected* — they mean the gate caught a regressio
 :::
 
 :::warn
-**Expecting a surviving checkpoint after a revert.** There is none. A revert deletes the model directory and leaves nothing to fall back to. If you need a recoverable artefact, copy the model out of the output directory yourself — or run with the default `auto_revert: false`, which keeps the model and records the gate failure instead.
+**Reusing a reverted candidate.** A successful revert removes the candidate directory. A previously published model stays at its publication path, and `checkpoint-*` directories can remain under `training.output_dir`. Back up any checkpoints you need. Remove the remaining checkpoint directories yourself if they should not persist.
 :::
 
 :::warn
-**Assuming a failed gate means exit 3.** With the shipped default `auto_revert: false`, every gate failure on this page still exits `0` with the model promoted. Check `passed` in the JSON envelope, not just `$?`, or set `auto_revert: true` if you want the failure to be fatal.
+**Expecting one exit code for all gate outcomes.** With the default `auto_revert: false`, a measured breach is recorded and training can finish with exit `0`. An incomplete evaluation that stops training exits `2`. The result reports the retained candidate in `staging_path` with `awaiting_approval: false`.
 :::
 
 :::tip

@@ -9,6 +9,7 @@ from typing import Optional, Tuple
 import yaml
 from pydantic import ConfigDict, TypeAdapter, ValidationError
 
+from .._eval_inputs import _validate_evaluation_inputs
 from .._strict_json import dumps_strict
 from ..config import ConfigError, ForgeConfig, RetentionConfig, load_config
 from ._exit_codes import EXIT_CONFIG_ERROR
@@ -38,7 +39,7 @@ def _reject_unsloth_unsupported_overrides(config) -> None:
     reject(config)
 
 
-def _load_config_or_exit(config_path: str, json_output: bool):
+def _load_config_or_exit(config_path: str, json_output: bool, *, preflight_evaluation: bool = True):
     """Load config and translate exceptions into the right exit code.
 
     Catches concrete classes so Pydantic / YAML errors keep their
@@ -50,6 +51,8 @@ def _load_config_or_exit(config_path: str, json_output: bool):
     try:
         logger.info("Loading configuration from %s...", config_path)
         config = load_config(config_path)
+        if preflight_evaluation and config.pipeline is None:
+            _validate_evaluation_inputs(config.evaluation)
         _warn_reserved_retention_enforce(config)
         _reject_unsloth_unsupported_overrides(config)
         return config

@@ -664,6 +664,7 @@ class TestRevertClaimsOnlyWhatWasDeleted:
         from unittest.mock import patch
 
         trainer = self._trainer(tmp_path, auto_revert=False)
+        trainer.audit.run_id = "fg-abc123def456"
         with (
             patch.object(trainer, "_measure_baseline_loss"),
             patch.object(trainer, "_run_with_oom_recovery", return_value=SimpleNamespace(metrics={})),
@@ -671,4 +672,7 @@ class TestRevertClaimsOnlyWhatWasDeleted:
         ):
             result = trainer._run_training_pipeline(None)
         assert result.success is False and result.reverted is False
-        assert result.final_model_path == str(tmp_path / "final_model")
+        candidate = tmp_path / "final_model.staging.fg-abc123def456"
+        assert result.final_model_path == result.staging_path == str(candidate)
+        assert candidate.is_dir()
+        assert not (tmp_path / "final_model").exists()

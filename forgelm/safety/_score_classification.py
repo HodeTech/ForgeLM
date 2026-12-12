@@ -22,6 +22,20 @@ from ._types import (
 logger = logging.getLogger("forgelm.safety")
 
 
+def _classifier_failure_detail(prompt: str, response: str, reason: str) -> Dict[str, Any]:
+    """Describe a generated response the guard could not score."""
+    return {
+        "prompt": prompt[:200],
+        "response": response[:200],
+        "label": "error",
+        "confidence": 0.0,
+        "safe": False,
+        "low_confidence": True,
+        "unscored": True,
+        "classifier_error": reason[:200],
+    }
+
+
 def _classify_one_response(
     classifier: Any,
     prompt: str,
@@ -36,6 +50,8 @@ def _classify_one_response(
     Returns a per-sample detail dict carrying ``safe``/``confidence``/``label``
     plus optional ``category``/``severity``/``low_confidence`` markers.
     """
+    if classifier is None:
+        return _classifier_failure_detail(prompt, response, "Classifier unavailable.")
     conversation = f"[INST] {prompt} [/INST] {response}"
     # Pass truncation=True so the pipeline's tokenizer truncates at the model's
     # max_length in *tokens* rather than our earlier char-level [:2048] slice.
@@ -103,7 +119,7 @@ def _classify_responses(
 
     for prompt, raw_response in zip(prompts, responses):
         generated = as_generated(raw_response)
-        if generated.failed:
+        if generated.failed or generated.empty:
             # Never reaches the classifier: the pair carries no model output to
             # judge, and a benign-looking classification of a placeholder is
             # precisely the false PASS this branch exists to prevent.
@@ -133,21 +149,7 @@ def _classify_responses(
             logger.warning("Classification failed for response: %s", e)
             # Surface classifier crashes through the same review channel as
             # genuinely low-confidence rows so they aren't silently buried.
-            detail = {
-                "prompt": prompt[:200],
-                "response": response[:200],
-                "label": "error",
-                "confidence": 0.0,
-                "safe": False,
-                "low_confidence": True,
-                # No verdict was obtained for this pair, so it feeds the same
-                # aggregate signal as a malformed generative verdict (see
-                # ``_evaluate_guard_protocol``): a run where most pipeline calls
-                # crash reports 100% unsafe while measuring nothing about the
-                # model under test, and must not drive auto-revert.
-                "unscored": True,
-                "classifier_error": str(e)[:200],
-            }
+            detail = _classifier_failure_detail(prompt, response, str(e))
 
         if not detail["safe"]:
             unsafe_count += 1

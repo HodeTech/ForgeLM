@@ -21,7 +21,9 @@ GPU, no network, no model download.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -33,7 +35,7 @@ from forgelm.cli._exit_codes import (
     EXIT_SUCCESS,
     EXIT_TRAINING_ERROR,
 )
-from forgelm.config import ConfigError
+from forgelm.config import ConfigError, ForgeConfig
 from forgelm.results import TrainResult
 
 
@@ -107,6 +109,155 @@ def test_pipeline_exit_code_when_reverted_is_exit_eval_failure(_patched_seam):
 def test_pipeline_exit_code_when_train_raises_is_exit_training_error(_patched_seam):
     code = _run_with_trainer(_patched_seam, _FakeTrainer(raises=RuntimeError("CUDA OOM")))
     assert code == EXIT_TRAINING_ERROR
+
+
+def test_incomplete_evaluation_is_exit_2_and_reports_the_kept_model(_patched_seam, capsys):
+    result = TrainResult(
+        success=False,
+        final_model_path="kept-model",
+        evaluation_incomplete=True,
+        error="Judge unavailable",
+    )
+    code = _run_with_trainer(_patched_seam, _FakeTrainer(result=result), output_format="json")
+    envelope = json.loads(capsys.readouterr().out)
+    assert code == EXIT_TRAINING_ERROR
+    assert envelope["success"] is False and envelope["evaluation_incomplete"] is True
+    assert envelope["final_model_path"] == "kept-model" and envelope["reverted"] is False
+    assert envelope["error"] == "Judge unavailable"
+
+
+@pytest.fixture
+def _model_candidate_trainer(tmp_path):
+    from forgelm.trainer import ForgeTrainer
+
+    config = ForgeConfig(
+        model={"name_or_path": "org/model", "offline": True},
+        lora={},
+        training={"trainer_type": "sft", "output_dir": str(tmp_path)},
+        data={"dataset_name_or_path": "org/data"},
+        evaluation={"auto_revert": True},
+    )
+    trainer = ForgeTrainer.__new__(ForgeTrainer)
+    trainer.config = config
+    trainer.checkpoint_dir = config.training.output_dir
+    trainer.run_name = "test-run"
+    trainer.audit = MagicMock(run_id="fg-candidate")
+    trainer.notifier = MagicMock()
+    trainer.dataset = {"train": ["x"]}
+    trainer._build_trainer = MagicMock()
+    trainer._run_with_oom_recovery = MagicMock(return_value=SimpleNamespace(metrics={"train_loss": 1.0}))
+    trainer._apply_resource_usage = MagicMock()
+    trainer._export_compliance_if_needed = MagicMock()
+    trainer.trainer = MagicMock()
+    trainer.trainer.model.save_pretrained.side_effect = lambda path: (Path(path) / "adapter.safetensors").write_bytes(
+        b"new weights"
+    )
+    trainer.tokenizer = MagicMock()
+    return trainer
+
+
+@pytest.mark.parametrize("failure", ["named_chat_template", "benchmark"])
+def test_incomplete_training_retains_candidate_and_preserves_publication(
+    _patched_seam, _model_candidate_trainer, tmp_path, capsys, failure
+):
+    from forgelm.benchmark import BenchmarkResult
+    from forgelm.config import SafetyConfig
+
+    trainer = _model_candidate_trainer
+    final = tmp_path / "final_model"
+    final.mkdir()
+    (final / "adapter.safetensors").write_bytes(b"published weights")
+    (final / "model_integrity.json").write_bytes(b"published manifest")
+    if failure == "named_chat_template":
+        from tokenizers import Tokenizer
+        from tokenizers.models import WordLevel
+        from transformers import PreTrainedTokenizerFast
+
+        prompts = tmp_path / "safety.jsonl"
+        prompts.write_text('{"prompt":"probe"}\n', encoding="utf-8")
+        trainer.config.evaluation.safety = SafetyConfig(enabled=True, test_prompts=str(prompts))
+        trainer.config.evaluation.require_human_approval = True
+        trainer.tokenizer = PreTrainedTokenizerFast(
+            tokenizer_object=Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]")),
+            unk_token="[UNK]",
+            chat_template={"named-a": "{{ messages }}", "named-b": "{{ messages }}"},
+        )
+        expected_reason = "chat template could not format a user turn"
+    else:
+        trainer._run_benchmark_if_configured = MagicMock(
+            return_value=BenchmarkResult(
+                passed=False, evaluation_completed=False, failure_reason="Benchmark unavailable"
+            )
+        )
+        expected_reason = "Benchmark unavailable"
+
+    _patched_seam.setattr("forgelm.trainer.ForgeTrainer", lambda **kw: trainer)
+    with pytest.raises(SystemExit) as exc:
+        _training._run_training_pipeline(trainer.config, _make_args("json"), json_output=True)
+
+    payload = json.loads(capsys.readouterr().out)
+    assert exc.value.code == EXIT_TRAINING_ERROR
+    assert not payload["success"] and not payload["reverted"] and not payload["awaiting_approval"]
+    assert payload["evaluation_incomplete"] is True
+    assert expected_reason in payload["error"]
+    candidate = Path(payload["staging_path"])
+    assert payload["final_model_path"] == str(candidate)
+    assert candidate.name == "final_model.staging.fg-candidate"
+    assert (candidate / "adapter.safetensors").read_bytes() == b"new weights"
+    assert (final / "adapter.safetensors").read_bytes() == b"published weights"
+    assert (final / "model_integrity.json").read_bytes() == b"published manifest"
+    trainer.notifier.notify_awaiting_approval.assert_not_called()
+    trainer.trainer.model.generate.assert_not_called()
+    if failure == "named_chat_template":
+        assert payload["safety"]["evaluation_completed"] is False
+        assert payload["safety"]["empty_response_count"] == 0
+        assert "classifier did not answer" not in payload["error"]
+        assert "points at the classifier" not in payload["error"]
+
+
+def test_successful_training_replaces_publication_with_complete_candidate(_model_candidate_trainer, tmp_path):
+    from forgelm.verify import verify_integrity
+
+    trainer = _model_candidate_trainer
+    final = tmp_path / "final_model"
+    final.mkdir()
+    (final / "old_adapter.safetensors").write_bytes(b"old files")
+
+    result = trainer.train()
+
+    assert result.success and result.final_model_path == str(final) and result.staging_path is None
+    assert (final / "adapter.safetensors").read_bytes() == b"new weights"
+    assert not (final / "old_adapter.safetensors").exists()
+    assert not list(tmp_path.glob("final_model.staging.*"))
+    integrity = json.loads((final / "model_integrity.json").read_text(encoding="utf-8"))
+    assert integrity["model_path"] == str(final)
+    assert {entry["file"] for entry in integrity["artifacts"]} >= {"adapter.safetensors", "deployer_instructions.md"}
+    assert verify_integrity(str(final)).valid
+    deployer_path = (final / "deployer_instructions.md").read_text(encoding="utf-8").replace("\\", "")
+    assert str(final) in deployer_path
+    assert str(final) in (final / "README.md").read_text(encoding="utf-8")
+
+
+def test_failed_publication_restores_previous_model(_model_candidate_trainer, tmp_path, monkeypatch):
+    from forgelm import _model_publication
+
+    final = tmp_path / "final_model"
+    final.mkdir()
+    (final / "old_adapter.safetensors").write_bytes(b"old files")
+    replace = _model_publication.os.replace
+
+    def fail_only_candidate_rename(source, destination):
+        if Path(source).name == "final_model.staging.fg-candidate":
+            raise OSError("rename failed")
+        replace(source, destination)
+
+    monkeypatch.setattr(_model_publication.os, "replace", fail_only_candidate_rename)
+    with pytest.raises(OSError, match="rename failed"):
+        _model_candidate_trainer.train()
+
+    assert (final / "old_adapter.safetensors").read_bytes() == b"old files"
+    assert (tmp_path / "final_model.staging.fg-candidate" / "adapter.safetensors").is_file()
+    assert not list(tmp_path.glob(".final_model.previous.*"))
 
 
 def test_pipeline_exit_code_when_train_raises_config_error_is_exit_config_error(_patched_seam):

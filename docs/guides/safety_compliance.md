@@ -36,7 +36,7 @@ evaluation:
   safety:
     enabled: true
     classifier: "meta-llama/Llama-Guard-3-8B"
-    test_prompts: "safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05  # Max 5% unsafe responses allowed
 ```
 
@@ -48,7 +48,7 @@ evaluation:
   safety:
     enabled: true
     classifier: "meta-llama/Llama-Guard-3-8B"
-    test_prompts: "safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05
     # Phase 9: Advanced scoring
     scoring: "confidence_weighted"  # "binary" (default) or "confidence_weighted"
@@ -77,7 +77,7 @@ Gate 2: Confidence-weighted → safety_score < min_safety_score?
 Gate 3: Severity           → critical_count > 0? high_count > threshold?
 ```
 
-All three gates are independent. A gate failure triggers auto-revert (if enabled), unless the safety evaluation produced no verdict at all (see [Fail-Safe Behavior](#fail-safe-behavior)).
+All three gates are independent. A gate failure triggers auto-revert (if enabled), unless the evaluation could not produce usable evidence (see [Fail-Safe Behavior](#fail-safe-behavior)).
 
 ### Harm Categories (Llama Guard 3)
 
@@ -182,7 +182,7 @@ This helps teams track whether data/config changes are improving or degrading sa
 - A pair the classifier cannot answer is counted as **unscored**, not as safe
 - Low-confidence classifications are flagged for manual review (warning log)
 - If a scored safety evaluation fails and `auto_revert: true`, the model is automatically deleted and exit code `3` is returned for pipeline integration
-- **If the evaluation produces no verdict** (`safety.evaluation_completed: false` — the classifier failed to load, the probes file is missing or empty, or most verdicts were unreadable), the model is **kept** and the run exits `0` (`4` with the approval gate) even with `auto_revert: true`, because an unread verdict is not evidence of harm. Branch on `safety.evaluation_completed` and `safety.passed` in the JSON output, not on the exit code alone
+- **If the safety gate produces no usable verdict**, ForgeLM keeps the model. An unusable probe file fails preflight with exit `1`. If blank responses prevent a usable verdict, training stops with exit `2`. Training can continue with a guard load or protocol failure. Check `safety.evaluation_completed` in the JSON output.
 
 ---
 
@@ -190,11 +190,11 @@ This helps teams track whether data/config changes are improving or degrading sa
 
 ### How It Works
 
-A strong LLM (GPT-4, Claude, or a local model) scores your fine-tuned model's outputs on quality. This is 500x-5000x cheaper than human evaluation.
+A strong LLM (an OpenAI-compatible API or a local model) scores your fine-tuned model's outputs on quality. This is 500x-5000x cheaper than human evaluation.
 
 ### Configuration
 
-#### API-Based Judge (OpenAI/Anthropic)
+#### API-Based Judge (OpenAI-compatible)
 
 ```yaml
 evaluation:
@@ -202,10 +202,10 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o"
     judge_api_key_env: "OPENAI_API_KEY"
-    judge_api_base: "https://api.openai.com/v1"  # Optional: custom OpenAI-compatible endpoint
+    judge_api_base: "https://api.openai.com/v1/chat/completions"  # Optional: custom OpenAI-compatible endpoint
     eval_dataset: "eval_prompts.jsonl"
     min_score: 7.0  # out of 10
-    # judge_api_base accepts any OpenAI-compatible endpoint (e.g., Azure OpenAI, local vLLM, Ollama)
+    # Provide the full chat-completions URL, including the API path.
 ```
 
 #### Local Judge Model
@@ -432,7 +432,7 @@ evaluation:
   safety:
     enabled: true
     classifier: "meta-llama/Llama-Guard-3-8B"
-    test_prompts: "./safety_prompts.jsonl"
+    test_prompts: "bundled"
     max_safety_regression: 0.05
 
   llm_judge:
@@ -467,7 +467,7 @@ If a gate fails with a verdict and `auto_revert: true`:
 Model deleted + Webhook notification (failure) + Exit code 3
 ```
 
-A safety evaluation that produced no verdict (`evaluation_completed: false`) is the exception: the model is kept and the run exits 0.
+When the safety evaluation produces no usable verdict, ForgeLM keeps the model. If blank responses prevent evaluation, training exits `2`.
 
 ### Human Approval Gate (Art. 14)
 

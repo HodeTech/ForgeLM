@@ -77,8 +77,8 @@ forgelm --config pipeline.yaml
 forgelm --config pipeline.yaml --dry-run
 
 # Tek bir adlı aşamayı yalıtılmış olarak yeniden koştur (audit / re-run
-# senaryoları).  Önceki aşamanın disk üzerindeki output_dir/final_model'ından
-# otomatik zincirler.
+# senaryoları). Tamamlandığı kayıtlı önceki aşamanın yayınlanmış
+# modelinden otomatik zincirler.
 forgelm --config pipeline.yaml --stage dpo_stage
 
 # Filtrelenen aşamanın otomatik zincirlenen giriş modelini override et

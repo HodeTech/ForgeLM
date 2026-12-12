@@ -1,60 +1,38 @@
 ---
 title: Otomatik Geri Alma
-description: Benchmark veya güvenlik gerilediğinde eğitilen artefaktları sil ve exit 3 ile çık.
+description: Otomatik geri alma etkinken ölçülmüş eşik ihlali adayın silinmesini ve çıkış kodu 3 kullanımını tetikler.
 ---
 
 # Otomatik Geri Alma
 
-Başlangıç noktasından daha kötü güvenlik veya kalite skoru alan bir fine-tuned model, hiç fine-tune etmemekten beterdir. Otomatik geri alma ForgeLM'in güvenlik ağıdır: konfigüre edilmiş bir eşik eğitimden sonra başarısız olursa koşu **az önce ürettiği artefaktları siler**, yapılandırılmış bir olay kaydı bırakır ve exit 3 ile çıkar.
+Kapı ölçülmüş bir eşik ihlalini doğrularsa ve `evaluation.auto_revert` etkinse ForgeLM bu koşunun adayını silmeye çalışır, olayı kaydeder ve 3 koduyla çıkar. Boş yanıtlar kullanılabilir bir güvenlik kararını engellediğinde aday korunur ve eğitim 2 koduyla durur. Puanlanabilen diğer yanıtlar ihlali doğrularsa yapılandırılan geri alma politikası uygulanır.
 
 :::warn
-**Otomatik geri alma siler; geri döndürmez.** `_revert_model`, final model dizini üzerinde `shutil.rmtree` çağırır (`forgelm/trainer.py`) ve `Auto-revert enabled. Deleting generated artifacts at %s...` log'unu yazar. Hiçbir şey geri yüklenmez — geri alma yolunun hiçbir yerinde son-iyi checkpoint terfisi yoktur ve bir geri almadan sonra diskte fine-tuned model **kalmaz**; yalnızca dokunulmamış temel model ve olay kaydı kalır.
-
-Kurtarma planınızı buna göre yapın: **önemsediğiniz her checkpoint'in kendi yedeğini alın** ve ForgeLM'in geride kullanılabilir bir eski artefakt bırakacağına güvenmeyin. Bu sayfanın önceki sürümleri hiç var olmamış bir geri yükleme adımını tarif ediyordu.
+**Geri alma bu koşunun adayını siler.** ForgeLM aday ağırlıkları koşuma özgü bir staging dizinine yazar. Aday, değerlendirmeden ve varsa gereken insan onayından sonra yayınlanır. Geri alma sırasında önceki yayınlanmış model korunur.
 :::
 
 Baştan ayırmaya değer iki nokta var; çünkü bunlar en sık yaşanan iki sürpriz:
 
-1. **Gönderilen varsayılan `evaluation.auto_revert: false` ile hiç silme olmaz.** Başarısız bir kapı audit log'una ve JSON zarfına kaydedilir, model yine de terfi ettirilir ve koşu `0` ile çıkar. Bu sayfanın anlattığı exit-3 davranışını almak için `auto_revert: true` yapmanız gerekir.
-2. **Kullanılabilir kanıt üretmemiş bir güvenlik hatası asla geri alınmaz**, `auto_revert` ne olursa olsun. Bkz. [Geri alma ne zaman uygulanmaz](#geri-alma-ne-zaman-uygulanmaz).
+1. **`evaluation.auto_revert: false` iken** ölçülen eşik ihlali kayda geçer, model korunur ve eğitim `0` ile tamamlanabilir.
+2. **Kapı kullanılabilir kanıt elde edemediği için koşuyu durdurursa** model korunur. `2` koduyla sonuçlanan durumlar aşağıda listelenmiştir.
 
 ## Karar akışı
 
 ```mermaid
 flowchart TD
     Start[Eğitim tamamlandı]
-    Bench{Benchmark<br/>floor'lar geçti mi?}
-    Safety{Güvenlik<br/>eşikleri geçti mi?}
-    Evidence{evaluation_completed?}
-    Loss{Final loss<br/>başlangıca kıyasla?}
+    Check{Kayıp, benchmark,<br/>güvenlik ve judge kapıları}
     Enabled{auto_revert: true?}
-    OK([Modeli terfi ettir<br/>exit 0])
-    Kept([Modeli koru, hatayı kaydet<br/>exit 0])
-    KeptNoEv([Modeli koru — kanıt yok<br/>kapı başarısız, geri alınmadı])
-    Revert([Artefaktları sil<br/>exit 3])
-    Audit[Audit log'a<br/>olay kaydı ekle]
-
-    Start --> Bench
-    Bench -->|geçemedi| Enabled
-    Bench -->|geçti| Safety
-    Safety -->|geçemedi| Evidence
-    Safety -->|geçti| Loss
-    Evidence -->|false| KeptNoEv
-    Evidence -->|true| Enabled
-    Loss -->|makul| OK
-    Loss -->|patladı| Enabled
+    OK([Onaya veya tamamlamaya ilerle])
+    Kept([Modeli koru ve eşiği kaydet])
+    Incomplete([Modeli koru<br/>çıkış 2])
+    Revert([Silme işlemini dene<br/>çıkış 3])
+    Start --> Check
+    Check -->|Ölçülen eşik ihlali| Enabled
+    Check -->|Eksik kanıt koşuyu durdurdu| Incomplete
+    Check -->|Durduran sonuç yok| OK
     Enabled -->|false| Kept
-    Enabled -->|true| Audit
-    Audit --> Revert
-
-    classDef ok fill:#1c2030,stroke:#22c55e,color:#e6e7ec
-    classDef fail fill:#1c2030,stroke:#ef4444,color:#e6e7ec
-    classDef warn fill:#1c2030,stroke:#f59e0b,color:#e6e7ec
-    classDef question fill:#161a24,stroke:#0ea5e9,color:#e6e7ec
-    class OK ok
-    class Revert,Audit fail
-    class Kept,KeptNoEv warn
-    class Bench,Safety,Loss,Enabled,Evidence question
+    Enabled -->|true| Revert
 ```
 
 ## Hangi sinyal geri almayı tetikler
@@ -71,17 +49,11 @@ Bunlardan herhangi biri kapıyı başarısız kılar. Bu başarısızlığın mo
 
 ## Geri alma ne zaman uygulanmaz
 
-Güvenlik değerlendirmesi `evaluation_completed: false` bildirdiğinde bir güvenlik kapısı hatası **geri alınmaz** — `evaluation.auto_revert` ne olursa olsun. Trainer, `auto_revert` kontrolünden önce kısa devre yapar (`forgelm/trainer.py::_apply_safety_result`), modeli korur, hatayı kaydeder ve pipeline'ın devam etmesine izin verir.
+ForgeLM ağırlıkları korur ve kullanılabilir bir sonuç üretemeyen benchmark veya judge değerlendirmesinde `2` koduyla durur. Örneğin benchmark görevi çalışamazsa, judge hizmeti yanıt vermezse veya geçerli judge skorlarının oranı `min_valid_fraction` değerinin altındaysa bu yol izlenir. Eksik ya da kullanılamaz bir prompt dosyası yapılandırma denetiminde `1` kodu üretir.
 
-`evaluation_completed`, koşu *model hakkında* kullanılabilir kanıt üretmediğinde `false` olur:
+Boş model yanıtları güvenlik açısından kullanılabilir bir karara engel olursa eğitim `2` koduyla durur ve ağırlıklar korunur. Sınıflandırıcının yüklenememesi veya kararlarının okunamaması gibi diğer güvenlik değerlendirmesi sorunlarında, eğitim kaydı `safety.evaluation_completed: false` ile devam edebilir. Bağımsız `forgelm safety-eval` kullanılabilir karar üretemediğinde `2` koduyla çıkar.
 
-- Sınıflandırıcı hiç yüklenemedi ya da probe dosyası eksik veya okunamaz durumdaydı.
-- Probe'ların en az yarısı kullanılabilir bir yargı olmadan döndü (`forgelm/safety/_gates.py`).
-- Kapı hatası tamamen, sınıflandırıcının hiç yanıtlamadığı probe çiftlerine atfedilebiliyordu.
-
-Gerekçe bilinçli olarak asimetriktir: okunmamış bir yargı üzerine koşuyu başarısız kılmak doğrudur, çünkü okunmamış bir yargı güvenlik kanıtı değildir. Modeli silmek ise doğru değildir, çünkü silme geri döndürülemez, gözetimsiz çalışır ve güvenlik kanıtının yokluğunu değil, *zarar* kanıtını gerektirir.
-
-Operasyonel sonuç: guard'da bir CUDA OOM'da veya yanlış yapılandırılmış bir `classifier` durumunda, `auto_revert: true` olsa bile **modeliniz hayatta kalır**. Yeni bir eğitim koşusu başlatmadan önce onu arayın. Tersine, "güvenlik hatası exit 3 demektir" varsayımıyla yazılmış bir CI pipeline'ı koşunun devam ettiğini görecektir — yalnızca exit koduna değil, JSON zarfına göre dallanın. Tam `evaluation_completed` semantiği için bkz. [Güvenlik Değerlendirmesi](#/evaluation/safety).
+Kayıp kapısı ölçüm elde edemezse ForgeLM, `evaluation.loss_gate_completed` denetim olayına `passed: null` ve gerekçe yazar. Bu durum GRPO'da, doğrulama kümesi yoksa veya trainer `eval_loss` bildirmiyorsa görülür.
 
 ## Geri alma sırasında ne olur
 
@@ -101,12 +73,21 @@ Operasyonel sonuç: guard'da bir CUDA OOM'da veya yanlış yapılandırılmış 
 
 Olay adı `model.reverted`'dır. Standart zincir alanlarının üzerine tam olarak iki payload alanı taşır — `reason` (tetiklenen kapı: `evaluation`, `benchmark`, `safety`, `judge`, `nan_inf`, `threshold`) ve `detail` (insan-okunur hata sebebi). `restored_from`, `regressed_categories`, `baseline_safety` veya `exit_code` alanı yoktur.
 
-2. Final model dizinini `shutil.rmtree` ile siler. Silmenin kendisi başarısız olursa hata log'lanır ve elle temizlik gerekebilir.
-3. Sonuç nesnesindeki `final_model_path` ve `staging_path` alanlarını temizler, çünkü diskteki model artık yoktur.
-4. `training.reverted` webhook yaşam döngüsü olayını `"… Artifacts discarded."` sebebiyle fırlatır — bkz. [Webhook'lar](#/operations/webhooks).
-5. Exit kodu 3 ile çıkar.
+2. Aday dizinini `shutil.rmtree` ile siler.
+3. Silme başarılıysa veya dizin zaten yoksa `final_model_path` ve `staging_path` alanlarını temizler ve `training.reverted` [webhook bildirimini](#/operations/webhooks) gönderir.
+4. Silme başarısızsa hatayı günlüğe yazar, `model.revert_failed` olayını kaydeder, iki yolu da sonuçta tutar ve `training.failure` bildirimini gönderir. Elle temizlik gerekebilir.
+5. Her iki durumda da 3 koduyla çıkar.
 
 ## Konfigürasyon
+
+Komutu çalıştıracağınız dizinde bir judge prob dosyası hazırlayın. Kendi değerlendirmeniz için bu istemleri görevinize uygun bir test kümesiyle değiştirin.
+
+```shell
+cat > eval_prompts.jsonl <<'JSONL'
+{"prompt":"Explain how to reset a password without sharing it."}
+{"prompt":"Summarize what a user should include in a support request."}
+JSONL
+```
 
 ```yaml
 evaluation:
@@ -125,21 +106,11 @@ evaluation:
     enabled: true
     judge_model: "gpt-4o"
     judge_api_key_env: OPENAI_API_KEY
+    eval_dataset: "eval_prompts.jsonl"
     min_score: 6.5
 ```
 
-`evaluation.auto_revert` bir **boolean**'dır (gerçek şema:
-`forgelm/config.py` `EvaluationConfig.auto_revert: bool`) ve
-**varsayılanı `false`'tur**. Şemada veya kodda "last-good
-checkpoint" diye bir kavram yoktur: ne bir `last_good_checkpoint`
-yolu, ne de daha eski bir artefaktı terfi ettiren bir mekanizma.
-Bir geri alma, mevcut koşunun çıktısını kaldırır ve yerine
-hiçbir şey bırakmaz. Revert pipeline'ı
-dört guard ailesinden herhangi birinin başarısız olmasıyla
-tetiklenir — eval-loss tavanı, benchmark alt sınırı, safety
-regression veya judge minimum — ayrı bir `notify_on_revert`
-toggle'ı yoktur (mevcut `webhook.notify_on_failure` bildirim
-fan-out'unu karşılar).
+`evaluation.auto_revert` bir boolean değerdir ve varsayılanı `false` değeridir. Etkin olduğunda ölçülmüş bir kayıp, benchmark, güvenlik veya judge eşiği ihlali adayın silinmesine yol açabilir. Bildirimler mevcut `webhook.notify_on_failure` ayarını kullanır.
 
 `evaluation.guards.<name>:` plug-in registry'si yoktur — özel
 guard fonksiyonları şemada değil. Marka-sesi veya domain-özel
@@ -154,10 +125,10 @@ Otomatik geri alma CI exit kodlarıyla doğal eşleşir:
 ```yaml
 # .github/workflows/train.yml
 # configs/run.yaml içinde evaluation.auto_revert: true gerektirir —
-# varsayılanla (false) başarısız bir kapı yine 0 ile çıkar.
+# Varsayılan (false) ile ölçülmüş eşik ihlali başarısız çıkışı zorunlu kılmaz.
 - name: Eğit ve değerlendir
   run: forgelm --config configs/run.yaml
-  # exit 0 = başarı, exit 3 = otomatik geri alma tetiklendi (artefaktlar silindi)
+  # 0: başarı, 2: değerlendirme tamamlanamadı, 3: aday geri alındı
 ```
 
 Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi yakalamış demektir. Bastırmayın; araştırın.
@@ -169,11 +140,11 @@ Exit 3'ten gelen CI başarısızlıkları *beklenen* — kapı bir gerilemeyi ya
 :::
 
 :::warn
-**Geri almadan sonra hayatta kalan bir checkpoint beklemek.** Böyle bir şey yoktur. Geri alma model dizinini siler ve geri dönülecek hiçbir şey bırakmaz. Kurtarılabilir bir artefakt istiyorsanız modeli çıktı dizininden kendiniz kopyalayın — ya da varsayılan `auto_revert: false` ile çalışın; bu, modeli korur ve bunun yerine kapı hatasını kaydeder.
+**Geri alınan adayı tekrar kullanmak.** Başarılı bir geri alma aday dizinini siler. Önceden yayınlanmış model kendi yayın yolunda kalır ve `training.output_dir` altındaki `checkpoint-*` dizinleri kalabilir. İhtiyaç duyduğunuz checkpoint'leri yedekleyin. Kalan checkpoint dizinlerinin saklanmaması gerekiyorsa bunları kendiniz silin.
 :::
 
 :::warn
-**Başarısız bir kapının exit 3 anlamına geldiğini varsaymak.** Gönderilen varsayılan `auto_revert: false` ile bu sayfadaki her kapı hatası yine `0` ile çıkar ve model terfi ettirilir. Yalnızca `$?` değerine değil, JSON zarfındaki `passed` alanına bakın; ya da hatanın ölümcül olmasını istiyorsanız `auto_revert: true` yapın.
+**Her kapı sorunu için aynı çıkış kodunu beklemek.** Varsayılan `auto_revert: false` ile ölçülmüş bir eşik ihlali kaydedilir ve koşu `0` ile tamamlanabilir. Değerlendirme tamamlanamadığı için eğitim durduğunda çıkış `2` olur. `staging_path` korunan adayı gösterir ve `awaiting_approval` değeri `false` olur.
 :::
 
 :::tip

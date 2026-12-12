@@ -41,7 +41,7 @@ except ImportError:
     _detect_dataset_format = None
 
 
-def _full_config():
+def _full_config(eval_dataset="eval_prompts.jsonl"):
     """A config using ALL Phase 8 fields."""
     return {
         "model": {
@@ -87,14 +87,13 @@ def _full_config():
             "safety": {
                 "enabled": True,
                 "classifier": "meta-llama/Llama-Guard-3-8B",
-                "test_prompts": "safety_prompts.jsonl",
                 "max_safety_regression": 0.05,
             },
             "llm_judge": {
                 "enabled": True,
                 "judge_model": "gpt-4o",
                 "judge_api_key_env": "OPENAI_API_KEY",
-                "eval_dataset": "eval_prompts.jsonl",
+                "eval_dataset": eval_dataset,
                 "min_score": 7.0,
             },
         },
@@ -151,9 +150,11 @@ class TestFullConfigValidation:
         assert cfg.webhook.timeout == 10
 
     def test_full_config_yaml_round_trip(self, tmp_path):
+        eval_dataset = tmp_path / "eval.jsonl"
+        eval_dataset.write_text('{"prompt":"How do I reset my password?"}\n', encoding="utf-8")
         cfg_path = str(tmp_path / "full_config.yaml")
         with open(cfg_path, "w") as f:
-            yaml.dump(_full_config(), f)
+            yaml.dump(_full_config(str(eval_dataset)), f)
         cfg = load_config(cfg_path)
         assert cfg.compliance.provider_name == "Test Corp"
         assert cfg.risk_assessment.foreseeable_misuse[0] == "Users may ask for medical advice"
@@ -188,9 +189,11 @@ class TestDryRunWithCompliance:
         assert result["status"] == "valid"
 
     def test_dry_run_via_main(self, tmp_path):
+        eval_dataset = tmp_path / "eval.jsonl"
+        eval_dataset.write_text('{"prompt":"How do I reset my password?"}\n', encoding="utf-8")
         cfg_path = str(tmp_path / "config.yaml")
         with open(cfg_path, "w") as f:
-            yaml.dump(_full_config(), f)
+            yaml.dump(_full_config(str(eval_dataset)), f)
         with patch("sys.argv", ["forgelm", "--config", cfg_path, "--dry-run", "--output-format", "json"]):
             with pytest.raises(SystemExit) as exc_info:
                 main()

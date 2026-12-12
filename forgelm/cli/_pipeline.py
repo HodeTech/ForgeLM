@@ -62,6 +62,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import ValidationError
 
+from .._eval_inputs import _validate_evaluation_inputs, _validate_pipeline_evaluation_inputs
 from .._strict_json import dumps_strict
 from ..config import ConfigError, ForgeConfig, PipelineConfig, PipelineStage, merge_pipeline_stage_config
 from ._exit_codes import (
@@ -585,37 +586,31 @@ class PipelineOrchestrator:
         *,
         stage_filter: str,
         input_model_override: Optional[str],
-    ) -> Tuple[Optional[str], Optional[int]]:
+        state: PipelineState,
+    ) -> Optional[str]:
         """Validate ``--stage <name>`` + seed the auto-chain on a non-first stage.
 
-        Returns ``(prev_output_for_filter, None)`` on success or
-        ``(None, EXIT_CONFIG_ERROR)`` when the stage name is unknown or
-        the previous stage's output directory is missing (and no
-        ``--input-model`` override was supplied to bypass the chain).
-        Extracted from :meth:`run` for Sonar python:S3776 cognitive-
-        complexity hygiene.
+        Raises ConfigError when the requested stage or its auto-chain input is invalid.
         """
         if not any(s.name == stage_filter for s in self.pipeline.stages):
-            logger.error(
-                "Cannot --stage %r: stage name not found in pipeline (valid names: %s).",
-                stage_filter,
-                ", ".join(s.name for s in self.pipeline.stages),
+            names = ", ".join(s.name for s in self.pipeline.stages)
+            raise ConfigError(
+                f"Cannot --stage {stage_filter!r}: stage name not found in pipeline (valid names: {names})."
             )
-            return None, EXIT_CONFIG_ERROR
 
         if input_model_override is not None:
-            return None, None
+            return None
 
         filter_idx = next(i for i, s in enumerate(self.pipeline.stages) if s.name == stage_filter)
         if filter_idx == 0:
-            return None, None
+            return None
 
         # A stage that declares its own ``model:`` block ignores the auto-chain
         # seed entirely (merge priority: stage-explicit model wins; the chain
         # applies only when ``stage.model is None``). Demanding the predecessor's
         # output on disk is a spurious refusal for such a stage (F-P2-FAB-11).
         if self.pipeline.stages[filter_idx].model is not None:
-            return None, None
+            return None
 
         prev_stage = self.pipeline.stages[filter_idx - 1]
         # Guard the merge like the in-loop _merge_and_validate_stage does: a
@@ -624,23 +619,22 @@ class PipelineOrchestrator:
         try:
             prev_merged = merge_pipeline_stage_config(self.root_cfg, prev_stage, prev_output_model=None)
         except (ConfigError, ValidationError) as exc:
-            logger.error(
-                "Cannot --stage %r: the preceding stage %r failed config validation: %s",
-                stage_filter,
-                prev_stage.name,
-                exc,
+            raise ConfigError(
+                f"Cannot --stage {stage_filter!r}: the preceding stage {prev_stage.name!r} failed config validation: {exc}"
+            ) from exc
+        candidate = os.path.join(prev_merged.training.output_dir, prev_merged.training.final_model_dir)
+        prior = state.stages[filter_idx - 1]
+        if (
+            prior.status != "completed"
+            or not prior.output_model
+            or os.path.realpath(prior.output_model) != os.path.realpath(candidate)
+            or not os.path.isdir(candidate)
+        ):
+            raise ConfigError(
+                f"Stage {stage_filter!r} requires a completed previous stage and its published model at {candidate}; "
+                "pass --input-model <path> to override or run the full pipeline first."
             )
-            return None, EXIT_CONFIG_ERROR
-        candidate = os.path.join(prev_merged.training.output_dir, "final_model")
-        if not os.path.isdir(candidate):
-            logger.error(
-                "Stage %r requires the previous stage's output at %s; "
-                "pass --input-model <path> to override or run the full pipeline first.",
-                stage_filter,
-                candidate,
-            )
-            return None, EXIT_CONFIG_ERROR
-        return candidate, None
+        return candidate
 
     def _handle_stage_outcome(
         self,
@@ -967,7 +961,7 @@ class PipelineOrchestrator:
                 break
         return worst_exit
 
-    def _scan_output_dirs(self) -> List[_StageDirScanEntry]:
+    def _scan_output_dirs(self, *, preflight_evaluation: bool = False) -> List[_StageDirScanEntry]:
         """Walk every stage, merging its config and tracking output_dir realpaths.
 
         Single source of truth for the ``training.output_dir`` collision
@@ -976,11 +970,9 @@ class PipelineOrchestrator:
         walk independently — same merge call, same ``seen_dirs`` map,
         same ``os.path.realpath`` comparison — and had drifted into two
         copies differing only in message formatting and merge-failure
-        handling (Phase 14 post-release review, finding 3). This method
-        is policy-free: it returns one :class:`_StageDirScanEntry` per
-        stage in stage order and leaves both message formatting and
-        merge-failure handling (skip-with-INFO vs. collect-as-error) to
-        the caller.
+        handling (Phase 14 post-release review, finding 3). Dry-run also
+        preflights prompt files. The caller formats and handles the stage
+        errors returned by this scan.
         """
         prev_output: Optional[str] = None
         seen_dirs: Dict[str, str] = {}  # abs output_dir -> first stage that claimed it
@@ -992,6 +984,8 @@ class PipelineOrchestrator:
                     stage,
                     prev_output_model=prev_output,
                 )
+                if preflight_evaluation:
+                    _validate_evaluation_inputs(merged.evaluation)
             except Exception as exc:  # noqa: BLE001 — best-effort: this scan crosses Pydantic validation+runtime surfaces; callers either collect the failure as a report-everything validation error (dry_run) or skip it because it re-surfaces with full diagnostics on the per-stage run path (run()'s pre-flight) — either way this method just carries the exception, it does not decide.
                 entries.append(_StageDirScanEntry(stage_name=stage.name, merge_error=exc))
                 continue
@@ -1007,7 +1001,7 @@ class PipelineOrchestrator:
             entries.append(
                 _StageDirScanEntry(stage_name=stage.name, abs_output_dir=abs_out, collides_with=collides_with)
             )
-            prev_output = os.path.join(merged.training.output_dir, "final_model")
+            prev_output = os.path.join(merged.training.output_dir, merged.training.final_model_dir)
         return entries
 
     def _check_output_dir_collisions(self) -> Optional[str]:
@@ -1103,29 +1097,35 @@ class PipelineOrchestrator:
         # 2a. ``--stage`` validation + auto-chain seeding.
         prev_output_for_filter: Optional[str] = None
         if stage_filter is not None:
-            seed, filter_err = self._resolve_stage_filter_setup(
-                stage_filter=stage_filter, input_model_override=input_model_override
-            )
-            if filter_err is not None:
-                return filter_err
+            try:
+                seed = self._resolve_stage_filter_setup(
+                    stage_filter=stage_filter, input_model_override=input_model_override, state=state
+                )
+            except ConfigError as exc:
+                logger.error("%s", exc)
+                if self.output_format == "json":
+                    print(dumps_strict({"success": False, "error": str(exc)}))
+                return EXIT_CONFIG_ERROR
             prev_output_for_filter = seed
-            # Phase 14 review final-round F-B-2: surface the disk-seed
-            # path on the *predecessor* stage's manifest entry as well.
-            # When ``--stage X`` re-runs only the named stage, its
-            # predecessor is recorded as ``skipped_by_filter`` with no
-            # ``output_model``.  The filtered stage records
-            # ``input_source: "chain"`` (we auto-chained from the seed),
-            # so the strict chain verifier (F-B-3) compares stage X's
-            # ``input_model`` against ``stages[X-1].output_model`` and
-            # flags a ``chain_integrity_violation`` even though the
-            # chain is intact on disk.  We seed the predecessor's
-            # ``output_model`` here so the manifest faithfully
-            # represents "stage X-1 produced this path (in a prior
-            # run); stage X chained from it now".
+            # Use the same spelling in both manifest entries so chain verification
+            # accepts equivalent paths from an earlier run's state.
             if seed is not None:
                 filter_idx = next(i for i, s in enumerate(self.pipeline.stages) if s.name == stage_filter)
                 if filter_idx > 0:
                     state.stages[filter_idx - 1].output_model = seed
+
+        try:
+            _validate_pipeline_evaluation_inputs(
+                self.pipeline,
+                self.root_cfg.evaluation,
+                stage_filter=stage_filter,
+                completed_stages=stages_to_skip_completed,
+            )
+        except ConfigError as exc:
+            logger.error("Pipeline evaluation inputs are invalid: %s", exc)
+            if self.output_format == "json":
+                print(dumps_strict({"success": False, "error": str(exc)}))
+            return EXIT_CONFIG_ERROR
 
         # 3. Emit pipeline.started + webhook (fresh runs only).
         if resume_from is None:
@@ -1179,7 +1179,7 @@ class PipelineOrchestrator:
         # (F-P2-FAB-34) so ``./out`` and ``out/`` collide as one AND a
         # symlinked alias is caught; hardlink aliasing remains out of scope.
         errors: List[str] = []
-        for entry in self._scan_output_dirs():
+        for entry in self._scan_output_dirs(preflight_evaluation=True):
             if entry.merge_error is not None:
                 errors.append(f"Stage {entry.stage_name!r}: merge failed: {entry.merge_error}")
                 continue
@@ -1195,12 +1195,16 @@ class PipelineOrchestrator:
             logger.error("Pipeline dry-run found %d stage error(s):", len(errors))
             for e in errors:
                 logger.error("  %s", e)
+            if self.output_format == "json":
+                print(dumps_strict({"success": False, "error": "Pipeline validation failed.", "errors": errors}))
             return EXIT_CONFIG_ERROR
 
         logger.info(
             "Pipeline dry-run OK: %d stage(s) validated; no GPU was allocated.",
             len(self.pipeline.stages),
         )
+        if self.output_format == "json":
+            print(dumps_strict({"success": True, "validated_stages": len(self.pipeline.stages)}))
         return EXIT_SUCCESS
 
     # -- internals ------------------------------------------------------------
@@ -1507,6 +1511,7 @@ class PipelineOrchestrator:
                 prev_output_model=prev_output,
                 input_model_override=input_model_override,
             )
+            _validate_evaluation_inputs(stage_cfg.evaluation)
         except Exception as exc:  # noqa: BLE001 — best-effort: Pydantic merge crosses validation+runtime error surfaces; the failure is captured on stage_state.error and routed to EXIT_CONFIG_ERROR by the caller (F-P2-FAB-35).
             stage_state.error = f"Config merge failed: {exc}"
             logger.exception("Stage %r config merge failed.", stage.name)
@@ -1650,6 +1655,9 @@ class PipelineOrchestrator:
         # cannot be misreported as awaiting approval.
         if not result.success:
             stage_state.error = result.error or "Stage gate failed."
+            if getattr(result, "evaluation_incomplete", False) is True:
+                stage_state.output_model = result.final_model_path
+                return EXIT_TRAINING_ERROR
             return EXIT_EVAL_FAILURE
 
         # Human-approval gate: the stage genuinely awaits human sign-off
@@ -1661,7 +1669,9 @@ class PipelineOrchestrator:
             return EXIT_AWAITING_APPROVAL
 
         # Normal success path.
-        stage_state.output_model = result.final_model_path or os.path.join(stage_cfg.training.output_dir, "final_model")
+        stage_state.output_model = result.final_model_path or os.path.join(
+            stage_cfg.training.output_dir, stage_cfg.training.final_model_dir
+        )
         return EXIT_SUCCESS
 
     # -- summary --------------------------------------------------------------

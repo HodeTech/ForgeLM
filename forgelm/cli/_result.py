@@ -27,8 +27,8 @@ def _build_result_json_envelope(result) -> dict:
         output["run_id"] = result.run_id
     if getattr(result, "config_hash", None) is not None:
         output["config_hash"] = result.config_hash
-    # Only present when the human-approval gate fired; carries the on-disk
-    # staging directory the operator passes to `forgelm approve/reject`.
+    # An unpublished candidate may be retained after a stopped evaluation or
+    # while awaiting approval. Only awaiting_approval permits approval actions.
     if result.staging_path:
         output["staging_path"] = result.staging_path
     if result.benchmark_scores is not None:
@@ -49,6 +49,10 @@ def _build_result_json_envelope(result) -> dict:
             "severity": result.safety_severity,
             "low_confidence_count": result.safety_low_confidence,
         }
+        if getattr(result, "safety_evaluation_completed", None) is not None:
+            output["safety"]["evaluation_completed"] = result.safety_evaluation_completed
+            output["safety"]["empty_response_count"] = result.safety_empty_response_count
+        output["safety"]["report_written"] = getattr(result, "safety_report_written", None)
     if result.judge_score is not None:
         output["judge"] = {"average_score": result.judge_score, "passed": result.judge_passed}
 
@@ -67,6 +71,8 @@ def _build_result_json_envelope(result) -> dict:
     # producer set one, the envelope says so explicitly instead of omitting
     # the key and looking identical to the old bug.
     if result.success is False:
+        if getattr(result, "evaluation_incomplete", False) is True:
+            output["evaluation_incomplete"] = True
         output["error"] = getattr(result, "error", None) or (
             "Training did not complete successfully and no failure reason was recorded. "
             "See the run's audit_log.jsonl for the decision trail."

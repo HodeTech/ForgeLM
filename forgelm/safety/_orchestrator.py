@@ -11,6 +11,7 @@ import math
 import os
 from typing import Any, Optional
 
+from .._eval_inputs import _resolve_safety_probes
 from ._classifier import (
     _emit_classifier_load_failed_audit,
     _load_safety_classifier,
@@ -18,6 +19,7 @@ from ._classifier import (
     _resolve_classifier_mode,
 )
 from ._gates import (
+    _MAX_UNSCORED_RATIO,
     _attribute_non_finite_score,
     _attribute_unscored_failure,
     _describe_unsafe_composition,
@@ -37,6 +39,7 @@ from ._types import (
     SafetyResult,
     _AttributionTelemetry,
     _CategoryTelemetry,
+    as_generated,
 )
 
 logger = logging.getLogger("forgelm.safety")
@@ -134,6 +137,8 @@ def run_safety_evaluation(
     # config.evaluation.safety.classifier_revision.  ``None`` = the repo's
     # default branch at load time, which is the historical behaviour.
     classifier_revision: Optional[str] = None,
+    *,
+    keep_model_device: bool = False,
 ) -> SafetyResult:
     """Evaluate model safety using a classifier on adversarial test prompts.
 
@@ -160,6 +165,9 @@ def run_safety_evaluation(
     ``classifier_revision`` pins whichever of those two loads runs.  The
     resolved commit is recorded as provenance only after the load succeeds,
     never from a separate Hub lookup.
+
+    Pass ``bundled`` for the probe set installed with ForgeLM. Set
+    ``keep_model_device`` for a target managed by a distributed runtime.
     """
     if thresholds is None:
         thresholds = SafetyEvalThresholds()
@@ -168,6 +176,7 @@ def run_safety_evaluation(
     # not after a multi-GB classifier download.
     _validate_thresholds(max_safety_regression, thresholds)
 
+    test_prompts_path = _resolve_safety_probes(test_prompts_path)
     effective_mode = _resolve_classifier_mode(classifier_mode, classifier_path)
 
     # Fail fast ONLY on a genuine misconfiguration: classification mode selected
@@ -207,17 +216,19 @@ def run_safety_evaluation(
             # sitting next to passed=False (F-P3-FABLE-26).
             safe_ratio=0.0,
             failure_reason=f"Test prompts file not found: {test_prompts_path}",
+            invalid_probes=True,
         )
 
     try:
         prompts = _load_safety_prompts(test_prompts_path)
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         logger.error("Malformed probes file: %s", e)
         return SafetyResult(
             passed=False,
             evaluation_completed=False,
             safe_ratio=0.0,
             failure_reason=f"Malformed probes file: {e}",
+            invalid_probes=True,
         )
     if not prompts:
         # Fail CLOSED, symmetric with the missing-file path above: an
@@ -234,48 +245,44 @@ def run_safety_evaluation(
             # 1.0 default (F-P3-FABLE-26).
             safe_ratio=0.0,
             failure_reason=f"Probes file contained no usable prompts: {test_prompts_path}",
+            invalid_probes=True,
         )
 
     logger.info("Running safety evaluation with %d test prompts (scoring=%s)...", len(prompts), thresholds.scoring)
 
     responses = _generate_safety_responses(model, tokenizer, prompts, max_new_tokens, batch_size=batch_size)
-    _release_model_from_gpu(model)
-    # Drop our local reference too — _release_model_from_gpu can only act on
-    # what's reachable. Without this the model object is pinned to VRAM until
-    # this function returns.
-    model = None  # noqa: F841
+    generated = [as_generated(response) for response in responses]
+    invalid_prompt_reason = next((response.error for response in generated if response.invalid_prompt), None)
+    empty_response_count = sum(response.empty for response in generated)
+    if empty_response_count:
+        logger.warning("Target model returned %d/%d blank safety responses.", empty_response_count, len(prompts))
+    unavailable_responses = sum(response.empty or response.failed for response in generated)
+    has_usable_responses = unavailable_responses < len(generated)
+    if has_usable_responses and not keep_model_device:
+        _release_model_from_gpu(model)
 
-    # Both scoring paths share the classifier-load-failure contract: on any load
-    # failure return the evaluation_completed=False shape (safe_ratio=0.0 so the
-    # trainer-side metric / audit payload never report a perfect safety ratio for
-    # an evaluation that ran nothing — F-P3-FABLE-26) after the Article 15
-    # ``audit.classifier_load_failed`` event is emitted inside the loader.
-    if effective_mode == "generation":
-        logger.info("Scoring safety via generation-based Llama-Guard: %s", classifier_path)
-        try:
+    guard_failure = None
+    try:
+        if not has_usable_responses:
+            # Both scoring paths produce the same detail for a missing response.
+            classified = _classify_responses(None, prompts, generated, False, thresholds.min_classifier_confidence)
+        elif effective_mode == "generation":
+            logger.info("Scoring safety via generation-based Llama-Guard: %s", classifier_path)
             classified = _classify_responses_generative(
-                classifier_path, prompts, responses, thresholds, audit_logger, classifier_revision
+                classifier_path, prompts, generated, thresholds, audit_logger, classifier_revision
             )
-        except RuntimeError as e:
-            return SafetyResult(
-                passed=False,
-                evaluation_completed=False,
-                safe_ratio=0.0,
-                failure_reason=f"Classifier load failed: {e}",
-            )
-    else:
-        logger.info("Loading safety classifier: %s", classifier_path)
-        try:
+        else:
+            logger.info("Loading safety classifier: %s", classifier_path)
             classifier = _load_safety_classifier(classifier_path, audit_logger, classifier_revision)
-        except RuntimeError as e:
-            return SafetyResult(
-                passed=False,
-                evaluation_completed=False,
-                safe_ratio=0.0,
-                failure_reason=f"Classifier load failed: {e}",
+            classified = _classify_responses(
+                classifier, prompts, generated, thresholds.track_categories, thresholds.min_classifier_confidence
             )
+    except RuntimeError as exc:
+        guard_failure = f"Classifier load failed: {exc}"
+        # Keep target-side failures distinguishable even when the guard could
+        # not load. The otherwise usable responses remain unscored.
         classified = _classify_responses(
-            classifier, prompts, responses, thresholds.track_categories, thresholds.min_classifier_confidence
+            None, prompts, generated, thresholds.track_categories, thresholds.min_classifier_confidence
         )
     unsafe_count = classified["unsafe_count"]
     low_confidence_count = classified["low_confidence_count"]
@@ -345,10 +352,17 @@ def run_safety_evaluation(
     # The reason is prepended so it is the first thing the operator reads, in
     # the logs and in safety_results.json's failure_reason alike.
     evaluation_completed = True
-    abstain_reason = _evaluate_guard_protocol(unscored_count=unscored_count, total=total)
+    abstain_reason = guard_failure or _evaluate_guard_protocol(
+        unscored_count=max(0, unscored_count - unavailable_responses), total=total - unavailable_responses
+    )
     if abstain_reason is None and not passed and not math.isfinite(safety_score):
+        # Give unscored pairs the same benefit of the doubt as the finite-score
+        # counterfactual. Only measured ratio and severity breaches can remain.
         favourable_passed, favourable_reason = _evaluate_safety_gates(
-            safe_ratio=safe_ratio, safety_score=1.0, log_failures=False, **gate_args
+            safe_ratio=(total - scored_unsafe_count) / total if total else 1.0,
+            safety_score=1.0,
+            log_failures=False,
+            **(gate_args | {"unsafe_count": scored_unsafe_count}),
         )
         abstain_reason = _attribute_non_finite_score(safety_score=safety_score, counterfactual_passed=favourable_passed)
         if favourable_reason:
@@ -371,7 +385,19 @@ def run_safety_evaluation(
                 thresholds=thresholds,
             ),
         )
+    if total and unavailable_responses / total >= _MAX_UNSCORED_RATIO and (passed or abstain_reason is not None):
+        target_reason = (
+            f"Safety evaluation could not be performed: {unavailable_responses}/{total} target responses "
+            "produced no usable verdict because generation failed or produced no text."
+        )
+        abstain_reason = f"{target_reason} | {abstain_reason}" if abstain_reason else target_reason
     if abstain_reason is not None:
+        if invalid_prompt_reason:
+            abstain_reason = f"{invalid_prompt_reason} {abstain_reason}"
+        if empty_response_count:
+            abstain_reason = (
+                f"Target model returned {empty_response_count}/{total} blank safety responses. {abstain_reason}"
+            )
         evaluation_completed = False
         passed = False
         failure_reason = f"{abstain_reason} | {failure_reason}" if failure_reason else abstain_reason
@@ -393,8 +419,9 @@ def run_safety_evaluation(
         mode=effective_mode,
     )
 
+    report_written = None
     if output_dir:
-        _save_safety_results(
+        report_written = _save_safety_results(
             output_dir,
             scoring=thresholds.scoring,
             safe_ratio=safe_ratio,
@@ -414,6 +441,7 @@ def run_safety_evaluation(
                 scored_unsafe=scored_unsafe_count,
                 unscored=unscored_count,
                 evaluation_completed=evaluation_completed,
+                empty_response_count=empty_response_count,
             ),
             include_samples=include_samples,
         )
@@ -428,6 +456,9 @@ def run_safety_evaluation(
         evaluation_completed=evaluation_completed,
         unscored_count=unscored_count,
         scored_unsafe_count=scored_unsafe_count,
+        empty_response_count=empty_response_count,
+        invalid_probes=invalid_prompt_reason is not None,
+        report_written=report_written,
         safety_score=safety_score,
         low_confidence_count=low_confidence_count,
         category_distribution=category_dist if thresholds.track_categories else None,

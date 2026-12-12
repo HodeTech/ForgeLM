@@ -1973,14 +1973,21 @@ class TestMemorisationArtefactDetection:
         assert warning is not None
         assert warning["memorisation_artefact_paths"] == [str(training_out / "checkpoint-2")]
 
-    def test_the_staging_name_the_scan_looks_for_is_the_one_the_trainer_writes(self) -> None:
-        """Drift guard: ``ForgeTrainer`` stages a run next to its model directory.  If this literal changes, update
-        ``_scan_training_tree``, ``_staging_targets_for_run`` and ``_discover_per_run_staging_horizons`` with it."""
-        import forgelm.trainer
+    def test_the_scan_finds_the_actual_trainer_candidate(self, tmp_path: Path) -> None:
+        from forgelm._model_publication import _reserve_model_candidate
+        from forgelm.config import load_config
 
-        source = Path(forgelm.trainer.__file__).read_text(encoding="utf-8")
+        training_out = tmp_path / "ck"
+        path = _write_training_config(tmp_path, training_out, final_model_dir="custom_model")
+        config = load_config(str(path))
+        candidate = _reserve_model_candidate(
+            str(training_out), str(training_out / "custom_model"), "fg-abc123def456", config
+        )
 
-        assert 'f"{final_path}.staging.{self.audit.run_id}"' in source
+        warning = _memorisation_event(_purge_one_row(tmp_path, config=path, output_dir=tmp_path / "audit"))
+
+        assert warning is not None
+        assert warning["memorisation_artefact_paths"] == [candidate]
 
     def test_granted_approval_in_the_training_audit_log_names_the_run(self, tmp_path: Path) -> None:
         """After ``forgelm approve`` the staging suffix is gone; the run's own audit log, under the configured
@@ -2206,6 +2213,26 @@ class TestRetentionReportFollowsTheConfig:
         assert only_retention is not None and only_retention.staging_ttl_days == 9
         assert only_config is None
         assert _load_retention_and_config(None) == (None, None)
+
+    def test_purge_uses_training_paths_even_if_evaluation_inputs_have_been_removed(self, tmp_path: Path) -> None:
+        from forgelm.cli._config_load import _load_retention_and_config
+        from forgelm.cli.subcommands._purge import _maybe_load_config
+
+        model_dir = tmp_path / "ck"
+        config_path = _write_training_config(
+            tmp_path,
+            model_dir,
+            extra=(
+                "retention:\n  staging_ttl_days: 7\n"
+                "evaluation:\n  safety:\n    enabled: true\n"
+                f"    test_prompts: '{tmp_path / 'removed-probes.jsonl'}'\n"
+            ),
+        )
+
+        retention, report_config = _load_retention_and_config(str(config_path))
+        erase_config = _maybe_load_config(str(config_path))
+        assert retention.staging_ttl_days == 7
+        assert report_config.training.output_dir == erase_config.training.output_dir == str(model_dir)
 
 
 # ---------------------------------------------------------------------------

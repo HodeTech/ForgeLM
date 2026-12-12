@@ -269,6 +269,8 @@ def generate_model_card(
     benchmark_average: Optional[float] = None,
     safety_score: Optional[float] = None,
     safety_categories: Optional[Dict[str, int]] = None,
+    *,
+    model_location: Optional[str] = None,
 ) -> str:
     """Generate a model card and save it to the final model directory.
 
@@ -310,7 +312,7 @@ def generate_model_card(
     # instructions' _sanitize_md discipline — F-P4-OPUS-30).
     base_model = _neutralize_md_inline(config.model.name_or_path)
     dataset = _neutralize_md_inline(config.data.dataset_name_or_path)
-    model_path = _neutralize_md_inline(final_path)
+    model_path = _neutralize_md_inline(model_location if model_location is not None else final_path)
     model_name = _neutralize_md_inline(config.model.name_or_path.split("/")[-1]) + "_finetune"
 
     card = MODEL_CARD_TEMPLATE.format(

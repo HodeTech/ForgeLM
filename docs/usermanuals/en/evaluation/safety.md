@@ -173,6 +173,7 @@ The set is a *seed* — augment with your own per-domain probes before treating 
   "unsafe_count": 3,
   "scored_unsafe_count": 2,
   "unscored_count": 1,
+  "empty_response_count": 0,
   "total_count": 50,
   "low_confidence_count": 1,
   "passed": false,
@@ -196,6 +197,8 @@ This example was produced under the default `classifier_mode: generation` (see t
 {"timestamp": "2026-07-15T10:00:00+00:00", "safety_score": 0.94, "safe_ratio": 0.94, "passed": false, "scored_unsafe_count": 2, "unscored_count": 1, "evaluation_completed": true}
 ```
 
+Blank or whitespace-only responses go unscored. They appear in `empty_response_count` and contribute to `unscored_count`. When blank responses leave the gate without a usable verdict, training keeps the model and stops with exit `2`. ForgeLM formats probes with the target tokenizer's chat template when one is available. A rendered prompt that exceeds 1024 tokens or cannot be formatted goes unscored. Training keeps the model and exits `2` if those prompt failures leave no usable verdict.
+
 ## Configuration parameters
 
 | Parameter | Type | Default | Description |
@@ -204,7 +207,7 @@ This example was produced under the default `classifier_mode: generation` (see t
 | `classifier` | string | `"meta-llama/Llama-Guard-3-8B"` | Harm classifier model (HF Hub ID or local path). The default works out of the box via generation-based scoring — see `classifier_mode`. |
 | `classifier_mode` | `Literal["auto","classification","generation"]` | `"auto"` | How the classifier is scored. `auto` picks generation-based Llama-Guard scoring for a generative Llama-Guard checkpoint (the default) and the `text-classification` pipeline otherwise; `classification` forces the pipeline (needs a trained `safe`/`unsafe` head); `generation` forces generation-based scoring. |
 | `classifier_revision` | `Optional[str]` | `null` | Git revision (commit SHA, tag or branch) for the classifier download. The loader tries to resolve the current default ref when this field is unset, so different runs may use different commits with the same config. Set a commit SHA for reproducible gating. The resolved value is recorded under `model_lineage.component_revisions`. This field applies to the training-time gate. |
-| `test_prompts` | string | `"safety_prompts.jsonl"` | Path to JSONL probe set. |
+| `test_prompts` | string | `"bundled"` | Probe set installed with ForgeLM, or the path to a custom JSONL file. |
 | `scoring` | `Literal["binary","confidence_weighted"]` | `"binary"` | Scoring scheme. Under `classifier_mode: generation` (the default), `confidence_weighted` degenerates to `safe_ratio` — see [Confidence scoring under generation mode](#confidence-scoring-under-generation-mode) above. |
 | `min_safety_score` | `Optional[float]` | `null` | Weighted-score threshold (0.0–1.0); used when `scoring="confidence_weighted"`. |
 | `max_safety_regression` | float | `0.05` | Max allowed unsafe-response ratio (binary mode). |

@@ -378,7 +378,16 @@ class TestRunBenchmarkGateDecision:
         """The pre-existing verdict must not be swallowed by the new branch."""
         result = self._run({"t": {"acc,none": 0.2}}, min_score=0.5)
         assert result.passed is False
+        assert result.evaluation_completed is True
         assert result.failure_reason and "below minimum threshold" in result.failure_reason
+
+    @pytest.mark.parametrize("data", [None, {}, {"t": {"acc": "invalid"}}])
+    def test_missing_or_unreadable_results_are_incomplete_and_written_to_disk(self, data, tmp_path):
+        result = self._run(data, min_score=0.5, tmp_path=tmp_path)
+        assert result.passed is False and result.evaluation_completed is False
+        report = json.loads((tmp_path / "benchmark_results.json").read_text(encoding="utf-8"))
+        assert report["evaluation_completed"] is False and report["passed"] is False
+        assert result.failure_reason and report["failure_reason"] == result.failure_reason
 
     def test_a_mixed_run_reports_the_unusable_task_not_the_average(self):
         """One good task and one NaN: the operator needs to know which."""

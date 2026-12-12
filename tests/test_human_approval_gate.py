@@ -311,6 +311,37 @@ class TestForgelmApprove:
         _write_required_event(output_dir / "audit_log.jsonl", run_id, str(staging_dir))
         return output_dir
 
+    @pytest.mark.parametrize("command", ["approve", "reject"])
+    def test_lock_acquisition_failure_keeps_staging_and_returns_json(self, tmp_path, monkeypatch, capsys, command):
+        from contextlib import contextmanager
+
+        from forgelm.cli._exit_codes import EXIT_TRAINING_ERROR
+        from forgelm.cli.subcommands import _approve
+
+        run_id = "fg-test123abc456"
+        output_dir = self._seed_run(tmp_path, run_id)
+        audit_path = output_dir / "audit_log.jsonl"
+        original_log = audit_path.read_bytes()
+
+        @contextmanager
+        def unavailable_lock(_output_dir):
+            raise OSError("approval lock is busy")
+            yield
+
+        monkeypatch.setattr(_approve, "_approval_decision_lock", unavailable_lock)
+        handler = _approve._run_approve_cmd if command == "approve" else _approve._run_reject_cmd
+        with pytest.raises(SystemExit) as error:
+            handler(MagicMock(output_dir=str(output_dir), run_id=run_id, comment=None), output_format="json")
+
+        assert error.value.code == EXIT_TRAINING_ERROR
+        assert json.loads(capsys.readouterr().out) == {
+            "success": False,
+            "error": "Could not acquire the approval lock: approval lock is busy",
+        }
+        assert audit_path.read_bytes() == original_log
+        assert (output_dir / "final_model.staging" / "adapter_config.json").is_file()
+        assert not (output_dir / "final_model").exists()
+
     def test_approve_atomically_renames_staging(self, tmp_path: Path, monkeypatch) -> None:
         run_id = "fg-test123abc456"
         output_dir = self._seed_run(tmp_path, run_id)

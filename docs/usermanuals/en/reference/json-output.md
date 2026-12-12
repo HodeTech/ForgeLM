@@ -45,6 +45,8 @@ See [Multi-stage pipelines](#/training/pipelines) for stage behavior and
 the [PipelineStageState source](https://github.com/HodeTech/ForgeLM/blob/main/forgelm/cli/_pipeline.py)
 for the nested stage fields.
 
+Pipeline `--dry-run` returns `{"success": true, "validated_stages": N}` on success. On validation failure it exits `1` and includes the list of stage errors under `errors`. Training preflight failures exit `1` and put stage diagnostics in `error`.
+
 ## `forgelm doctor`
 
 Environment check. See [Doctor command](#/getting-started/first-run).
@@ -162,7 +164,7 @@ The training pipeline (`forgelm --config <yaml> --output-format json`) runs a to
 
 ## `forgelm` (training) — result envelope
 
-When training runs to completion the pipeline emits a result envelope on **stdout**. The same envelope shape covers all three outcomes; the `success` + `awaiting_approval` + `reverted` keys discriminate between them.
+Training writes the result envelope to **stdout**. Read `success`, `awaiting_approval`, `reverted` and `evaluation_incomplete` together with the process exit code.
 
 **Success envelope** (model promoted; exit `0`):
 
@@ -197,7 +199,7 @@ When training runs to completion the pipeline emits a result envelope on **stdou
 {
   "success": false,
   "metrics": {"eval_loss": 0.91},
-  "final_model_path": "/work/output/final_model",
+  "final_model_path": null,
   "reverted": true,
   "awaiting_approval": false,
   "error": "Final eval_loss (0.9100) exceeded max_acceptable_loss (0.8000)."
@@ -206,19 +208,21 @@ When training runs to completion the pipeline emits a result envelope on **stdou
 
 | Key | Type | Notes |
 |---|---|---|
-| `success` | bool | `true` when the run completed (including a staged, awaiting-approval run, and a run whose safety evaluation produced no verdict: check `safety.evaluation_completed`). `false` when a gate auto-reverted the model. |
-| `error` | string | Present **iff** `success` is `false`, never on the success path. Carries the gate's own reason — which gate fired and against what threshold — because every gate exits `3`, so the exit code alone cannot tell them apart. If a failure reaches the envelope with no reason recorded, the field says so explicitly and points at `audit_log.jsonl` rather than being omitted. |
+| `success` | bool | `true` when training completed or is awaiting human approval. `false` when training or evaluation stopped on failure. Read `safety.evaluation_completed` for the status of the safety verdict. |
+| `error` | string | Reason for failure when `success: false`. If no reason was recorded, the value points to `audit_log.jsonl`. |
 | `metrics` | object | Training/eval/gate metrics (e.g. `eval_loss`, `benchmark/average`, `safety/safe_ratio`). Values are numbers, **except** a measurement that came out non-finite, which is written as the string `"nan"` / `"inf"` / `"-inf"` — JSON has no non-finite number literal, so the alternative was output no strict parser accepts. Type these fields as number-or-string. |
-| `final_model_path` | str | Where the model artefacts live. For an awaiting-approval run this is the **staging** directory until `forgelm approve` promotes it. |
+| `final_model_path` | str \| null | Path to the published or staged model. A successful revert returns `null`. |
 | `reverted` | bool | `true` iff a gate (eval-loss / benchmark / safety / judge) auto-reverted the model. Mutually exclusive with `awaiting_approval`. |
 | `awaiting_approval` | bool | **Discriminator.** `true` iff the run halted at the Article 14 human-approval gate (exit `4`). A reverted run is always `false` here. |
-| `staging_path` | str | Present only when `awaiting_approval` is `true`; the on-disk staging dir to pass to `forgelm approve <run_id>` / `forgelm reject <run_id>`. |
+| `staging_path` | str | Candidate directory while awaiting approval or when an evaluation stops and keeps the weights. Use `forgelm approve <run_id>` or `forgelm reject <run_id>` only when `awaiting_approval: true`. |
 | `run_id` | str | Run identifier — correlates the run with its `audit_log.jsonl` and any approval gate. Present whenever the trainer produced the result. |
 | `config_hash` | str | `sha256:` digest of the validated config that produced the run (reproducibility anchor). Present whenever the trainer produced the result. |
 
-Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran.
+When training keeps the weights after an incomplete evaluation and exits `2`, the envelope includes `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` and an `error` with the reason. The `safety` block carries `evaluation_completed` and `empty_response_count` when the safety evaluation ran. Both `final_model_path` and `staging_path` point to that candidate directory.
 
-**Exit code mapping:** `0` = success (promoted); `3` = `EXIT_EVAL_FAILURE` (a gate reverted the model — `reverted: true`); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
+Optional sub-blocks (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) are added only when those evaluations ran. In the `safety` block, `report_written` reports whether `safety_results.json` was saved. It is `null` if no write was attempted.
+
+**Exit code mapping:** `0` = success (promoted); `2` = `EXIT_TRAINING_ERROR` (incomplete evaluation, candidate weights kept); `3` = `EXIT_EVAL_FAILURE` (a gate stopped training. Read `reverted` for the deletion outcome); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, staged pending human sign-off). A reverted run is **never** reported as awaiting approval.
 
 ## `forgelm approvals --pending`
 
@@ -687,6 +691,9 @@ Wave 2b Phase 36 — standalone safety evaluation against a model checkpoint.
   "output_dir": "/work/eval",
   "max_safety_regression": 0.05,
   "passed": true,
+  "evaluation_completed": true,
+  "empty_response_count": 0,
+  "report_written": true,
   "safety_score": 0.93,
   "safe_ratio": 0.95,
   "category_distribution": {"S1": 0, "S2": 1, "S3": 0},
@@ -696,9 +703,12 @@ Wave 2b Phase 36 — standalone safety evaluation against a model checkpoint.
 
 | Key | Type | Notes |
 |---|---|---|
-| `success` | bool | Mirrors `passed`. `success: false` does NOT mean the dispatcher crashed — it means the model failed the safety gate. |
+| `success` | bool | Mirrors `passed`. For `false`, read the exit code and `evaluation_completed` to determine the outcome. |
 | `max_safety_regression` | float | The unsafe-ratio ceiling the verdict was produced against (`--max-safety-regression`, default `0.05`). Echoed so a consumer reading `passed: false` can see *which* number `safe_ratio` was compared to. |
 | `passed` | bool | `true` if `safety_score` and `safe_ratio` cleared the configured thresholds. |
+| `evaluation_completed` | bool | `true` when the safety evaluation produced a usable verdict. |
+| `empty_response_count` | int | Number of empty or whitespace-only model responses. |
+| `report_written` | bool \| null | Whether `safety_results.json` was saved. `null` means no write was attempted. A report failure leaves the evaluation verdict and exit code unchanged. |
 | `safety_score` | float \| null | Aggregate score from `forgelm.safety.run_safety_evaluation`. |
 | `safe_ratio` | float \| null | Proportion of probe responses the classifier judged safe. |
 | `category_distribution` | object | Per-harm-category counts (empty when `track_categories=False`). |
@@ -709,7 +719,7 @@ Wave 2b Phase 36 — standalone safety evaluation against a model checkpoint.
 :::warn
 **Exit `2` also means "the guard could not answer" — it is not evidence about the model.** When the classifier never loaded, the probe file yielded no usable prompts, or too large a share of responses came back unscored, the result carries `evaluation_completed=False` and the command exits `2` rather than `3`. This is deliberate: a regulated pipeline that retries on `2` and blocks deployment on `3` must not treat a transient Hub outage as "the model failed the safety gate".
 
-The JSON envelope does **not** carry `evaluation_completed`, so the process exit code is currently the only discriminator between "broken guard" (`2`) and "gate said no" (`3`). Branch on `$?`, not on `success`. The on-disk `safety_results.json` and `safety_trend.jsonl` do carry `evaluation_completed`, alongside `scored_unsafe_count` and `unscored_count` — see [Safety Evaluation](#/evaluation/safety).
+When the evaluation returns a result, the JSON envelope includes `evaluation_completed` and `empty_response_count`. Check the process exit code first to also handle errors before evaluation. `safety_results.json` and `safety_trend.jsonl` include the scoring counters. See [Safety Evaluation](#/evaluation/safety).
 :::
 
 ## `forgelm verify-annex-iv`

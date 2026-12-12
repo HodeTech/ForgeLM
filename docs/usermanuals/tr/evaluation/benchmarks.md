@@ -18,7 +18,7 @@ evaluation:
     tasks: ["hellaswag", "arc_easy", "truthfulqa", "mmlu"]
     min_score: 0.55                      # tüm görevler arası ortalama doğruluk alt sınırı
     num_fewshot: 0                       # zero-shot eval
-    batch_size: 8
+    batch_size: "8"
     output_dir: "./checkpoints/run/artifacts/"
 ```
 
@@ -31,6 +31,8 @@ Eğitimden sonra ForgeLM listelenen görevleri koşturur, ortalama skoru hesapla
 :::warn
 **Gönderilen varsayılanlarda bir benchmark gerilemesi build'inizi başarısız kılmaz.** `EvaluationConfig.auto_revert` varsayılan olarak `False`'tur; dolayısıyla ortalama skor `min_score`'un altına düştüğünde bile `forgelm --config run.yaml` `0` ile çıkar — ve gerileyen model terfi ettirilir. Bu kapıyı CI'ya bağlıyorsanız `evaluation.auto_revert: true` ayarlayın (yukarıdaki örnekte olduğu gibi) veya `$?` yerine JSON zarfındaki `passed` alanına göre dallanın. "Geri alma"nın rollback değil silme anlamına geldiğini unutmayın — bkz. [Otomatik Geri Alma](#/evaluation/auto-revert).
 :::
+
+Benchmark kullanılabilir bir ölçüm üretemezse koşu `2` koduyla durur ve eğitim sırasında kaydedilen ağırlıklar korunur. `benchmark_results.json` dosyasındaki `evaluation_completed: false` ve `failure_reason` alanları durumu açıklar. `--benchmark-only` de bu durumda `2` ile çıkar.
 
 ## Desteklenen görevler
 
@@ -115,6 +117,8 @@ checkpoints/run/artifacts/
   },
   "average_score": 0.5185,
   "passed": false,
+  "evaluation_completed": true,
+  "failure_reason": "Average benchmark score (0.5185) is below minimum threshold (0.5600).",
   "num_fewshot": 0,
   "limit": null
 }

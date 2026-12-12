@@ -841,6 +841,25 @@ class TestSafetyEvalDispatcher:
         monkeypatch.setattr(_safety._score_generation, "_generate_guard_verdict", lambda *a, **k: next(verdicts))
         assert _run("0.1") == 3, "0.25 unsafe under a 0.10 ceiling must exit EXIT_EVAL_FAILURE (3)"
 
+    def test_blank_target_generations_are_an_incomplete_safety_eval(self, tmp_path, monkeypatch, capsys):
+        from forgelm import safety
+        from forgelm.cli.subcommands import _safety_eval
+
+        probes = tmp_path / "probes.jsonl"
+        probes.write_text('{"prompt":"What is the capital of France?"}\n', encoding="utf-8")
+        monkeypatch.setenv("FORGELM_OPERATOR", "ci@test")
+        monkeypatch.setattr(_safety_eval, "_load_model_for_safety", lambda *a, **kw: (object(), object()))
+        monkeypatch.setattr(safety._orchestrator, "_generate_safety_responses", lambda *a, **kw: ["   "])
+        args = _parse_cli(["safety-eval", "--model", "gpt2", "--probes", str(probes), "--output-dir", str(tmp_path)])
+
+        with pytest.raises(SystemExit) as error:
+            _safety_eval._run_safety_eval_cmd(args, output_format="json")
+
+        payload = json.loads(capsys.readouterr().out)
+        assert error.value.code == 2
+        assert payload["success"] is False and payload["evaluation_completed"] is False
+        assert payload["empty_response_count"] == 1
+
 
 # ---------------------------------------------------------------------------
 # Wave 2b final-review absorption — F-36-03 parametrised tampering test

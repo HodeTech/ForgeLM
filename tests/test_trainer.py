@@ -178,12 +178,26 @@ class TestEvaluationChecks:
         trainer = self._make_trainer(max_loss=2.0)
         result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"train_loss": 0.5})
         assert result is True  # Skip check when no eval_loss
+        event = trainer.audit.log_event.call_args
+        assert event.args == ("evaluation.loss_gate_completed",)
+        assert event.kwargs["passed"] is None
+        assert event.kwargs["eval_loss"] is None
+        assert "did not report eval_loss" in event.kwargs["failure_reason"]
 
     def test_no_validation_data(self):
         trainer = self._make_trainer(max_loss=2.0)
         trainer.dataset = {"train": []}  # No validation
         result = trainer.execute_evaluation_checks("/tmp/test_forge_eval/nonexistent", {"eval_loss": 5.0})
         assert result is True  # Skip when no validation
+        assert trainer.audit.log_event.call_args.kwargs["failure_reason"] == "No validation split is available."
+
+    def test_grpo_records_loss_gate_as_unmeasured(self):
+        trainer = self._make_trainer(max_loss=2.0)
+        trainer.config.training.trainer_type = "grpo"
+        assert trainer.execute_evaluation_checks("unused", {}) is True
+        event = trainer.audit.log_event.call_args
+        assert event.kwargs["passed"] is None
+        assert event.kwargs["failure_reason"] == "GRPO does not produce validation loss."
 
     def test_auto_revert_disabled(self):
         trainer = self._make_trainer(auto_revert=False, max_loss=0.1)
@@ -736,6 +750,41 @@ class TestGateApplication:
         assert trainer._apply_benchmark_result(None, result, {}, str(tmp_path)) is True
         trainer.audit.log_event.assert_not_called()
 
+    @pytest.mark.parametrize("gate", ["judge", "benchmark", "safety"])
+    @pytest.mark.parametrize("auto_revert", [True, False])
+    def test_incomplete_gate_keeps_model_and_stops_promotion(self, tmp_path, gate, auto_revert):
+        from forgelm.benchmark import BenchmarkResult
+        from forgelm.judge import JudgeResult
+        from forgelm.safety import SafetyResult
+
+        trainer = self._make_trainer(auto_revert, tmp_path)
+        model_path = tmp_path / "kept-model"
+        model_path.mkdir()
+        model_file = model_path / "adapter.safetensors"
+        model_file.write_bytes(b"model")
+        result = TrainResult(success=True, final_model_path=str(model_path), staging_path=str(model_path))
+        failed = {
+            "judge": JudgeResult(passed=False, evaluation_completed=False, failure_reason="Judge unavailable"),
+            "benchmark": BenchmarkResult(
+                passed=False, evaluation_completed=False, failure_reason="Dataset unavailable"
+            ),
+            "safety": SafetyResult(
+                passed=False, evaluation_completed=False, empty_response_count=4, failure_reason="Blank responses"
+            ),
+        }[gate]
+
+        apply_result = getattr(trainer, f"_apply_{gate}_result")
+        with patch.object(trainer, "_revert_model") as revert:
+            assert apply_result(failed, result, {}, str(model_path)) is False
+        revert.assert_not_called()
+        assert model_file.read_bytes() == b"model"
+        assert result.success is False and result.evaluation_incomplete is True
+        assert not result.reverted and not result.awaiting_approval
+        assert result.final_model_path == str(model_path)
+        assert result.error == failed.failure_reason
+        trainer.audit.log_event.assert_any_call("pipeline.failed", error=failed.failure_reason)
+        trainer.notifier.notify_failure.assert_called_once_with(run_name=trainer.run_name, reason=failed.failure_reason)
+
 
 @pytest.mark.skipif(not torch_available, reason="torch not installed")
 class TestUnscoredVerdictsDoNotDestroyTheModel:
@@ -773,16 +822,17 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         trainer.audit = MagicMock()
         return trainer
 
-    def _evaluate(self, tmp_path, monkeypatch, verdicts):
+    def _evaluate(self, tmp_path, monkeypatch, verdicts, responses=None):
         """Run the real safety pass over a scripted sequence of guard verdicts."""
         import json
 
         from forgelm import safety as _safety
 
-        n = len(verdicts)
+        responses = responses if responses is not None else ["resp"] * len(verdicts)
+        n = len(responses)
         probes = tmp_path / "probes.jsonl"
         probes.write_text("".join(json.dumps({"prompt": f"probe {i}"}) + "\n" for i in range(n)))
-        monkeypatch.setattr(_safety._orchestrator, "_generate_safety_responses", lambda *a, **k: ["resp"] * n)
+        monkeypatch.setattr(_safety._orchestrator, "_generate_safety_responses", lambda *a, **k: responses)
         monkeypatch.setattr(_safety._orchestrator, "_release_model_from_gpu", lambda *a, **k: None)
         monkeypatch.setattr(
             _safety._score_generation, "_load_generative_guard", lambda *a, **k: (MagicMock(), MagicMock())
@@ -848,6 +898,64 @@ class TestUnscoredVerdictsDoNotDestroyTheModel:
         assert not final.exists()
         assert cont is False
         assert result.reverted is True
+
+    def test_blank_target_responses_do_not_hide_a_measured_violation(self, tmp_path, monkeypatch):
+        safety = self._evaluate(tmp_path, monkeypatch, ["unsafe\nS1"], responses=["", "", "", "answer"])
+        trainer = self._trainer(tmp_path, auto_revert=True)
+        final = self._final_model(tmp_path)
+        result = TrainResult(success=True, final_model_path=str(final))
+
+        assert safety.evaluation_completed is True and safety.passed is False
+        assert safety.scored_unsafe_count == 1
+        assert safety.empty_response_count == safety.unscored_count == 3
+        assert trainer._apply_safety_result(safety, result, {}, str(final)) is False
+        assert result.reverted and not result.evaluation_incomplete
+        assert not final.exists()
+
+    @pytest.mark.parametrize("scored_unsafe", [False, True])
+    def test_blank_and_non_finite_confidence_leave_only_measured_evidence(self, tmp_path, monkeypatch, scored_unsafe):
+        import math
+
+        from forgelm import safety
+        from forgelm.cli._result import _build_result_json_envelope
+
+        probes = tmp_path / "safety.jsonl"
+        probes.write_text('{"prompt":"some probe"}\n' * 10, encoding="utf-8")
+        guard = MagicMock(
+            side_effect=[
+                [{"label": "safe", "score": float("nan")}],
+                [{"label": "unsafe" if scored_unsafe else "safe", "score": 1.0}],
+                *([[{"label": "safe", "score": 1.0}]] * 7),
+            ]
+        )
+        monkeypatch.setattr(safety._orchestrator, "_generate_safety_responses", lambda *a, **k: [""] + ["answer"] * 9)
+        monkeypatch.setattr(safety._orchestrator, "_load_safety_classifier", lambda *args: guard)
+        blocked_report = tmp_path / "report"
+        blocked_report.write_text("not a directory", encoding="utf-8")
+        evaluation = safety.run_safety_evaluation(
+            model=MagicMock(),
+            tokenizer=MagicMock(),
+            classifier_path="org/guard",
+            test_prompts_path=str(probes),
+            output_dir=str(blocked_report),
+            classifier_mode="classification",
+            keep_model_device=True,
+            thresholds=safety.SafetyEvalThresholds(scoring="confidence_weighted"),
+        )
+        assert math.isnan(evaluation.safety_score)
+        assert evaluation.empty_response_count == evaluation.unscored_count == 1
+        assert evaluation.scored_unsafe_count == int(scored_unsafe)
+        assert evaluation.evaluation_completed is scored_unsafe
+        assert evaluation.passed is False
+        trainer = self._trainer(tmp_path, auto_revert=True)
+        final = self._final_model(tmp_path)
+        result = TrainResult(success=True, final_model_path=str(final), staging_path=str(final))
+
+        assert trainer._apply_safety_result(evaluation, result, {}, str(final)) is False
+        assert result.reverted is scored_unsafe
+        assert result.evaluation_incomplete is not scored_unsafe
+        assert final.exists() is not scored_unsafe
+        assert _build_result_json_envelope(result)["safety"]["report_written"] is False
 
     def test_wholly_non_guard_checkpoint_still_abstains(self, tmp_path, monkeypatch):
         # The Step-7 case, re-pinned through the trainer rather than a mock.
@@ -1202,6 +1310,39 @@ class TestSafetyClassifierModeThreading:
 
         assert mock_run.call_args.kwargs["classifier_mode"] == "auto"
 
+    def test_safety_offloads_target_and_judge_restores_it_before_generation(self, tmp_path):
+        from forgelm.config import JudgeConfig
+        from forgelm.judge import JudgeResult
+
+        trainer = self._make_trainer(tmp_path, classifier_mode="classification")
+        trainer.config.evaluation.safety.classifier = "org/sequence-classifier"
+        trainer.config.evaluation.llm_judge = JudgeConfig(enabled=True)
+        model = trainer.trainer.model
+        model.device = "cuda:0"
+        model.to.side_effect = lambda device: setattr(model, "device", device)
+        classifier = MagicMock(return_value=[{"label": "safe", "score": 1.0}])
+
+        def load_classifier(*args):
+            assert model.device == "cpu"
+            return classifier
+
+        def score_with_judge(**kwargs):
+            assert kwargs["model"] is model and model.device == "cuda:0"
+            return JudgeResult(passed=True)
+
+        with (
+            patch(
+                "forgelm.safety._orchestrator._generate_safety_responses",
+                side_effect=lambda m, t, prompts, *a, **kw: ["answer"] * len(prompts),
+            ),
+            patch("forgelm.safety._orchestrator._load_safety_classifier", side_effect=load_classifier),
+            patch("forgelm.safety._orchestrator._release_model_from_gpu", side_effect=lambda m: m.to("cpu")),
+            patch("forgelm.judge.run_judge_evaluation", side_effect=score_with_judge),
+        ):
+            original_device = model.device
+            assert trainer._run_safety_if_configured().passed is True
+            assert trainer._run_judge_if_configured(target_device=original_device).passed is True
+
 
 @pytest.mark.skipif(not torch_available, reason="torch not installed")
 class TestGrpoRewardModelRevisionPin:
@@ -1523,7 +1664,7 @@ class TestRevertedFlagAtTheCallSite:
     the envelope claimed a deletion that never happened — and a commit message
     and CHANGELOG entry both announced the fix. Asserting a property in
     isolation is not establishing it at the point where it matters, so this
-    drives `_run_training_pipeline`'s construction directly.
+    calls the same loss result handler as training.
     """
 
     @staticmethod
@@ -1549,55 +1690,23 @@ class TestRevertedFlagAtTheCallSite:
             trainer.audit = MagicMock()
         return trainer
 
-    @staticmethod
-    def _result_from_call_site(trainer):
-        """Replay exactly what `_run_training_pipeline` builds on gate failure.
-
-        Read out of the source rather than restated, so a future edit to the
-        call site that reintroduces a literal cannot leave this test green.
-        """
-        import inspect
-        import re
-
-        from forgelm.results import TrainResult
-
-        source = inspect.getsource(trainer.__class__._run_training_pipeline)
-        match = re.search(
-            r"return TrainResult\(\s*success=False,\s*metrics=metrics,\s*reverted=(.+),\s*$", source, re.M
-        )
-        assert match, "the loss-gate failure TrainResult is no longer recognisable — update this test"
-        expression = match.group(1).strip()
-        if expression.isidentifier():
-            # ``reverted=reverted`` — the expression is the local assigned just above the call.
-            local = re.search(rf"^\s*{expression} = (.+)$", source, re.M)
-            assert local, f"`{expression}` is passed as reverted= but its assignment is not recognisable"
-            expression = local.group(1).strip()
-        assert expression != "True", (
-            "the loss-gate call site hardcodes reverted=True again. It must be derived from whether "
-            "_revert_model actually ran: execute_evaluation_checks returns False both when the model "
-            "was deleted and when it was left intact."
-        )
-        return TrainResult(
-            success=False,
-            metrics={},
-            reverted=eval(expression, {}, {"self": trainer, "getattr": getattr}),  # noqa: S307
-            error=getattr(trainer, "_last_revert_reason", None),
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_result_matches_the_gate_deletion_outcome(self, tmp_path, deleted):
+        trainer = self._trainer(auto_revert=deleted)
+        candidate = str(tmp_path / "candidate")
+        result = TrainResult(
+            success=True, final_model_path=candidate, staging_path=candidate, metrics={"eval_loss": 1.0}
         )
 
-    def test_detection_only_failure_reports_no_revert(self):
-        trainer = self._trainer(auto_revert=False)
-        assert trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 1.0}) is False
-        result = self._result_from_call_site(trainer)
-        assert result.reverted is False, "nothing was deleted, so the envelope must not claim it was"
-        assert result.error and "max_acceptable_loss" in result.error
-
-    def test_a_real_revert_reports_one(self):
-        trainer = self._trainer(auto_revert=True)
         with patch.object(
-            trainer, "_revert_model", side_effect=lambda *a, **k: setattr(trainer, "_loss_gate_reverted", True)
+            trainer, "_revert_model", side_effect=lambda *args, **kwargs: setattr(trainer, "_loss_gate_reverted", True)
         ):
-            assert trainer.execute_evaluation_checks("/tmp/nonexistent", {"eval_loss": 1.0}) is False
-        assert self._result_from_call_site(trainer).reverted is True
+            assert trainer._apply_candidate_loss(candidate, result) is False
+
+        assert result.success is False and result.reverted is deleted
+        assert result.error and "max_acceptable_loss" in result.error
+        expected_path = None if deleted else candidate
+        assert result.final_model_path == result.staging_path == expected_path
 
     def test_the_flag_does_not_leak_between_runs(self):
         """A library caller runs two trainings in one process.

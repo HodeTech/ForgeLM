@@ -6,6 +6,29 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Safety training uses the installed probe set by default, including outside a source checkout.
+  Enabled safety and judge gates validate their prompt files before loading a model (#88, CR-A01-004).
+- Safety and judge evaluation render user turns with the target model's chat template when available.
+  Rendered turns that cannot fit the evaluation token budget are recorded as unscored. The judge
+  restores the target's device after temporary safety offload. Safety reports blank target responses
+  separately from guard failures, including when the guard cannot load (#119, #121, #126).
+- Judge reports include the evaluation status, failure reason and valid score count in
+  `judge/judge_results.json`. A generation error contributes no judge score. The EN/TR guides and
+  config reference show the complete OpenAI-compatible endpoint URL (#122, #123, #124, #149).
+- A configured loss gate records an unmeasured verdict and its reason when validation loss is missing.
+  GRPO configurations with loss thresholds also warn at load time (#117).
+- The Python result types expose additional evaluation status fields. The library API contract is 1.3.0.
+- Training evaluates a run-specific candidate before publishing it. Incomplete evaluation keeps the new weights
+  at `staging_path` and preserves the previously published weights and integrity manifest. Pipeline preflight
+  errors render structured output in JSON mode (F-PR1079-A1-01, F-PR1079-A1-03).
+- Safety evaluation distinguishes blank model responses from missing guard verdicts, preserves measured
+  threshold breaches and accepts an unsafe ratio exactly at the configured ceiling. Unscored responses combined
+  with non-finite confidence cannot trigger auto-revert on their own. Results and JSON output expose whether
+  `safety_results.json` was written (F-PR1079-A2-02, F-PR1079-A2-03, F-PR1079-A2-04).
+- A rejected filtered pipeline run emits a JSON error in JSON mode. Approval and rejection commands report
+  lock-acquisition errors with exit `2`.
+- Distributed training saves to one shared candidate directory before rank zero can publish it. A failed
+  collective save or adapter merge leaves the previous publication in place.
 - **Post-training loads now honour base-model revisions.** `--merge` resolves
   `model.revision` and uses the same ref for model and tokenizer; if unset, it
   pins the default ref when resolution succeeds. `--benchmark-only` applies
@@ -28,6 +51,7 @@ All notable changes to ForgeLM are documented here.
   dispatch. Benchmark model-load failures preserve the JSON runtime-error
   contract, and Hub adapter export uses a stable source basename for GGUF
   metadata (#505).
+
 - **The CI failure-masking guard explains the bash 5.2 / 5.3 difference for a bare `exit` in an ERR trap.**
   `tools/check_ci_failure_masking.py` used to report that such a trap exits with the status of the command
   before it. That holds on bash 5.2 only: bash 5.3, the shell on `ubuntu-26.04`, which `ubuntu-latest` now
@@ -64,6 +88,15 @@ All notable changes to ForgeLM are documented here.
 - The user manual states that `forgelm purge --row-id` matches the row's `id` / `row_id` field only, never the row's
   text or a line number, and points to `forgelm reverse-pii` for finding every row that mentions the subject
   (#102, DOC-D3B02-005).
+
+### Breaking
+
+- Incomplete benchmark or judge evaluations stop training with exit `2` and keep the weights, even when
+  auto-revert is enabled. Benchmark-only runs also use exit `2` when evidence is unavailable. Missing or
+  unusable configured prompt files are rejected with exit `1` at preflight. Safety training stops with
+  exit `2` if blank target responses or unusable formatted probes prevent a usable verdict (#88, #118, #126).
+- A filtered pipeline stage chains only from a predecessor recorded as completed with its model on disk.
+  Supply `--input-model` or a stage-specific `model` to select another input (F-PR1079-A1-01).
 
 ## [0.11.1] — 2026-10-23
 

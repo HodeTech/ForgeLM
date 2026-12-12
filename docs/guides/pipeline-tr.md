@@ -131,9 +131,8 @@ forgelm --config pipeline.yaml
 forgelm --config pipeline.yaml --dry-run
 
 # Tek bir adlı aşamayı yalıtılmış olarak koştur (audit / yeniden
-# koşturma senaryoları).  İlk olmayan aşamalar önceki aşamanın
-# disk üzerindeki çıktısını veya explicit --input-model override
-# gerektirir.
+# koşturma senaryoları). Otomatik zincirleme için önceki aşama
+# tamamlanmış olarak kayıtlı olmalı ve yayın dizini diskte bulunmalı.
 forgelm --config pipeline.yaml --stage dpo_stage
 
 # Başarısız / kesintiye uğramış bir koşudan adlı aşamadan itibaren
@@ -151,8 +150,8 @@ forgelm --config pipeline.yaml --stage dpo_stage --input-model ./other/checkpoin
 | Senaryo | Davranış |
 |---|---|
 | `--stage <name>` ve `<name>` ilk aşama | Root `model.name_or_path` okunur; normal koşar. |
-| `--stage <name>` ve önceki aşamanın `output_dir/final_model` diskte var | Önceki aşama yeni bitmiş gibi otomatik zincirlenir. |
-| `--stage <name>` ve önceki aşamanın çıktısı eksik | `EXIT_CONFIG_ERROR (1)` ile hard-fail: `Stage <name> requires <prev_stage> output at <path>; pass --input-model <path> to override or run the full pipeline first.`  Root `model.name_or_path`'e sessiz geri dönüş yok. |
+| `--stage <name>` ve önceki aşama tamamlanmış olarak kayıtlı, yayınlanan model diskte var | Önceki aşamanın yapılandırılmış model çıktısını kullanır. |
+| `--stage <name>` ve önceki aşamanın yapılandırılmış model yolunda tamamlanmış sonucu yok | `EXIT_CONFIG_ERROR (1)` ile çıkar. Önceki aşamayı çalıştırın, aşamaya özel bir model tanımlayın veya `--input-model <path>` kullanın. |
 | `--stage <name> --input-model <path>` | Operatör kaçış kapısı: otomatik zincirlemeyi atlar, `<path>`'i kullanır.  Audit log `input_source: cli_override` kaydeder. |
 | `--stage <name>` ve `<name>` config'te yok | Parse zamanında valid aşama adları listesiyle hard-fail. |
 

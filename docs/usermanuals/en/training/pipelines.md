@@ -115,7 +115,7 @@ forgelm verify-annex-iv --pipeline ./pipeline_run
 
 ## What the orchestrator gives you
 
-- **Auto-chaining**: stage N's `model.name_or_path` is automatically set to stage N-1's `training.output_dir/final_model`.
+- **Auto-chaining**: stage N's `model.name_or_path` is automatically set to stage N-1's published model. With a stage filter, the predecessor must be recorded as completed and its published path must exist.
 - **Crash-safe state**: every transition writes `pipeline_state.json` atomically (tmp + rename). `--resume-from` picks up where the chain stopped.
 - **Per-stage gates**: auto-revert (eval regression), human approval, and safety eval compose per stage. A failed gate stops the chain; downstream stages skip with `skipped_due_to_prior_revert`.
 - **Audit events**: 7 new event names cover every transition — `pipeline.started`, `pipeline.stage_started`, `pipeline.stage_completed`, `pipeline.stage_gated`, `pipeline.stage_reverted`, `pipeline.force_resume`, `pipeline.completed`. Every entry carries the same top-level `run_id` so SIEM-style grouping works on a single field.

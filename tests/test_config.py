@@ -39,6 +39,72 @@ from forgelm.config import (
 )
 from tests._helpers.factories import minimal_config
 
+
+class TestEvaluationPromptPreflight:
+    def test_default_safety_probes_work_outside_the_checkout(self, tmp_path, monkeypatch, minimal_config):
+        from forgelm._eval_inputs import _resolve_safety_probes
+        from forgelm.safety._inputs import _load_safety_prompts
+
+        monkeypatch.chdir(tmp_path)
+        path = tmp_path / "run.yaml"
+        path.write_text(yaml.safe_dump(minimal_config(evaluation={"safety": {"enabled": True}})), encoding="utf-8")
+        config = load_config(str(path))
+
+        resolved = Path(_resolve_safety_probes(config.evaluation.safety.test_prompts))
+        assert resolved.name == "default_probes.jsonl"
+        assert _load_safety_prompts(str(resolved))
+
+    @pytest.mark.parametrize("gate,field", [("safety", "test_prompts"), ("llm_judge", "eval_dataset")])
+    @pytest.mark.parametrize("contents, diagnostic", [(None, "could not be read"), ("\n", "no usable prompts")])
+    def test_enabled_gate_validates_prompt_file(self, tmp_path, minimal_config, gate, field, contents, diagnostic):
+        from forgelm.cli._config_load import _load_config_or_exit
+        from forgelm.trainer import ForgeTrainer
+
+        prompts = tmp_path / "probes.jsonl"
+        if contents is not None:
+            prompts.write_text(contents, encoding="utf-8")
+        path = tmp_path / "run.yaml"
+        config = minimal_config(evaluation={gate: {"enabled": True, field: str(prompts)}})
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+        config = load_config(str(path))
+        assert getattr(getattr(config.evaluation, gate), field) == str(prompts)
+        with pytest.raises(SystemExit) as cli_error:
+            _load_config_or_exit(str(path), json_output=True)
+        assert cli_error.value.code == 1
+
+        trainer = ForgeTrainer.__new__(ForgeTrainer)
+        trainer.config = config
+        with pytest.raises(ConfigError, match=diagnostic) as error:
+            trainer.train()
+        assert f"evaluation.{gate}.{field}" in str(error.value)
+
+    def test_programmatic_fit_check_can_load_config_without_local_probes(self, tmp_path, minimal_config):
+        from transformers import GPT2Config
+
+        from forgelm.fit_check import estimate_vram
+
+        model_dir = tmp_path / "model"
+        GPT2Config(n_embd=32, n_layer=2, n_head=2, n_inner=64).save_pretrained(model_dir)
+        path = tmp_path / "run.yaml"
+        config = minimal_config(
+            model={"name_or_path": str(model_dir)},
+            evaluation={"safety": {"enabled": True, "test_prompts": str(tmp_path / "remote.jsonl")}},
+        )
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+        assert estimate_vram(load_config(str(path))).estimated_gb > 0
+
+    def test_grpo_warns_about_loss_threshold_at_config_load(self, tmp_path, caplog, minimal_config):
+        path = tmp_path / "run.yaml"
+        data = minimal_config(training={"trainer_type": "grpo"}, evaluation={"max_acceptable_loss": 1.0})
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+        load_config(str(path))
+
+        assert "GRPO does not produce eval_loss" in caplog.text
+
+
 # --- Helper ---
 
 

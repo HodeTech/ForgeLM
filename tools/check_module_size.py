@@ -263,7 +263,7 @@ class _DeferredSplit:
 # _validate_entries() sees a raise without reading the diff.
 _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
     "forgelm/compliance.py": _DeferredSplit(
-        budget=2514,
+        budget=2516,
         deferred_at_loc=2147,
         reason=(
             "EU AI Act Art. 9-17 + Annex IV builder + hash-chained audit log + "
@@ -271,6 +271,7 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
             "_annex_iv, _provenance, _gdpr."
         ),
         budget_history=(
+            "2026-12-12 (2514 -> 2516, +2): Let deployer instructions identify the published model while the document is rendered and hashed in staging.",
             "2026-10-15 (#93 re-review, 2505 -> 2514, +9): Project validated monitoring URLs with stdlib parsing so evidence preserves ports and IPv6 brackets without importing the HTTP/requests stack; keep log masking unchanged.",
             "2026-10-15 (#93 review, 2493 -> 2505, +12): Persist monitoring default provenance and masked endpoint metadata at the existing writer; an unrelated compliance split would obscure this evidence-contract correction.",
             "2026-10-15 (#93, 2492 -> 2493, +1): label the persisted monitoring plan "
@@ -319,9 +320,12 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/config.py": _DeferredSplit(
-        budget=1903,
+        budget=1915,
         deferred_at_loc=1795,
         budget_history=(
+            "2026-12-12 (1903 -> 1915, +12): Use the packaged safety probe default, document "
+            "the complete API judge URL, and warn about GRPO loss gates. Training preflights "
+            "prompt files outside the schema loader so local planning works without them.",
             "2026-10-15 (#93 re-review, 1887 -> 1903, +16): Reject malformed literal monitoring URLs before evidence export, with static diagnostics and no network access; validation belongs beside the existing endpoint field.",
             "2026-10-15 (#93 review, 1870 -> 1887, +17): Normalize and validate monitoring endpoints beside their schema and emit the exporter warning at load_config, avoiding pipeline revalidation duplicates without mutable state.",
             "2026-10-15 (#93, 1855 -> 1870, +15): describe MonitoringConfig as external-plan "
@@ -367,7 +371,7 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/trainer.py": _DeferredSplit(
-        budget=1519,
+        budget=1624,
         deferred_at_loc=1432,
         reason=(
             "ForgeTrainer god-object: TRL kwarg fold-in + OOM/DeepSpeed runtime + "
@@ -375,6 +379,14 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
             "candidates: _kwargs, _runtime, _finalize, _artifacts (F-PR29-A1-05)."
         ),
         budget_history=(
+            "2026-12-12 (1588 -> 1624, +36): Coordinate collective candidate saving and route "
+            "gate decisions, report writes, and publication through rank zero.",
+            "2026-12-12 (1587 -> 1588, +1): Carry the safety report write status into TrainResult.",
+            "2026-12-12 (1571 -> 1587, +16): Preflight at the training entry point, save and "
+            "evaluate a run-specific candidate, and finalize its metadata before publication.",
+            "2026-12-12 (1519 -> 1571, +52): Record unavailable validation loss and stop "
+            "incomplete benchmark, judge and safety input evaluations before approval or success. "
+            "Restore the target's device for the judge after temporary safety offload.",
             "2026-10-09 (Phase 16 S1-S3 review, 1493 -> 1519, +26): the auto-revert path "
             "stopped claiming a deletion it had not made. `_revert_model` returned None and "
             "set `_loss_gate_reverted` before the `rmtree`, whose `OSError` was only logged — "
@@ -439,8 +451,14 @@ _DEFERRED_SPLITS: dict[str, _DeferredSplit] = {
         ),
     ),
     "forgelm/cli/_pipeline.py": _DeferredSplit(
-        budget=1332,
+        budget=1362,
         deferred_at_loc=1332,
+        budget_history=(
+            "2026-12-12 (1347 -> 1362, +15): Validate filtered chaining against completed "
+            "stage state and emit structured preflight and dry-run results.",
+            "2026-12-12 (1332 -> 1347, +15): Validate prompt files for selected stages before "
+            "training, recheck before loading each stage, and record the kept model path on exit 2.",
+        ),
         reason=(
             "Multi-stage pipeline orchestrator: state machine + manifest builder + "
             "audit/webhook hooks. Split candidates: _state, _events, _verify. "

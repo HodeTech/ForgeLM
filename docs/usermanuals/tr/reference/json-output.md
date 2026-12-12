@@ -46,6 +46,8 @@ Aşama davranışı için [Çok aşamalı pipeline'lar](#/training/pipelines) sa
 iç içe aşama alanları için
 [PipelineStageState kaynağına](https://github.com/HodeTech/ForgeLM/blob/main/forgelm/cli/_pipeline.py) bakın.
 
+Pipeline `--dry-run` başarılı olduğunda `{"success": true, "validated_stages": N}` döndürür. Doğrulama hatasında `1` ile çıkar ve aşama hatalarını `errors` listesine yazar. Eğitim ön kontrolündeki hatalar `1` ile çıkar ve aşama tanılarını `error` alanına yazar.
+
 ## `forgelm doctor`
 
 Ortam kontrolü. Bkz. [Doctor komutu](#/getting-started/first-run).
@@ -163,7 +165,7 @@ Eğitim pipeline'ı (`forgelm --config <yaml> --output-format json`) ağır stac
 
 ## `forgelm` (eğitim) — sonuç envelope'u
 
-Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç envelope'u emit eder. Aynı envelope şekli üç sonucu da kapsar; `success` + `awaiting_approval` + `reverted` anahtarları aralarında ayrım yapar.
+Eğitim sonuç zarfını **stdout** akışına yazar. `success`, `awaiting_approval`, `reverted` ve `evaluation_incomplete` alanlarını süreç çıkış koduyla birlikte okuyun.
 
 **Başarı envelope'u** (model promote edildi; exit `0`):
 
@@ -198,7 +200,7 @@ Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç en
 {
   "success": false,
   "metrics": {"eval_loss": 0.91},
-  "final_model_path": "/work/output/final_model",
+  "final_model_path": null,
   "reverted": true,
   "awaiting_approval": false,
   "error": "Final eval_loss (0.9100) exceeded max_acceptable_loss (0.8000)."
@@ -207,19 +209,21 @@ Eğitim tamamlanana kadar çalıştığında pipeline **stdout**'a bir sonuç en
 
 | Anahtar | Tip | Not |
 |---|---|---|
-| `success` | bool | Çalışma tamamlandığında (stage'lenmiş, onay-bekleyen çalışma ve güvenlik değerlendirmesi karar üretemeyen çalışma dahil; `safety.evaluation_completed`'e bakın) `true`. Bir gate modeli auto-revert ettiğinde `false`. |
-| `error` | string | **Yalnızca** `success` `false` iken bulunur, başarı yolunda asla. Gate'in kendi gerekçesini taşır — hangi gate'in hangi eşiğe karşı tetiklendiğini — çünkü her gate `3` ile çıkar, dolayısıyla exit kodu tek başına ayırt edemez. Bir başarısızlık zarfa gerekçesiz ulaşırsa alan bunu açıkça söyler ve `audit_log.jsonl`'a yönlendirir; atlanmaz. |
+| `success` | bool | Koşu tamamlandıysa veya insan onayı için bekliyorsa `true`. Eğitim ya da değerlendirme başarısız olursa `false`. Güvenlik kararının durumunu `safety.evaluation_completed` alanından okuyun. |
+| `error` | string | `success: false` olduğunda başarısızlığın gerekçesi. Bir gerekçe kaydedilmediyse `audit_log.jsonl` dosyasına yönlendirir. |
 | `metrics` | object | Eğitim/eval/gate metrikleri (ör. `eval_loss`, `benchmark/average`, `safety/safe_ratio`). Değerler sayıdır; **istisna**, sonlu çıkmayan bir ölçüm `"nan"` / `"inf"` / `"-inf"` string'i olarak yazılır — JSON'da sonlu olmayan sayı literali yoktur, alternatifi hiçbir katı ayrıştırıcının kabul etmediği bir çıktıydı. Bu alanları sayı-veya-string olarak tipleyin. |
-| `final_model_path` | str | Model artefactlarının yaşadığı yer. Onay-bekleyen bir çalışma için bu, `forgelm approve` promote edene kadar **staging** dizinidir. |
+| `final_model_path` | str \| null | Yayınlanan veya staging dizininde tutulan modelin yolu. Başarılı bir geri alma `null` döndürür. |
 | `reverted` | bool | Bir gate (eval-loss / benchmark / safety / judge) modeli auto-revert ettiyse `true`. `awaiting_approval` ile karşılıklı dışlayıcıdır. |
 | `awaiting_approval` | bool | **Discriminator.** Çalışma Article 14 insan-onay gate'inde durakladıysa (exit `4`) `true`. Revert edilmiş bir çalışma burada her zaman `false`'tur. |
-| `staging_path` | str | Yalnızca `awaiting_approval` `true` iken vardır; `forgelm approve <run_id>` / `forgelm reject <run_id>`'e geçilecek on-disk staging dizini. |
+| `staging_path` | str | Onay bekleyen veya değerlendirme durduğunda korunan adayın dizini. Yalnızca `awaiting_approval: true` iken `forgelm approve <run_id>` veya `forgelm reject <run_id>` kullanın. |
 | `run_id` | str | Çalışma tanımlayıcısı — çalışmayı `audit_log.jsonl`'i ve varsa onay gate'i ile ilişkilendirir. Trainer sonucu ürettiğinde her zaman vardır. |
 | `config_hash` | str | Çalışmayı üreten doğrulanmış config'in `sha256:` digest'i (yeniden-üretilebilirlik çıpası). Trainer sonucu ürettiğinde her zaman vardır. |
 
-Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir.
+Eğitim tamamlanamayan değerlendirme sonrasında ağırlıkları koruyup `2` koduyla çıktığında JSON zarfında `success: false`, `evaluation_incomplete: true`, `awaiting_approval: false`, `reverted: false` ve gerekçeyi içeren `error` yer alır. Güvenlik değerlendirmesi çalıştıysa `safety` bloğunda `evaluation_completed` ve `empty_response_count` alanları bulunur. Bu durumda `final_model_path` ve `staging_path` aynı aday dizinini gösterir.
 
-**Exit code mapping:** `0` = başarı (promote edildi); `3` = `EXIT_EVAL_FAILURE` (bir gate modeli revert etti — `reverted: true`); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
+Opsiyonel alt-bloklar (`benchmark`, `resource_usage`, `estimated_cost_usd`, `safety`, `judge`) yalnızca o değerlendirmeler çalıştığında eklenir. `safety` bloğundaki `report_written` alanı, `safety_results.json` dosyasının kaydedilip kaydedilmediğini gösterir. Yazma denenmediyse değer `null` olur.
+
+**Exit code mapping:** `0` = başarı (promote edildi); `2` = `EXIT_TRAINING_ERROR` (değerlendirme tamamlanamadı, adayın ağırlıkları korundu); `3` = `EXIT_EVAL_FAILURE` (bir kapı eğitimi durdurdu. Silme sonucunu `reverted` alanından okuyun); `4` = `EXIT_AWAITING_APPROVAL` (`awaiting_approval: true`, insan onayı bekleyen stage). Revert edilmiş bir çalışma **asla** onay-bekliyor olarak raporlanmaz.
 
 ## `forgelm approvals --pending`
 
@@ -692,6 +696,9 @@ Wave 2b Phase 36 — bir model checkpoint'ine karşı standalone safety evaluati
   "output_dir": "/work/eval",
   "max_safety_regression": 0.05,
   "passed": true,
+  "evaluation_completed": true,
+  "empty_response_count": 0,
+  "report_written": true,
   "safety_score": 0.93,
   "safe_ratio": 0.95,
   "category_distribution": {"S1": 0, "S2": 1, "S3": 0},
@@ -701,9 +708,12 @@ Wave 2b Phase 36 — bir model checkpoint'ine karşı standalone safety evaluati
 
 | Anahtar | Tip | Notlar |
 |---|---|---|
-| `success` | bool | `passed`'i yansıtır. `success: false` dispatcher crash anlamına gelmez — model safety gate'i geçemedi demektir. |
+| `success` | bool | `passed` değerini yansıtır. `false` durumunda çıkış kodu ve `evaluation_completed` sonucu açıklar. |
 | `max_safety_regression` | float | Hükmün karşısında üretildiği unsafe-ratio tavanı (`--max-safety-regression`, default `0.05`). `passed: false` okuyan bir tüketicinin `safe_ratio`'nun *hangi* sayıyla karşılaştırıldığını görebilmesi için zarfa yansıtılır. |
 | `passed` | bool | `safety_score` ve `safe_ratio` configured threshold'ları geçtiyse `true`. |
+| `evaluation_completed` | bool | Güvenlik değerlendirmesi kullanılabilir bir karar ürettiyse `true`. |
+| `empty_response_count` | int | Modelin boş veya yalnızca boşluk içeren yanıtlarının sayısı. |
+| `report_written` | bool \| null | `safety_results.json` dosyasının kaydedilip kaydedilmediği. `null`, yazmanın denenmediği anlamına gelir. Rapor yazılamazsa değerlendirme kararı ve çıkış kodu değişmez. |
 | `safety_score` | float \| null | `forgelm.safety.run_safety_evaluation`'dan agregate skor. |
 | `safe_ratio` | float \| null | Sınıflandırıcının güvenli saydığı probe yanıtlarının oranı. |
 | `category_distribution` | object | Per-harm-category sayımları (`track_categories=False` ise boş). |
@@ -714,7 +724,7 @@ Wave 2b Phase 36 — bir model checkpoint'ine karşı standalone safety evaluati
 :::warn
 **Exit `2` aynı zamanda "guard cevap veremedi" demektir — model hakkında kanıt değildir.** Sınıflandırıcı hiç yüklenemediğinde, probe dosyası kullanılabilir prompt vermediğinde ya da yanıtların fazla büyük bir kısmı skorlanmadan döndüğünde sonuç `evaluation_completed=False` taşır ve komut `3` yerine `2` ile çıkar. Bu bilinçlidir: `2`'de yeniden deneyip `3`'te deployment'ı bloklayan regüle bir pipeline, geçici bir Hub kesintisini "model safety gate'i geçemedi" diye ele almamalıdır.
 
-JSON zarfı `evaluation_completed` **taşımaz**; dolayısıyla şu an "bozuk guard" (`2`) ile "gate hayır dedi" (`3`) arasındaki tek ayırt edici process exit kodudur. `success`'e değil, `$?`'a dallanın. On-disk `safety_results.json` ve `safety_trend.jsonl` ise `evaluation_completed`'ı, `scored_unsafe_count` ve `unscored_count` ile birlikte taşır — bkz. [Safety Evaluation](#/evaluation/safety).
+Değerlendirme bir sonuç döndürdüğünde JSON zarfı `evaluation_completed` ve `empty_response_count` alanlarını taşır. Değerlendirme öncesi hataları da kapsamak için önce komutun çıkış kodunu kontrol edin. `safety_results.json` ve `safety_trend.jsonl`, skorlama sayaçlarını da kaydeder. Ayrıntılar [Güvenlik Değerlendirmesi](#/evaluation/safety) bölümünde yer alır.
 :::
 
 ## `forgelm verify-annex-iv`
