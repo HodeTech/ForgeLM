@@ -41,6 +41,29 @@ def _retention_preflight(config: Any, audit: Optional[Any] = None) -> Optional[T
     policy = getattr(config, "retention", None)
     if policy is None or (audit is None and policy.enforce != "block_on_excess"):
         return None
+    from torch import distributed
+
+    from ._model_publication import _PublicationWorkers
+
+    # A launcher may not have created the process group yet. Initialize it
+    # before the early CLI check, otherwise ranks could disagree before TRL starts.
+    strategy = getattr(getattr(config, "distributed", None), "strategy", None)
+    if (
+        distributed.is_available()
+        and not distributed.is_initialized()
+        and (strategy or distributed.is_torchelastic_launched())
+    ):
+        from accelerate import PartialState
+        from torch import accelerator
+
+        # Gloo uses CPU tensors for control messages. MPS cannot broadcast them.
+        device = accelerator.current_accelerator() if accelerator.is_available() else None
+        PartialState(cpu=device is None or device.type in {"cpu", "mps"})
+    return _PublicationWorkers().on_primary(lambda: _check_on_primary(config, policy, audit))
+
+
+def _check_on_primary(config: Any, policy: Any, audit: Optional[Any]) -> Optional[TrainResult]:
+    """Scan, audit and decide once. The caller broadcasts both decisions and errors."""
     from .compliance import AuditLogger, compute_config_hash
 
     output_dir = config.training.output_dir
@@ -123,7 +146,10 @@ def _scan_retention_violations(
     for kind, path, horizon_days, run_id in horizons:
         if horizon_days == 0 or not _exists(path):
             continue
-        age_seconds, age_source = _resolve_artefact_age(path, audit_ages, run_id, now)
+        try:
+            age_seconds, age_source = _resolve_artefact_age(path, audit_ages, run_id, now)
+        except FileNotFoundError:
+            continue  # concurrently promoted or removed
         age_days = age_seconds / 86400.0
         if age_days > horizon_days:
             violations.append(
@@ -184,8 +210,14 @@ def _discover_per_run_staging_horizons(
         except FileNotFoundError:
             continue
         for entry in entries:
+            if not entry.startswith(prefix):
+                continue
             full = os.path.join(parent, entry)
-            if entry.startswith(prefix) and stat.S_ISDIR(os.stat(full).st_mode):
+            try:
+                mode = os.stat(full).st_mode
+            except FileNotFoundError:
+                continue  # dangling link or concurrently promoted directory
+            if stat.S_ISDIR(mode):
                 run_id = entry[len(prefix) :]
                 discovered.append((f"staging_dir[{run_id}]", full, horizon_days, run_id))
     return discovered

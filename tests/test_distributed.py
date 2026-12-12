@@ -33,6 +33,7 @@ def _publication_worker(rank, root):
         "gloo", init_method=(root / "store").as_uri(), rank=rank, world_size=2, timeout=timedelta(seconds=30)
     )
     try:
+        _check_collective_retention(root, rank)
         for case in ("publish", "save-failure", "merge-failure", "recovery-only", "malformed", "config-failure"):
             output = root / case
             trainer = trainer_module.ForgeTrainer.__new__(trainer_module.ForgeTrainer)
@@ -98,6 +99,35 @@ def _publication_worker(rank, root):
             (output / f"result-{rank}.json").write_text(json.dumps(outcome), encoding="utf-8")
     finally:
         dist.destroy_process_group()
+
+
+def _check_collective_retention(root, rank):
+    """Real Gloo workers must all see the primary's decision, even on an I/O error."""
+    from unittest.mock import MagicMock, patch
+
+    from forgelm._retention import _retention_preflight
+
+    cfg = ForgeConfig(
+        model={"name_or_path": "org/model"},
+        lora={},
+        data={"dataset_name_or_path": "org/data"},
+        training={"output_dir": str(root / "policy")},
+        retention={"enforce": "block_on_excess"},
+    )
+    audit = MagicMock(run_id=f"rank-{rank}")
+    with patch("forgelm._retention._scan_retention_violations") as scan:
+        scan.return_value = [{"artefact_kind": "staging_dir"}] if rank == 0 else []
+        early = _retention_preflight(cfg)
+        assert early is not None and not early.success
+        result = _retention_preflight(cfg, audit)
+        assert result is not None and result.run_id == "rank-0" and not result.success
+        scan.return_value = []
+        assert _retention_preflight(cfg, audit) is None
+        scan.side_effect = PermissionError("cannot read policy directory")
+        with pytest.raises(RuntimeError, match="cannot read policy directory"):
+            _retention_preflight(cfg, audit)
+        assert scan.call_count == (4 if rank == 0 else 0)
+        assert audit.log_event.call_count == (3 if rank == 0 else 0)
 
 
 def test_collective_save_publishes_once_and_keeps_previous_model_on_failure(tmp_path):

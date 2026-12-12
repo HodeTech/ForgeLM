@@ -87,7 +87,7 @@ retention:
 ```
 
 With `retention:` set, training scans each run's `training.output_dir`. The CLI checks blocking policies
-before loading the model or dataset. `ForgeTrainer.train()` checks again before training. The audit log records
+before loading the model or dataset. `ForgeTrainer.train()` checks again before training. In distributed training, rank zero shares the decision or scan error with all workers. The audit log records
 `data.retention_checked` with counts by kind and the decision. `warn_on_excess` also warns on stderr.
 `block_on_excess` stops an overdue run with exit 3. No mode deletes files or schedules cleanup.
 `--dry-run` validates settings only. `forgelm purge --check-policy` lists violations and exits 0 on a successful scan.

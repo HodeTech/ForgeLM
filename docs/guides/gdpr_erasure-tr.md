@@ -90,6 +90,7 @@ retention:
 
 `retention:` tanımlandığında her koşumun `training.output_dir` dizini taranır. CLI, engelleme modunda modeli ve
 veri setini yüklemeden önce kontrol yapar. `ForgeTrainer.train()` eğitim başlamadan önce yeniden kontrol eder.
+Dağıtık eğitimde ilk süreç denetim kararını veya hatayı diğer süreçlere iletir.
 `data.retention_checked` olayı, tür başına sayıları ve kararı denetim kaydına yazar. Süre aşımında
 `warn_on_excess` ayrıca stderr'e uyarı yazar, `block_on_excess` ise eğitimi durdurur ve CLI 3 ile çıkar.
 Hiçbir mod dosya silmez veya temizlik zamanlamaz. `--dry-run` yalnızca ayarları doğrular.

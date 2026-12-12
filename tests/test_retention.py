@@ -58,3 +58,30 @@ def test_unreadable_staging_listing_cannot_pass_blocking_policy(tmp_path, minima
     monkeypatch.setattr(os, "listdir", denied)
     with pytest.raises(PermissionError, match="cannot list staging"):
         _retention_preflight(cfg)
+
+
+def test_missing_staging_target_does_not_hide_an_overdue_directory(tmp_path, minimal_config):
+    cfg = _config(minimal_config, tmp_path, "block_on_excess")
+    (tmp_path / "final_model.staging.gone").symlink_to(tmp_path / "absent", target_is_directory=True)
+    assert _retention_preflight(cfg) is None
+    old = tmp_path / "final_model.staging.old"
+    old.mkdir()
+    os.utime(old, (1, 1))
+    assert _retention_preflight(cfg) is not None
+
+
+@pytest.mark.parametrize("device", [None, "mps", "cuda"])
+def test_launch_initializes_collectives_before_scanning(tmp_path, minimal_config, monkeypatch, device):
+    from unittest.mock import MagicMock
+
+    import accelerate
+    import torch
+
+    cfg = _config(minimal_config, tmp_path, "block_on_excess")
+    init = MagicMock()
+    monkeypatch.setattr(accelerate, "PartialState", init)
+    monkeypatch.setattr(torch.distributed, "is_torchelastic_launched", lambda: True)
+    monkeypatch.setattr(torch.accelerator, "is_available", lambda: device is not None)
+    monkeypatch.setattr(torch.accelerator, "current_accelerator", lambda: torch.device(device))
+    assert _retention_preflight(cfg) is None
+    init.assert_called_once_with(cpu=device != "cuda")
