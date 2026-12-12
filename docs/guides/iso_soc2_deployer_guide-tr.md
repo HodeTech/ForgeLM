@@ -22,7 +22,7 @@ ForgeLM kanıtına sahip:
 
 1. **Denetim izi** — `audit_log.jsonl` eklemeli bir SHA-256 zinciri ve başlangıç manifesti içerir.
    HMAC için ilk kayıttan itibaren her yazma işleminde ve doğrulamada aynı `FORGELM_AUDIT_SECRET`
-   değerini sağlayın. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` ile tüm satırları denetleyin.
+   değerini sağlayın. `forgelm verify-audit ./archive/audit_log.jsonl --require-hmac` ile tüm satırları denetleyin.
    Anahtarsız doğrulama zincirin tutarlılığını sınar. Kaynağın kimliğini kanıtlamaz.
    Bu seçenekle anahtar eksikse çıkış kodu `1`, doğrulamada etiket eksik veya hatalıysa `6` olur.
 2. **Change control** — Madde 14 staging gate (`forgelm approve` /
@@ -96,13 +96,14 @@ ForgeLM artefaktı + grep / komut ile.
 
 ### S1: "Son 90 günde her model promotion için audit trail göster"
 
-```bash
-# Önce zincir bütünlüğünü doğrula (positional log_path; bu
-# subcommand'ta tasarım gereği --json / --output-dir flag'i yoktur).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+Her tamamlanmış koşum için `audit_log.jsonl` ve `audit_log.jsonl.manifest.json` dosyalarını aynı değişmez arşivden `./archive` altına salt okunur bağlayın. Çalışan sürecin yazdığı günlüğü sorgulamayın. Doğrulama ile sorgu arasında yeni satırlar eklenebilir. Sorgu, ForgeLM’in UTC zaman damgalarını saniye hassasiyetinde karşılaştırır.
 
-# Sonra promotion olaylarını çıkar.
-jq 'select(.event == "human_approval.granted")' ./outputs/audit_log.jsonl
+```bash
+test -s ./archive/audit_log.jsonl.manifest.json && \
+  forgelm verify-audit ./archive/audit_log.jsonl --require-hmac && \
+  jq 'select(.event == "human_approval.granted")
+      | (.timestamp[:19] + "Z" | fromdateiso8601) as $t
+      | select($t >= now - 90 * 86400 and $t <= now)' ./archive/audit_log.jsonl
 ```
 
 Her `human_approval.granted` girişi şunları taşır:

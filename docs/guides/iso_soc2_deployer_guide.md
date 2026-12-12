@@ -22,7 +22,7 @@ direct ForgeLM evidence:
 
 1. **Audit trail** — `audit_log.jsonl` uses an append-only SHA-256 chain with a genesis manifest.
    For HMAC, provide the same `FORGELM_AUDIT_SECRET` to every writer from the first event and to the verifier.
-   Run `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` to check every entry.
+   Run `forgelm verify-audit ./archive/audit_log.jsonl --require-hmac` to check every entry.
    Unkeyed verification checks chain consistency alone and cannot establish authenticity.
    With this flag, a missing secret exits `1` and a missing or incorrect tag on comparison exits `6`.
 2. **Change control** — Article 14 staging gate (`forgelm approve` /
@@ -93,13 +93,14 @@ artefact + grep / command that produces the evidence.
 
 ### Q1: "Show me the audit trail for every model promotion in the past 90 days"
 
-```bash
-# Verify the chain integrity first (positional log_path; no --json /
-# --output-dir flags exist on this subcommand by design).
-forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac
+For each completed run, mount its archived `audit_log.jsonl` and `audit_log.jsonl.manifest.json` together as a read-only snapshot at `./archive`. A writer could append events to a live log between verification and extraction. Keep the same snapshot mounted for both operations. The query compares ForgeLM’s UTC timestamps at whole-second precision.
 
-# Then extract the promotion events.
-jq 'select(.event == "human_approval.granted")' ./outputs/audit_log.jsonl
+```bash
+test -s ./archive/audit_log.jsonl.manifest.json && \
+  forgelm verify-audit ./archive/audit_log.jsonl --require-hmac && \
+  jq 'select(.event == "human_approval.granted")
+      | (.timestamp[:19] + "Z" | fromdateiso8601) as $t
+      | select($t >= now - 90 * 86400 and $t <= now)' ./archive/audit_log.jsonl
 ```
 
 Each `human_approval.granted` entry carries:

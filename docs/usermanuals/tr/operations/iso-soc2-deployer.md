@@ -13,7 +13,7 @@ ISO / SOC 2 denetçisinin en çok önem verdiği dört sütun, doğrudan ForgeLM
 
 1. **Denetim izi** — `audit_log.jsonl` eklemeli bir SHA-256 zinciri ve başlangıç manifesti içerir.
    HMAC için ilk kayıttan itibaren her yazma işleminde ve doğrulamada aynı `FORGELM_AUDIT_SECRET`
-   değerini sağlayın. `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac` ile tüm satırları denetleyin.
+   değerini sağlayın. `forgelm verify-audit ./archive/audit_log.jsonl --require-hmac` ile tüm satırları denetleyin.
    Anahtarsız doğrulama zincirin tutarlılığını sınar. Kaynağın kimliğini kanıtlamaz.
    Bu seçenekle anahtar eksikse çıkış kodu `1`, doğrulamada etiket eksik veya hatalıysa `6` olur.
 2. **Değişiklik kontrolü** — Article 14 staging gate'i (`forgelm approve` / `reject`) + `human_approval.required/granted/rejected` audit olayları + run başına damgalanmış `config_hash` (per-run manifest sidecar field).
@@ -24,7 +24,16 @@ ISO / SOC 2 denetçisinin en çok önem verdiği dört sütun, doğrudan ForgeLM
 
 Derin rehber her birini tam `jq` / CLI komutu + döndürdüğü artefakt ile yanıtlar:
 
-1. "Son 90 gündeki her model promotion için audit trail'i göster" → `forgelm verify-audit ./outputs/audit_log.jsonl --require-hmac && jq 'select(.event == "human_approval.granted")' ./outputs/audit_log.jsonl`. Her günlük için tekrarlayın ve `timestamp` alanından son 90 gündeki kayıtları seçin.
+1. "Son 90 gündeki her model promotion için audit trail'i göster" → Her tamamlanmış koşum için `audit_log.jsonl` ve `audit_log.jsonl.manifest.json` dosyalarını aynı değişmez arşivden `./archive` altına salt okunur bağlayın.
+
+   ```bash
+   test -s ./archive/audit_log.jsonl.manifest.json && \
+     forgelm verify-audit ./archive/audit_log.jsonl --require-hmac && \
+     jq 'select(.event == "human_approval.granted")
+         | (.timestamp[:19] + "Z" | fromdateiso8601) as $t
+         | select($t >= now - 90 * 86400 and $t <= now)' ./archive/audit_log.jsonl
+   ```
+
 2. "Bu modeli kim onayladı?" → `training.started` ve `human_approval.granted` olaylarını kimliği doğrulanmış CI ve kimlik sağlayıcı kayıtlarıyla karşılaştırın. Beyana dayalı iki operatör adı tek başına görev ayrılığını kanıtlamaz.
 3. "Veri lineage'ını göster" → `data_provenance.json`; `sha256` + `hf_revision` corpus'u pinler — ancak yalnızca `hf_revision_source` `loaded` olduğunda. `unverified`, SHA'nın paket yazılırken yapılan ve yüklemeyle hiçbir bağı olmayan bir Hub sorgusu olduğu anlamına gelir; `unresolved` ise hiçbir SHA alınmadığı ve hiçbir iddiada bulunulmadığı anlamına gelir.
 4. "Tedarik zincirini göster" → [İşletim sisteminize ve Python sürümünüze ait envanteri indirin](#/operations/supply-chain) ve beyan edilen lisansları model koşullarından ayrı değerlendirin. Kullandığınız ForgeLM sürümünün kaynak kodu kök dizininde, dağıtım ortamının Python yorumlayıcısıyla `python3 tools/generate_sbom.py` çalıştırın. Wheel paketi bu betiği içermez. `qlora`, `ingestion` ve `eval` bağımlılıkları dahil ek paketlerin lisanslarını ayrıca inceleyin.
