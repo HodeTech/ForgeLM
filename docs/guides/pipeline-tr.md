@@ -213,6 +213,8 @@ altında) emit eder:
 - `pipeline.stage_gated` — stage name, gate decision `approval_pending`, staging path (bir aşama `EXIT_AWAITING_APPROVAL` ile çıkış yaptığında emit edilir)
 - `pipeline.stage_reverted` — stage name, auto-revert reason
 - `pipeline.force_resume` — operatör onaylı stale-hash override, `old_config_hash` + `new_config_hash` taşır
+- `pipeline.resume_refused` — daha önceki bir aşama hâlâ insan onayı bekliyorsa `--resume-from` reddedilir ve bu olay yazılır.
+  Olay `requested_stage`, `blocking_stage` ve `blocking_status` alanlarını taşır.
 - `pipeline.completed` — final status, stopped-at stage (varsa)
 
 Bu olaylar mevcut her aşamanın `ForgeTrainer`'inin emit etmeye devam
