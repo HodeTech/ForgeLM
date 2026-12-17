@@ -212,6 +212,7 @@ The orchestrator emits these events into the pipeline-level
 - `pipeline.stage_gated` — stage name, gate decision `approval_pending`, staging path (emitted when a stage exits `EXIT_AWAITING_APPROVAL`)
 - `pipeline.stage_reverted` — stage name, auto-revert reason
 - `pipeline.force_resume` — operator-approved stale-hash override with `old_config_hash` + `new_config_hash`
+- `pipeline.resume_refused` — `--resume-from` was refused because an earlier stage is still awaiting human approval (`requested_stage`, `blocking_stage`, `blocking_status`)
 - `pipeline.completed` — final status, stopped-at stage (if any)
 
 These events live alongside the existing `training.*` events that each

@@ -118,7 +118,7 @@ forgelm verify-annex-iv --pipeline ./pipeline_run
 - **Auto-chaining**: stage N's `model.name_or_path` is automatically set to stage N-1's published model. With a stage filter, the predecessor must be recorded as completed and its published path must exist.
 - **Crash-safe state**: every transition writes `pipeline_state.json` atomically (tmp + rename). `--resume-from` picks up where the chain stopped.
 - **Per-stage gates**: auto-revert (eval regression), human approval, and safety eval compose per stage. A failed gate stops the chain; downstream stages skip with `skipped_due_to_prior_revert`.
-- **Audit events**: 8 new event names cover every transition — `pipeline.started`, `pipeline.stage_started`, `pipeline.stage_completed`, `pipeline.stage_gated`, `pipeline.stage_reverted`, `pipeline.force_resume`, `pipeline.resume_refused`, `pipeline.completed`. Every entry carries the same top-level `run_id` so SIEM-style grouping works on a single field.
+- **Audit events**: 8 pipeline event types the orchestrator emits to the pipeline-level audit log — `pipeline.started`, `pipeline.stage_started`, `pipeline.stage_completed`, `pipeline.stage_gated`, `pipeline.stage_reverted`, `pipeline.force_resume`, `pipeline.resume_refused`, `pipeline.completed`. Every entry carries the same top-level `run_id` so SIEM-style grouping works on a single field.
 - **Annex IV at chain level**: `compliance/pipeline_manifest.json` indexes every per-stage `training_manifest.json` into one verifiable artefact, hashed and timestamped.
 - **Webhook integration**: `notify_pipeline_started`, `notify_pipeline_completed`, `notify_pipeline_reverted` fire alongside the existing per-stage `training.*` notifications — pre-existing Slack/Teams dashboards keep working unchanged.
 
