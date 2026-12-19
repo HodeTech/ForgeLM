@@ -57,7 +57,7 @@ When raising inside a library module, **don't** log — let the caller decide. D
 ## Structured JSON output
 
 Machine-readable output goes to stdout as a single JSON object (or one JSON object per line for streaming).
-[JSON output](../usermanuals/en/reference/json-output.md) defines the locked contract for training results. This example shows a successful run with resource and cost data.
+[JSON output](../usermanuals/en/reference/json-output.md) defines the locked contract for training results. This example shows how the [training formatter](../../forgelm/cli/_result.py) reports a successful run with resource and cost data.
 
 ```json
 {
@@ -84,7 +84,7 @@ Machine-readable output goes to stdout as a single JSON object (or one JSON obje
 **Rules:**
 
 1. JSON goes to **stdout** only. Logs go to **stderr**. Never mix.
-2. Training results include `run_id` and `config_hash` for reproducibility when available. A configuration error before a `TrainResult` exists emits only `{"success": false, "error": "..."}`. The two identifiers are omitted, never `null`.
+2. Training results include `run_id` and `config_hash` for reproducibility when available. The [retention preflight](../../forgelm/_retention.py) can return a `TrainResult` with both identifiers before training starts. A configuration error before a `TrainResult` exists emits only `{"success": false, "error": "..."}`. The two identifiers are omitted, never `null`.
 3. If the run failed, `success` is `false` and `error` is a string with the reason. See [error-handling.md](error-handling.md).
 
 ## Audit log (EU AI Act Article 12)
