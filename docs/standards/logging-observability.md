@@ -57,7 +57,7 @@ When raising inside a library module, **don't** log — let the caller decide. D
 ## Structured JSON output
 
 Machine-readable output goes to stdout as a single JSON object (or one JSON object per line for streaming).
-[JSON output](../usermanuals/en/reference/json-output.md) defines the locked contract for training results. This example shows how the [training formatter](../../forgelm/cli/_result.py) reports a successful run with resource and cost data.
+[JSON output](../usermanuals/en/reference/json-output.md) defines the locked contract for training results. This abridged example shows how the [training formatter](../../forgelm/cli/_result.py) reports a successful run with resource and cost data.
 
 ```json
 {
@@ -79,7 +79,9 @@ Machine-readable output goes to stdout as a single JSON object (or one JSON obje
 }
 ```
 
-`staging_path` identifies a candidate awaiting approval or retained after a failed or incomplete evaluation. Only `awaiting_approval: true` permits approval. `benchmark`, `safety` and `judge` appear only for evaluations that ran. Only failed runs include `error`.
+`staging_path` points to the directory of an unpublished candidate left on disk. The CLI reports this path while approval is pending and when a failed or incomplete evaluation leaves the candidate in place. If writing the `human_approval.required` audit event fails, the CLI also returns `staging_path`, along with `audit_error` and `awaiting_approval: false`. Only `awaiting_approval: true` permits approval.
+
+`benchmark`, `safety` and `judge` appear only for evaluations that ran. Only failed runs include `error`.
 
 **Rules:**
 
