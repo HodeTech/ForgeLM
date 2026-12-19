@@ -56,15 +56,18 @@ When raising inside a library module, **don't** log — let the caller decide. D
 
 ## Structured JSON output
 
-Machine-readable output goes to stdout as a single JSON object (or one JSON object per line for streaming). The format:
+Machine-readable output goes to stdout as a single JSON object (or one JSON object per line for streaming).
+[JSON output](../usermanuals/en/reference/json-output.md) defines the locked contract for training results. This example shows a successful run with resource and cost data.
 
 ```json
 {
-  "status": "success" | "error" | "reverted" | "awaiting_approval",
-  "exit_code": 0,
-  "run_id": "fg-abc123",
-  "config_hash": "sha256:...",
-  "metrics": {...},
+  "success": true,
+  "metrics": {"eval_loss": 0.42},
+  "final_model_path": "output/final_model",
+  "reverted": false,
+  "awaiting_approval": false,
+  "run_id": "fg-abc123def456",
+  "config_hash": "sha256:cafef00d",
   "resource_usage": {
     "gpu_hours": 2.4,
     "peak_vram_gb": 22.1,
@@ -72,15 +75,17 @@ Machine-readable output goes to stdout as a single JSON object (or one JSON obje
     "gpu_model": "NVIDIA A100 80GB",
     "estimated_cost_usd": 7.20
   },
-  "artifacts": {...}
+  "estimated_cost_usd": 7.20
 }
 ```
+
+`staging_path` identifies a candidate awaiting approval or retained after a failed or incomplete evaluation. Only `awaiting_approval: true` permits approval. `benchmark`, `safety` and `judge` appear only for evaluations that ran. Only failed runs include `error`.
 
 **Rules:**
 
 1. JSON goes to **stdout** only. Logs go to **stderr**. Never mix.
-2. Every JSON run output includes `run_id` and `config_hash` (reproducibility).
-3. If the run errored, include `error_type` and `message` — see [error-handling.md](error-handling.md).
+2. Training results include `run_id` and `config_hash` for reproducibility when available. A configuration error before a `TrainResult` exists emits only `{"success": false, "error": "..."}`. The two identifiers are omitted, never `null`.
+3. If the run failed, `success` is `false` and `error` is a string with the reason. See [error-handling.md](error-handling.md).
 
 ## Audit log (EU AI Act Article 12)
 
@@ -234,7 +239,7 @@ Before your PR:
 - [ ] Every module has a logger named `forgelm.<module>`.
 - [ ] No `print()` outside `forgelm/cli/` (JSON + CLI text), `forgelm/chat.py` (REPL output), and `forgelm/wizard/` (interactive wizard prompts).
 - [ ] Every `sys.exit(!=0)` is preceded by `logger.error(...)`.
-- [ ] JSON output fields match the schema above, validated by a test.
+- [ ] JSON output fields match the schema in [`json-output.md`](../usermanuals/en/reference/json-output.md), validated by a test.
 - [ ] Audit events fire for every decision gate you added.
 - [ ] Webhook failures are wrapped in try/except and logged at WARNING.
 - [ ] No secrets printed or logged.

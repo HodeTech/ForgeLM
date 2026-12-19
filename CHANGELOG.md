@@ -31,6 +31,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- The logging standard now shows the JSON fields emitted by the training CLI and explains when run identifiers and failure details appear (#178).
+
 - The English and Turkish pipeline manuals list `pipeline.resume_refused` among the eight pipeline audit event types, and the pipeline guides describe when that refusal event is written (#792).
 
 - GRPO reserves completion space within known model context limits, handles chat and processor inputs,
