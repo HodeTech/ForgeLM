@@ -1,6 +1,6 @@
-"""Tests for GRPO ``GRPOConfig`` kwarg construction and the legacy alias.
+"""Tests for GRPO configuration and the notebook example.
 
-Two regressions guarded here:
+Regressions guarded here:
 
 1. TRL >=0.12 renamed the per-completion token cap from ``max_new_tokens`` to
    ``max_completion_length`` on ``GRPOConfig``. Passing the old kwarg raises
@@ -10,6 +10,8 @@ Two regressions guarded here:
    ``grpo_max_completion_length``. The legacy field name must keep working as
    an input alias so existing user YAML configs and the bundled templates
    keep loading without edits.
+3. The single-GPU notebook must fit whole generation groups in each
+   effective batch.
 """
 
 from __future__ import annotations
@@ -155,3 +157,24 @@ def test_canonical_field_name_works(tmp_path):
 
     cfg = load_config(str(cfg_path))
     assert cfg.training.grpo_max_completion_length == 384
+
+
+def test_grpo_notebook_generation_batch_size():
+    """The single-GPU example must produce whole groups of completions."""
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    from forgelm.config import ForgeConfig
+
+    path = Path(__file__).resolve().parents[1] / "notebooks" / "grpo_reasoning.ipynb"
+    notebook = json.loads(path.read_text(encoding="utf-8"))
+    sources = ("".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code")
+    marker = 'config_yaml = """'
+    source = next(source for source in sources if marker in source)
+    data = yaml.safe_load(source.split(marker, 1)[1].split('"""', 1)[0])
+    training = ForgeConfig(**data).training
+
+    batch_size = training.per_device_train_batch_size * training.gradient_accumulation_steps
+    assert batch_size % training.grpo_num_generations == 0
