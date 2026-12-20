@@ -234,13 +234,18 @@ else:
 
 ## Performance logging
 
-Resource metrics go in the JSON output and the model card, not scattered through INFO logs:
+Use the [training JSON result](../usermanuals/en/reference/json-output.md) for structured resource data.
+The [trainer](../../forgelm/trainer.py) collects resource usage after the loss and benchmark checks.
+A run that stops at either check has no resource or cost fields.
+The [CLI](../../forgelm/cli/_result.py) reports available measurements such as `gpu_hours` and
+`peak_vram_gb` in `resource_usage`. It adds `estimated_cost_usd` at the top level only when a cost estimate exists.
 
-- `gpu_hours`, `peak_vram_gb`, `training_duration_seconds`
-- `gpu_model`, `estimated_cost_usd`
-- `tokens_per_second` (if measurable)
+The trainer copies numeric resource values into `metrics` under `resource/`. Its `pipeline.completed`
+audit event includes them in `metrics_summary` after publication. The [multi-stage orchestrator](../../forgelm/cli/_pipeline.py)
+emits a separate `pipeline.completed` event without `metrics_summary`.
 
-These come from `forgelm/utils.py` helpers + `torch.cuda.max_memory_allocated()` + time sampling. Don't reinvent the collection path.
+The [generated model card](../../forgelm/model_card.py) omits `resource/` metrics and has no training cost section.
+See [GPU cost estimation](../usermanuals/en/operations/gpu-cost.md) for pricing and reporting details.
 
 ## Quick checklist
 

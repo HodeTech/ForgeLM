@@ -161,10 +161,9 @@ tokenizer = AutoTokenizer.from_pretrained("{model_path}")
 def _build_metrics_table(metrics: Dict[str, float]) -> str:
     """Render the eval metrics dict as a markdown table (or a placeholder).
 
-    Filters out namespaced keys (anything containing ``/``): benchmark/...,
-    safety/..., resource/..., judge/... each have a dedicated section in
-    the model card, so duplicating them here just clutters the metrics table.
-    Only top-level training metrics like ``eval_loss`` survive.
+    Only top-level metrics such as ``eval_loss`` appear here. The table
+    skips keys containing ``/``, including ``resource/gpu_hours`` and
+    ``resource/estimated_cost_usd``. The card has no separate cost section.
     """
     if not metrics:
         return "*No metrics available.*"

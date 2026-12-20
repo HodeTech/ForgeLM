@@ -37,6 +37,9 @@ All notable changes to ForgeLM are documented here.
 
 - The English and Turkish pipeline manuals list `pipeline.resume_refused` among the eight pipeline audit event types, and the pipeline guides describe when that refusal event is written (#792).
 
+- The logging standard directs users to training JSON for GPU costs. Model cards omit these metrics.
+  When resource data is missing, the Annex IV fallback no longer suggests a nonexistent CLI option (#444, CR-A08-005).
+
 - GRPO reserves completion space within known model context limits, handles chat and processor inputs,
   and reports retained rows in governance evidence. An incomplete generation group or zero training
   steps stops publication. TRL 1.x no longer receives the removed `max_prompt_length` argument (#106).
