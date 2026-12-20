@@ -81,12 +81,20 @@ Machine-readable output goes to stdout as a single JSON object (or one JSON obje
 
 `staging_path` points to the directory of an unpublished candidate left on disk. The CLI reports this path while approval is pending and when a failed or incomplete evaluation leaves the candidate in place. If writing the `human_approval.required` audit event fails, the CLI also returns `staging_path`, along with `audit_error` and `awaiting_approval: false`. Only `awaiting_approval: true` permits approval.
 
-`benchmark`, `safety` and `judge` appear only for evaluations that ran. Only failed runs include `error`.
+The `benchmark`, `safety`, and `judge` blocks report available evaluator results, including incomplete attempts.
+For example, [benchmark setup](../../forgelm/benchmark.py) can fail before any task runs and still produce a
+`benchmark` block with empty `scores`. Check `evaluation_incomplete` and `error` to distinguish an incomplete
+evaluation from a completed verdict. Failed runs include `error`.
 
 **Rules:**
 
 1. JSON goes to **stdout** only. Logs go to **stderr**. Never mix.
-2. Training results include `run_id` and `config_hash` for reproducibility when available. The [retention preflight](../../forgelm/_retention.py) can return a `TrainResult` with both identifiers before training starts. A configuration error before a `TrainResult` exists emits only `{"success": false, "error": "..."}`. The two identifiers are omitted, never `null`.
+2. Training results include `run_id` and `config_hash` for reproducibility when available. The
+   [retention preflight](../../forgelm/_retention.py) can return a `TrainResult` with both identifiers before
+   training starts. With JSON output, a [configuration error](../../forgelm/cli/_config_load.py) in single-stage
+   training before a `TrainResult` exists emits only `{"success": false, "error": "..."}` and omits both identifiers.
+   [Pipeline dry-run validation](../../forgelm/cli/_pipeline.py) includes an `errors` list when a stage fails
+   validation, such as when two stages share an output directory.
 3. If the run failed, `success` is `false` and `error` is a string with the reason. See [error-handling.md](error-handling.md).
 
 ## Audit log (EU AI Act Article 12)
