@@ -1866,7 +1866,7 @@ def build_annex_iv_artifact(manifest: Dict[str, Any]) -> Optional[Dict[str, Any]
         "computational_resources": (
             manifest.get("resource_usage")
             or manifest.get("training_parameters", {}).get("resource_usage")
-            or {"recorded": "see resource_usage block when training runs with --resource-tracking"}
+            or {"recorded": "No resource usage was recorded."}
         ),
         # Annex IV §2(d): data sources, governance, validation methodology.
         "data_governance": manifest.get("data_provenance", {}),

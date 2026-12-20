@@ -234,13 +234,14 @@ else:
 
 ## Performance logging
 
-Resource metrics go in the JSON output and the model card, not scattered through INFO logs:
+Use the [training JSON result](../usermanuals/en/reference/json-output.md) for structured resource data.
+When available, `resource_usage` includes measurements such as `gpu_hours` and `peak_vram_gb`.
+If ForgeLM can estimate the cost, it also reports `estimated_cost_usd` at the top level.
+The trainer copies numeric resource values into `metrics` under `resource/`.
+The `pipeline.completed` audit event includes these metrics in `metrics_summary` when emitted.
 
-- `gpu_hours`, `peak_vram_gb`, `training_duration_seconds`
-- `gpu_model`, `estimated_cost_usd`
-- `tokens_per_second` (if measurable)
-
-These come from `forgelm/utils.py` helpers + `torch.cuda.max_memory_allocated()` + time sampling. Don't reinvent the collection path.
+The generated model card omits `resource/` metrics and has no training cost section.
+See [GPU cost estimation](../usermanuals/en/operations/gpu-cost.md) for pricing and reporting details.
 
 ## Quick checklist
 

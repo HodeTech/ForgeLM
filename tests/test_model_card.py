@@ -1,6 +1,9 @@
 """Unit tests for model card generation."""
 
 import os
+from pathlib import Path
+
+import pytest
 
 from forgelm.config import ForgeConfig
 from tests._helpers.factories import minimal_config
@@ -39,6 +42,21 @@ class TestGenerateModelCard:
         assert "org/test-model" in content
         assert "eval_loss" in content
         assert "ForgeLM" in content
+
+    @pytest.mark.parametrize("cost", [None, 0.0, 2.3124])
+    def test_resource_metrics_stay_out_of_model_card(self, tmp_path, cost):
+        from forgelm.model_card import generate_model_card
+
+        metrics = {"eval_loss": 0.5, "resource/gpu_hours": 1.25}
+        if cost is not None:
+            metrics["resource/estimated_cost_usd"] = cost
+
+        path = generate_model_card(ForgeConfig(**_card_config()), metrics, str(tmp_path / "model"))
+        card = Path(path).read_text(encoding="utf-8")
+        assert "eval_loss" in card
+        assert "gpu_hours" not in card
+        assert "estimated_cost_usd" not in card
+        assert "training cost" not in card.lower()
 
     def test_includes_benchmark_section(self, tmp_path):
         from forgelm.model_card import generate_model_card

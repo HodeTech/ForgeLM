@@ -8,6 +8,7 @@ import pytest
 
 from forgelm.compliance import (
     _sanitize_md,
+    build_annex_iv_artifact,
     compute_dataset_fingerprint,
     generate_data_governance_report,
     generate_training_manifest,
@@ -157,6 +158,19 @@ class TestTrainingManifest:
             resource_usage={"gpu_hours": 1.5, "peak_vram_gb": 16.0},
         )
         assert manifest["resource_usage"]["gpu_hours"] == pytest.approx(1.5)
+
+    @pytest.mark.parametrize("usage", [None, {"gpu_hours": 1.25}, {"gpu_hours": 1.25, "estimated_cost_usd": 2.3124}])
+    def test_annex_iv_computational_resources(self, minimal_config, usage):
+        manifest = generate_training_manifest(ForgeConfig(**minimal_config()), metrics={}, resource_usage=usage)
+        manifest["annex_iv"] = {"system_name": "Example"}
+
+        artifact = build_annex_iv_artifact(manifest)
+        assert artifact is not None
+        if usage is None:
+            assert "resource_usage" not in manifest
+            assert artifact["computational_resources"] == {"recorded": "No resource usage was recorded."}
+        else:
+            assert artifact["computational_resources"] == usage
 
 
 class TestComplianceExport:
