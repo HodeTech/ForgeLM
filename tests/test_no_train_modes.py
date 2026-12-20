@@ -10,6 +10,8 @@ of a fresh-init LoRA.
 from __future__ import annotations
 
 import json
+from importlib import import_module
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -32,6 +34,13 @@ def _bench_config(minimal_config, output_dir, **overrides):
             **overrides,
         )
     )
+
+
+def _patch_inference_loader():
+    """Patch the inference module imported by benchmark-only mode."""
+    # Python 3.10's string patches can follow a stale package attribute
+    # after a test restores sys.modules.
+    return patch.object(import_module("forgelm.inference"), "load_model", return_value=(MagicMock(), MagicMock()))
 
 
 def _passing_benchmark_result():
@@ -60,7 +69,7 @@ def test_benchmark_only_does_not_require_training_judge_inputs(tmp_path, monkeyp
         "sys.argv", ["forgelm", "--config", str(path), "--benchmark-only", "org/model", "--output-format", "json"]
     )
     with (
-        patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())) as load_model,
+        _patch_inference_loader() as load_model,
         patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
         pytest.raises(SystemExit) as error,
     ):
@@ -79,7 +88,7 @@ class TestBenchmarkOnlyLoader:
         model_dir.mkdir()
 
         with (
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())) as load_mock,
+            _patch_inference_loader() as load_mock,
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
         ):
             from forgelm.cli._no_train_modes import _run_benchmark_only
@@ -102,7 +111,7 @@ class TestBenchmarkOnlyLoader:
         )
 
         with (
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())) as load_mock,
+            _patch_inference_loader() as load_mock,
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
         ):
             from forgelm.cli._no_train_modes import _run_benchmark_only
@@ -126,7 +135,7 @@ class TestBenchmarkOnlyLoader:
         config = _bench_config(minimal_config, tmp_path / "out", model={"name_or_path": "org/base", "revision": sha})
         (tmp_path / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": base_repo}))
         with (
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())) as load_mock,
+            _patch_inference_loader() as load_mock,
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
         ):
             _run_benchmark_only(config, str(tmp_path), output_format="json")
@@ -226,7 +235,7 @@ class TestBenchmarkOnlyLoader:
         (adapter_dir / "adapter_config.json").write_text(json.dumps({}))
 
         with (
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())),
+            _patch_inference_loader(),
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -249,7 +258,7 @@ class TestBenchmarkOnlyLoader:
         (adapter_dir / "adapter_config.json").write_text("{not valid json")
 
         with (
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())),
+            _patch_inference_loader(),
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -279,7 +288,7 @@ class TestBenchmarkOnlyLoader:
         model_dir.mkdir()
 
         with (
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())) as load_mock,
+            _patch_inference_loader() as load_mock,
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
         ):
             from forgelm.cli._no_train_modes import _run_benchmark_only
@@ -288,22 +297,27 @@ class TestBenchmarkOnlyLoader:
 
         assert load_mock.call_args.kwargs["trust_remote_code"] is True
 
-    def test_get_model_and_tokenizer_not_called(self, tmp_path, minimal_config):
+    def test_get_model_and_tokenizer_not_called(self, tmp_path, minimal_config, monkeypatch):
         """Regression for P1-1: the training-time loader must not be used —
         it always wraps a fresh untrained LoRA via get_peft_model."""
         config = _bench_config(minimal_config, tmp_path / "out")
         model_dir = tmp_path / "merged_model"
         model_dir.mkdir()
 
+        inference = import_module("forgelm.inference")
+        # A previous test can leave the package pointing at an old submodule.
+        monkeypatch.setattr(import_module("forgelm"), "inference", SimpleNamespace(load_model=inference.load_model))
+
         with (
-            patch("forgelm.model.get_model_and_tokenizer") as bad_loader,
-            patch("forgelm.inference.load_model", return_value=(MagicMock(), MagicMock())),
+            patch.object(import_module("forgelm.model"), "get_model_and_tokenizer") as bad_loader,
+            _patch_inference_loader() as load_mock,
             patch("forgelm.benchmark.run_benchmark", return_value=_passing_benchmark_result()),
         ):
             from forgelm.cli._no_train_modes import _run_benchmark_only
 
             _run_benchmark_only(config, str(model_dir), output_format="json")
 
+        load_mock.assert_called_once()
         bad_loader.assert_not_called()
 
 
