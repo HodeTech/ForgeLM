@@ -34,7 +34,7 @@ Data audit summary
   └─ train: n=300
      length  min=71 max=117 mean=110.2 p95=117
      near-duplicate pairs: 84
-     languages (top-3): tr=280, en=20
+     languages (top-3): tr=180, en=20
      PII             : email=18
   └─ validation: n=60
      length  min=76 max=117 mean=110.1 p95=117
@@ -108,7 +108,7 @@ Heuristics borrowed from Gopher, C4, RefinedWeb research. Flags rows with low al
 
 ### Language detection
 
-Uses `langdetect` to identify the dominant language per row. Reports top-3 across the dataset. Catches the "supposed to be Turkish but 12% slipped in as English" class of bugs. See [Language Detection](#/data/language-detection).
+Reports up to three language codes and their counts from a sample of up to 200 text rows per split. See [Language Detection](#/data/language-detection).
 
 ### Cross-split leakage
 
@@ -160,7 +160,7 @@ Authoritative source: `forgelm/cli/_parser.py::_add_audit_subcommand`.
       "sample_count": 300,
       "columns": ["instruction", "output"],
       "text_length": {"min": 71, "max": 117, "mean": 110.2, "p95": 117},
-      "languages_top3": {"tr": 280, "en": 20},
+      "languages_top3": [{"code": "tr", "count": 180}, {"code": "en", "count": 20}],
       "pii_counts": {"email": 18},
       "secrets_counts": {},
       "near_duplicate_pairs": 84,

@@ -398,7 +398,9 @@ def audit_dataset(  # NOSONAR — cognitive complexity is inherent to the audit 
             (split_name, _process_split(split_name, path, **split_kwargs)) for split_name, path in splits_paths.items()
         )
 
+    langdetect_unavailable = False
     for split_name, outcome in outcomes_iter:
+        langdetect_unavailable |= outcome.langdetect_unavailable
         splits_info[split_name] = outcome.info
         signatures_by_split[split_name] = outcome.signatures
         total_samples += outcome.row_count
@@ -415,6 +417,9 @@ def audit_dataset(  # NOSONAR — cognitive complexity is inherent to the audit 
         )
         quality_samples_flagged_total += flagged
         quality_samples_evaluated_total += evaluated
+
+    if langdetect_unavailable:
+        logger.warning("Language detection unavailable. Install langdetect with pip install 'forgelm[ingestion]'.")
 
     cross = _cross_split_overlap(
         signatures_by_split,

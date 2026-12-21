@@ -73,9 +73,9 @@ No GPU required. No network calls. CPU-only.
       "null_or_empty_count": 3,
       "null_or_empty_rate": 0.0024,
       "languages_top3": [
-        {"code": "tr", "count": 950},
-        {"code": "en", "count": 240},
-        {"code": "de", "count": 50}
+        {"code": "tr", "count": 153},
+        {"code": "en", "count": 39},
+        {"code": "de", "count": 8}
       ],
       "simhash_distinct": 1180,
       "near_duplicate_pairs": 60,
@@ -620,7 +620,7 @@ when an operator switches from `--workers 1` to `--workers 4`.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `Audit failed: ... not found or empty` | Path doesn't exist or has no `.jsonl` | Verify the path; pass a file or a `train.jsonl` directory layout |
-| `"unknown (install forgelm[ingestion])"` in language stats | `langdetect` not installed | `pip install 'forgelm[ingestion]'` |
+| `unknown` counts with one installation warning per audit | ForgeLM cannot import `langdetect` | `pip install 'forgelm[ingestion]'` |
 | Cross-split leakage flags 100% of rows | All splits contain identical content | Re-shuffle; you probably copied the same JSONL into every split |
 | `near_duplicate_pairs` very large on a real corpus | Genuinely high near-duplication (boilerplate / repeated headers / dataset quality issue) — Phase 11.5 LSH banding already replaces the old O(n²) scan with O(n × k), so a large pair count is signal, not algorithmic noise | Tighten with `--near-dup-threshold 1` or 0 to keep only very-close matches; for PDFs, header/footer dedup runs automatically (see ingestion guide); inspect a few flagged pairs and decide whether to dedupe or accept |
 
