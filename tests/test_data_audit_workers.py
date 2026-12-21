@@ -788,3 +788,34 @@ def test_langdetect_reports_english_and_turkish(tmp_path, caplog):
     report = audit_dataset(str(path), output_dir=str(tmp_path / "out"))
     assert report.splits["train"]["languages_top3"] == [{"code": "en", "count": 2}, {"code": "tr", "count": 1}]
     assert "langdetect" not in caplog.text
+
+
+def test_parallel_cli_emits_one_langdetect_hint(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import subprocess
+
+    # Capture the parent and spawned workers on the same stderr pipe.
+    (tmp_path / "langdetect.py").write_text("raise ModuleNotFoundError('langdetect')\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+    corpus = _seed_three_split_corpus(tmp_path)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "forgelm.cli",
+            "audit",
+            str(corpus),
+            "--workers",
+            "2",
+            "--output",
+            str(tmp_path / "out"),
+            "--output-format",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["success"] is True
+    assert result.stderr.count("pip install 'forgelm[ingestion]'") == 1
