@@ -31,6 +31,9 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Dataset audits now log one installation hint when language detection needs the missing `langdetect` dependency.
+  Per-split `unknown` counts are unchanged (#398, CR-A11-027).
+
 - The GRPO notebook now explains why the effective batch size must be divisible by the number of generations (#274).
 
 - The logging standard now shows the JSON fields emitted by the training CLI and explains when run identifiers and failure details appear (#178).

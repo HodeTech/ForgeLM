@@ -73,9 +73,9 @@ GPU gerekmiyor. Ağ çağrısı yok. CPU-only.
       "null_or_empty_count": 3,
       "null_or_empty_rate": 0.0024,
       "languages_top3": [
-        {"code": "tr", "count": 950},
-        {"code": "en", "count": 240},
-        {"code": "de", "count": 50}
+        {"code": "tr", "count": 153},
+        {"code": "en", "count": 39},
+        {"code": "de", "count": 8}
       ],
       "simhash_distinct": 1180,
       "near_duplicate_pairs": 60,
@@ -633,7 +633,7 @@ bağımsızdırlar. Bkz. yukarıdaki
 | Belirti | Sebep | Çözüm |
 |---|---|---|
 | `Audit failed: ... not found or empty` | Yol mevcut değil veya `.jsonl` yok | Yolu doğrulayın; dosya veya `train.jsonl` dizin layout'u verin |
-| Dil istatistiklerinde `"unknown (install forgelm[ingestion])"` | `langdetect` yüklü değil | `pip install 'forgelm[ingestion]'` |
+| `unknown` sayıları ve her denetimde tek bir kurulum uyarısı | ForgeLM `langdetect` kütüphanesini içe aktaramıyor | `pip install 'forgelm[ingestion]'` |
 | Cross-split leakage tüm satırların %100'ünü flag'liyor | Tüm split'ler aynı içeriği barındırıyor | Yeniden karıştırın; muhtemelen aynı JSONL'i her split'e kopyaladınız |
 | Gerçek bir corpus'ta `near_duplicate_pairs` çok büyük | Gerçekten yüksek near-duplicate oranı (boilerplate / tekrarlayan başlıklar / veri seti kalite sorunu) — Faz 11.5 LSH banding eski O(n²) taramayı O(n × k) ile değiştirdi, dolayısıyla büyük çift sayısı algoritmik gürültü değil sinyaldir | `--near-dup-threshold 1` veya 0 ile yalnızca çok-yakın eşleşmeleri tutun; PDF'lerde header/footer dedup otomatik çalışır (ingestion rehberine bakın); birkaç işaretli çift inceleyip dedupe veya kabul kararı verin |
 

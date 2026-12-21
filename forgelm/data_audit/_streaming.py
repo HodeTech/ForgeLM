@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from ._types import _INSTRUCTION_PAIRS, _TEXT_COLUMNS
 
@@ -23,21 +23,24 @@ logger = logging.getLogger("forgelm.data_audit")
 
 
 def _detect_language(text: str) -> str:
+    return _try_detect_language(text) or "unknown"
+
+
+def _try_detect_language(text: str) -> Optional[str]:
+    """Reserve None for an unavailable detector, distinct from unclassifiable text."""
     if not text or len(text) < 20:
         return "unknown"
     try:
         from langdetect import DetectorFactory, detect
         from langdetect.lang_detect_exception import LangDetectException
-
-        DetectorFactory.seed = 0
-        try:
-            return detect(text)
-        except LangDetectException:
-            # langdetect raises this when no features can be extracted (e.g.,
-            # short non-alphabetic strings, pure-symbol payloads). Treat as
-            # "unknown" rather than crashing the audit.
-            return "unknown"
     except ImportError:
+        return None
+
+    try:
+        DetectorFactory.seed = 0
+        return detect(text)
+    except (LangDetectException, ImportError):
+        # A failure inside the detector does not imply a missing installation.
         return "unknown"
 
 
@@ -232,17 +235,19 @@ the corpus is a concatenation of per-language source blocks rather than an
 i.i.d.-shuffled stream."""
 
 
-def _compute_top_languages(sample: List[str]) -> List[Dict[str, Any]]:
-    """Top-3 languages over the ``sample`` list. Empty ``sample`` -> empty list."""
+def _compute_top_languages(sample: List[str]) -> Tuple[List[Dict[str, Any]], bool]:
+    """Return the top three language counts and whether the detector was unavailable."""
     counts: Dict[str, int] = {}
+    unavailable = False
     for text in sample:
-        lang = _detect_language(text)
+        lang = _try_detect_language(text)
+        if lang is None:
+            unavailable = True
+            lang = "unknown"
         if lang:
             counts[lang] = counts.get(lang, 0) + 1
-    if not counts:
-        return []
     top3 = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:3]
-    return [{"code": code, "count": n} for code, n in top3]
+    return [{"code": code, "count": n} for code, n in top3], unavailable
 
 
 __all__ = [

@@ -85,6 +85,7 @@ class _StreamingAggregator:
     # byte-identical contract holds. Seeded at the multiplier (not 0) for the
     # same first-element reason documented on ``_LengthDigest._rng_counter``.
     lang_sample_seen: int = 0
+    langdetect_unavailable: bool = False
     lang_rng_counter: int = 6364136223846793005
     # Phase 12 configuration (set once by the orchestrator; never mutated).
     dedup_method: str = "simhash"
@@ -284,7 +285,7 @@ def _aggregator_to_info(
     info["null_or_empty_count"] = agg.null_or_empty
     info["null_or_empty_rate"] = round(agg.null_or_empty / agg.sample_count, 4)
 
-    languages_top3 = _compute_top_languages(agg.lang_sample)
+    languages_top3, agg.langdetect_unavailable = _compute_top_languages(agg.lang_sample)
     if languages_top3:
         info["languages_top3"] = languages_top3
 
@@ -324,7 +325,7 @@ def _audit_split(
     enable_quality_filter: bool = False,
     enable_pii_ml: bool = False,
     pii_ml_language: str = "en",
-) -> Tuple[Dict[str, Any], List[Any], Dict[str, int], int, int]:
+) -> Tuple[Dict[str, Any], List[Any], Dict[str, int], int, int, bool]:
     """Stream a JSONL split into a metrics record.
 
     Phase 11.5 streamed this end-to-end: the function consumes
@@ -351,7 +352,7 @@ def _audit_split(
     truly huge splits should sample first.
 
     Returns:
-        ``(info_dict, signatures, pii_counts, parse_errors, decode_errors)``
+        ``(info_dict, signatures, pii_counts, parse_errors, decode_errors, langdetect_unavailable)``
         — ``signatures`` is the per-row simhash int list when method is
         ``"simhash"`` and the per-row MinHash list when method is
         ``"minhash"``. Caller (:func:`_process_split`) feeds it back into
@@ -387,7 +388,7 @@ def _audit_split(
     # peak memory on a 1M-row split (~1-2 KB per MinHash sketch x 1M x
     # 2 = ~2.5 GB resident before LSH even started).
     signatures: List[Any] = agg.minhashes if dedup_method == "minhash" else agg.fingerprints
-    return info, signatures, dict(agg.pii_counts), agg.parse_errors, agg.decode_errors
+    return info, signatures, dict(agg.pii_counts), agg.parse_errors, agg.decode_errors, agg.langdetect_unavailable
 
 
 __all__ = [

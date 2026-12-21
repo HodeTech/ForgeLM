@@ -718,3 +718,73 @@ class TestWorkersErrorPropagation:
         )
         validation = report.splits["validation"]
         assert "error" in validation or validation.get("sample_count", 0) == 0
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_missing_langdetect_warns_once_per_audit(tmp_path, monkeypatch, caplog, workers):
+    from forgelm.data_audit import audit_dataset
+
+    # Spawned workers inherit sys.path, not the parent's sys.modules.
+    (tmp_path / "langdetect.py").write_text("raise ModuleNotFoundError('langdetect')\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setitem(sys.modules, "langdetect", None)
+    corpus = _seed_three_split_corpus(tmp_path)
+    _write_jsonl(corpus / "train.jsonl", [{"text": "a" * 20}] * 201)
+
+    for _ in range(2):
+        caplog.clear()
+        report = audit_dataset(str(corpus), output_dir=str(tmp_path / "out"), workers=workers)
+        assert caplog.text.count("pip install 'forgelm[ingestion]'") == 1
+        for split, count in (("train", 200), ("validation", 8), ("test", 6)):
+            assert report.splits[split]["languages_top3"] == [{"code": "unknown", "count": count}]
+
+
+def test_short_text_needs_no_langdetect(tmp_path, monkeypatch, caplog):
+    from forgelm.data_audit import audit_dataset
+
+    monkeypatch.setitem(sys.modules, "langdetect", None)
+    path = tmp_path / "train.jsonl"
+    _write_jsonl(path, [{"text": "a" * 19}])
+    report = audit_dataset(str(path), output_dir=str(tmp_path / "out"))
+    assert report.splits["train"]["languages_top3"] == [{"code": "unknown", "count": 1}]
+    assert "langdetect" not in caplog.text
+
+
+def test_unclassifiable_text_does_not_suggest_install(tmp_path, monkeypatch, caplog):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from forgelm.data_audit import audit_dataset
+
+    class NoFeatures(Exception):
+        pass
+
+    detect = Mock(side_effect=[NoFeatures(), ImportError("inside detect"), "tr"])
+    detector = SimpleNamespace(DetectorFactory=SimpleNamespace(), detect=detect)
+    monkeypatch.setitem(sys.modules, "langdetect", detector)
+    monkeypatch.setitem(
+        sys.modules, "langdetect.lang_detect_exception", SimpleNamespace(LangDetectException=NoFeatures)
+    )
+    path = tmp_path / "train.jsonl"
+    _write_jsonl(path, [{"text": "!" * 20}, {"text": "b" * 20}, {"text": "Bugün hava çok güzel."}])
+    report = audit_dataset(str(path), output_dir=str(tmp_path / "out"))
+    assert report.splits["train"]["languages_top3"] == [{"code": "unknown", "count": 2}, {"code": "tr", "count": 1}]
+    assert "langdetect" not in caplog.text
+
+
+def test_langdetect_reports_english_and_turkish(tmp_path, caplog):
+    from forgelm.data_audit import audit_dataset
+
+    pytest.importorskip("langdetect", reason="Requires the optional ingestion extra")
+    path = tmp_path / "train.jsonl"
+    _write_jsonl(
+        path,
+        [
+            {"text": "The library opens every morning and closes in the evening."},
+            {"text": "We read our books in the garden after lunch."},
+            {"text": "Bugün kütüphaneye gidip en sevdiğim kitabı ödünç aldım."},
+        ],
+    )
+    report = audit_dataset(str(path), output_dir=str(tmp_path / "out"))
+    assert report.splits["train"]["languages_top3"] == [{"code": "en", "count": 2}, {"code": "tr", "count": 1}]
+    assert "langdetect" not in caplog.text

@@ -34,7 +34,7 @@ Data audit summary
   └─ train: n=300
      length  min=71 max=117 mean=110.2 p95=117
      near-duplicate pairs: 84
-     languages (top-3): tr=280, en=20
+     languages (top-3): tr=180, en=20
      PII             : email=18
   └─ validation: n=60
      length  min=76 max=117 mean=110.1 p95=117
@@ -108,7 +108,7 @@ Gopher, C4, RefinedWeb araştırmasından heuristik. Düşük alfa, anormal keli
 
 ### Dil tespiti
 
-Satır başına dominant dili belirlemek için `langdetect`. Bkz. [Dil Tespiti](#/data/language-detection).
+Her veri bölümünde metin içeren en fazla 200 satırlık bir örneklemden en sık görülen üç dil kodunu ve sayılarını raporlar. Bkz. [Dil Tespiti](#/data/language-detection).
 
 ### Split-arası sızıntı
 
@@ -160,7 +160,7 @@ Yetkili kaynak: `forgelm/cli/_parser.py::_add_audit_subcommand`.
       "sample_count": 300,
       "columns": ["instruction", "output"],
       "text_length": {"min": 71, "max": 117, "mean": 110.2, "p95": 117},
-      "languages_top3": {"tr": 280, "en": 20},
+      "languages_top3": [{"code": "tr", "count": 180}, {"code": "en", "count": 20}],
       "pii_counts": {"email": 18},
       "secrets_counts": {},
       "near_duplicate_pairs": 84,

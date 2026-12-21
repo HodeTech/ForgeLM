@@ -137,6 +137,7 @@ class _SplitOutcome:
     parse_errors: int
     decode_errors: int
     split_notes: List[str]
+    langdetect_unavailable: bool = False
 
 
 def _process_split(
@@ -161,7 +162,7 @@ def _process_split(
     """
     logger.info("audit: scanning split '%s' (%s)", split_name, path.name)
     try:
-        info, signatures, pii_split, parse_errors, decode_errors = _audit_split(
+        info, signatures, pii_split, parse_errors, decode_errors, langdetect_unavailable = _audit_split(
             split_name,
             path,
             near_dup_threshold=near_dup_threshold,
@@ -210,6 +211,7 @@ def _process_split(
         parse_errors=parse_errors,
         decode_errors=decode_errors,
         split_notes=split_notes,
+        langdetect_unavailable=langdetect_unavailable,
     )
 
 

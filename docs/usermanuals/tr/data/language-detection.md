@@ -1,74 +1,41 @@
 ---
 title: Dil Tespiti
-description: Satır başı dil tanımlama — "Türkçe olmalıyken %12'si İngilizce kaydı" bug'ını yakalayın.
+description: Her veri bölümünün örnekleminde en sık görülen dil kodlarını yorumlayın.
 ---
 
 # Dil Tespiti
 
-Gerçek-dünya dataset'leri nominal olarak tek dilde olur ama kazara başkalarını içerebilir — Türkçe corpus'a yapıştırılmış İngilizce dokümantasyon, İspanyolca dataset'te Fransızca hukuk boilerplate. ForgeLM satır başı dili tespit eder ve audit zamanında dağılımı raporlar.
+> [Veri Kümesi Denetimi](#/data/audit) **her veri bölümünden** metin içeren en fazla 200 satır seçer. Seçilen her metnin ilk 512 karakterini kullanır.
 
-## Hızlı örnek
+## Raporu okuma
+
+`train.jsonl` dosyasını içeren bir dizinde eğitim bölümünün sonuçlarını şu komutlarla inceleyebilirsiniz.
 
 ```shell
-$ forgelm audit data/medical-tr.jsonl
-✓ dil: %99.2 tr, %0.5 en, %0.3 diğer
-   12 satır 'en' (muhtemelen kazara)
-   5 satır 'mixed' (her iki dili içeren)
+forgelm audit data/ --output audit
+jq '.splits.train.languages_top3' audit/data_audit_report.json
 ```
 
-Audit raporu satır başı dili ayrıştırır ve aykırı satırların indislerini listeler:
-
-```shell
-$ jq '.language_outliers[:3]' audit/data_audit_report.json
+```json
 [
-  {"row": 1240, "detected": "en", "expected": "tr", "snippet": "Lorem ipsum dolor..."},
-  {"row": 4521, "detected": "en", "expected": "tr", "snippet": "Patient should call..."},
-  {"row": 9012, "detected": "mixed", "expected": "tr", "snippet": "Hasta günde 3 kez two..."}
+  {"code": "tr", "count": 180},
+  {"code": "en", "count": 15},
+  {"code": "unknown", "count": 5}
 ]
 ```
 
-## Detector
+`languages_top3` listesindeki her kayıt dil kodunu (`code`) ve örneklemde bu sonucu veren satır sayısını (`count`) gösterir. Bu örnekte 15 satırın dili İngilizce olarak belirlenmiştir. Rapor yalnızca en sık görülen üç sonucu gösterdiğinden sayıların toplamı örneklem büyüklüğünden az olabilir. Metin içermeyen bölümlerde `languages_top3` alanı bulunmaz.
 
-`langdetect` kullanır (Google CLD2'nin saf-Python port'u). 55+ dili kutudan çıktığı gibi destekler. Performans: satır başı ~1ms, GPU yok.
+Dil özeti tek tek satırları göstermez ve tespit edilen dili beklenen bir dille karşılaştırmaz.
 
-Çok kısa satırlarda (<50 karakter) dil tespiti güvenilmez olur — ForgeLM bunları tahmin etmek yerine `unknown` olarak işaretler.
+## `unknown` sonucunu yorumlama
 
-## Konfigürasyon
+ForgeLM, 20 karakterden kısa metinleri dil tespiti yapmadan `unknown` olarak sayar. Dili belirlemeye yetecek ipucu taşımayan metinler de `unknown` sonucunu verebilir.
 
-> **Not:** YAML konfigürasyonunda `audit:` üst düzey bloğu yoktur (`ForgeConfig` bilinmeyen anahtarları reddeder). Dil tespiti `forgelm audit`'te otomatik ve her zaman aktiftir. `--pii-ml-language` bayrağı yalnızca Presidio ML-NER katmanı için geçerlidir; `langdetect` tabanlı dil dağılım kontrolü için değil.
+ForgeLM, en az 20 karakter içeren metinler için [`langdetect`](https://github.com/Mimino666/langdetect) kullanır. Bu kütüphane, Nakatani Shuyo'nun `language-detection` kütüphanesinin Python uyarlamasıdır ve 55 dili destekler. ForgeLM bu kütüphaneyi içe aktaramazsa örneklemdeki metinleri yine `unknown` olarak sayar. Bölüm ve işçi sayısı kaç olursa olsun her denetimde yalnızca bir kez kurulum uyarısı verir. İsteğe bağlı bağımlılığı kurup denetimi yeniden çalıştırın.
 
-Dataset'iniz bilinçli olarak çok dilli ise audit herhangi bir konfigürasyona gerek kalmadan dağılımı raporlar — aşağıdaki [Sık hatalar](#sık-hatalar) bölümündeki ipucuna bakın.
-
-## Dil dağılım raporu
-
-```json
-{
-  "language_distribution": {
-    "tr": 0.992,
-    "en": 0.005,
-    "ar": 0.001,
-    "unknown": 0.002
-  },
-  "language_outliers": 17,
-  "expected": "tr"
-}
+```shell
+pip install 'forgelm[ingestion]'
 ```
 
-## Sık hatalar
-
-:::warn
-**Çıkarılmış PDF metninde dil tespiti.** PDF çıkarımı bazen aksi takdirde-Türkçe içerikte İngilizce boilerplate ("Confidential", "Page 1 of N", "© 2026 Company") koşuları korur ve tespiti şaşırtır. Bunları ingest'te ön-filtreleyin.
-:::
-
-:::warn
-**`min_chars`'i çok düşük ayarlamak.** Kısa satırlar gürültülü tespit üretir. 50'nin üstünde kalın; kalite raporları için 100 daha güvenli.
-:::
-
-:::tip
-**Çok dilli dataset'ler.** Dataset'iniz bilinçli çok dilli ise (çeviri çiftleri, çok dilli chat) `expected` ayarlamayın — audit sadece dağılımı raporlasın ve tek doküman içinde karışan satırları flaglesin.
-:::
-
-## Bkz.
-
-- [Veri Seti Denetimi](#/data/audit) — dil tespitini standart audit'in parçası olarak koşturur.
-- [Doküman Ingest'i](#/data/ingestion) — ham metin chunk'lar; `forgelm audit --pii-ml-language LANG` Phase 12.5 ML-NER PII katmanı için dil ipucudur.
+`langdetect` isteğe bağlıdır. Python 3'te `forgelm[ingestion]` kurulurken pip, 1.0.9 sürümünü [PyPI'deki kaynak dağıtımından](https://pypi.org/project/langdetect/1.0.9/#files) derler.

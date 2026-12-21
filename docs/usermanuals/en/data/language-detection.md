@@ -1,74 +1,41 @@
 ---
 title: Language Detection
-description: Per-row language identification — catch the "supposed to be Turkish but 12% slipped in as English" bug.
+description: Read the most frequent language codes in each split's sample.
 ---
 
 # Language Detection
 
-Real-world datasets are often nominally one language but accidentally contain others — copy-pasted English documentation in a Turkish corpus, French legal boilerplate in a Spanish dataset. ForgeLM detects per-row language and reports the distribution at audit time.
+> [Dataset Audit](#/data/audit) samples up to 200 rows containing text **per split**. It uses the first 512 characters of each sampled text.
 
-## Quick example
+## Read the report
+
+For a directory containing `train.jsonl`, inspect the training split with these commands.
 
 ```shell
-$ forgelm audit data/medical-tr.jsonl
-✓ language: 99.2% tr, 0.5% en, 0.3% other
-   12 rows in 'en' (likely accidental)
-   5 rows in 'mixed' (containing both languages)
+forgelm audit data/ --output audit
+jq '.splits.train.languages_top3' audit/data_audit_report.json
 ```
 
-The audit report breaks down per-row language and lists indices of outliers, so you can inspect:
-
-```shell
-$ jq '.language_outliers[:3]' audit/data_audit_report.json
+```json
 [
-  {"row": 1240, "detected": "en", "expected": "tr", "snippet": "Lorem ipsum dolor..."},
-  {"row": 4521, "detected": "en", "expected": "tr", "snippet": "Patient should call..."},
-  {"row": 9012, "detected": "mixed", "expected": "tr", "snippet": "Hasta günde 3 kez two..."}
+  {"code": "tr", "count": 180},
+  {"code": "en", "count": 15},
+  {"code": "unknown", "count": 5}
 ]
 ```
 
-## Detector
+Each `languages_top3` entry gives a language code (`code`) and the number of sampled rows with that result (`count`). In this example, 15 sampled rows were classified as English. Only the three most frequent results appear, so their counts may add up to less than the sample size. A split with no text has no `languages_top3` field.
 
-Uses `langdetect` (a pure-Python port of Google's CLD2). Supports 55+ languages out of the box. Performance: ~1ms per row, no GPU.
+The language summary does not identify individual rows or compare them with an expected language.
 
-For very short rows (<50 characters), language detection becomes unreliable — ForgeLM marks those as `unknown` rather than guessing.
+## Interpret `unknown`
 
-## Configuration
+ForgeLM counts texts shorter than 20 characters as `unknown` without running the detector. Text with no recognizable language features can also yield `unknown`.
 
-> **Note:** There is no `audit:` top-level block in the YAML config (`ForgeConfig` rejects unknown keys). Language detection is automatic and always-on in `forgelm audit`. The `--pii-ml-language` flag is available only for the Presidio ML-NER layer, not for the `langdetect`-based language distribution check itself.
+For longer texts (20 characters or more), ForgeLM uses [`langdetect`](https://github.com/Mimino666/langdetect), a Python port of Nakatani Shuyo's `language-detection` library that supports 55 languages. If ForgeLM cannot import it, the sampled texts still count as `unknown`. The audit logs one installation hint across all splits and workers. Install the optional dependency and run the audit again.
 
-If your dataset is intentionally multilingual, audit reports the distribution without needing any configuration — see the tip in [Common pitfalls](#common-pitfalls) below.
-
-## Per-language Distribution Report
-
-```json
-{
-  "language_distribution": {
-    "tr": 0.992,
-    "en": 0.005,
-    "ar": 0.001,
-    "unknown": 0.002
-  },
-  "language_outliers": 17,
-  "expected": "tr"
-}
+```shell
+pip install 'forgelm[ingestion]'
 ```
 
-## Common pitfalls
-
-:::warn
-**Detecting language on extracted PDF text.** PDF extraction sometimes preserves runs of English boilerplate ("Confidential", "Page 1 of N", "© 2026 Company") that throw off detection on otherwise-Turkish content. Pre-filter these in ingest.
-:::
-
-:::warn
-**Setting `min_chars` too low.** Short rows produce noisy detection. Stay above 50; 100 is even safer for quality reports.
-:::
-
-:::tip
-**Multi-language datasets.** If your dataset is intentionally multilingual (translation pairs, multilingual chat), don't set `expected` — let audit just report the distribution and flag rows that are mixed within a single document.
-:::
-
-## See also
-
-- [Dataset Audit](#/data/audit) — runs language detection as part of standard audit.
-- [Document Ingestion](#/data/ingestion) — chunks raw text; `forgelm audit --pii-ml-language LANG` is the language hint for the ML-NER PII layer (Phase 12.5).
+`langdetect` is optional. On Python 3, pip builds version 1.0.9 from the [PyPI source distribution](https://pypi.org/project/langdetect/1.0.9/#files) when installing `forgelm[ingestion]`.
