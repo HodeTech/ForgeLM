@@ -63,7 +63,7 @@ Data audit summary
   Splits        : train
   └─ train: n=8400
      length  min=44 max=2317 mean=311.5 p95=980
-     languages (top-3): en=8400
+     languages (top-3): en=200
      secrets         : aws_access_key=12, jwt=18
   Secrets        : CRITICAL — 30 flagged (aws_access_key=12, jwt=18)
 

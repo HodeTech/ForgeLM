@@ -82,7 +82,7 @@ Data audit summary
   Splits        : train
   └─ train: n=12240
      length  min=24 max=1180 mean=212.4 p95=640
-     languages (top-3): en=12240
+     languages (top-3): en=200
      PII             : email=11, phone=7
   PII severity   : worst tier = medium
      by tier      : medium=11, low=7
