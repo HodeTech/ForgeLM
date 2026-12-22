@@ -31,6 +31,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Browser wizard toggle switches and range sliders now remain visible in CSS forced-colors mode using system colors, keeping checked, unchecked, disabled/locked, and keyboard focus states distinct (#956).
+
 - Dataset audits now log one installation hint when language detection needs the missing `langdetect` dependency.
   Per-split `unknown` counts are unchanged (#398, CR-A11-027).
 
