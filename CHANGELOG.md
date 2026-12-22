@@ -31,6 +31,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- Browser wizard step renderer failures now show a translated error message and keep step navigation and the live YAML preview working instead of leaving an empty step (#955).
+
 - Dataset audits now log one installation hint when language detection needs the missing `langdetect` dependency.
   Per-split `unknown` counts are unchanged (#398, CR-A11-027).
 

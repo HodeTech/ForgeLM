@@ -1192,7 +1192,26 @@
       var stepDef = STEPS[idx];
       pane.innerHTML = '';
       var renderer = STEP_RENDERERS[stepDef.id];
-      if (renderer) renderer(pane, state, render, persist);
+      if (renderer) {
+        try {
+          renderer(pane, state, render, persist);
+        } catch (err) {
+          if (window.console && typeof window.console.error === 'function') {
+            window.console.error('[forgelm-wizard] step render failed (' + stepDef.id + '):', err);
+          }
+          pane.innerHTML = '';
+          pane.appendChild(el('h2', {
+            class: 'wizard-step-title',
+            id: 'wizard-title',
+            text: tr(stepDef.titleKey)
+          }));
+          pane.appendChild(el('div', {
+            class: 'wizard-error',
+            role: 'alert',
+            text: tr('wizard.error.step_render')
+          }));
+        }
+      }
       var refocus = focusedId ? document.getElementById(focusedId) : null;
       if (refocus && pane.contains(refocus)) {
         // The control is where the operator left it: do not scroll to it.

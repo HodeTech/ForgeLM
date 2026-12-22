@@ -6,7 +6,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { loadWizard, bootWizard, state, descendants, hasClass, isElement, idFor, closest } = require('./wizard_harness.cjs');
+const { loadWizard, bootWizard, state, descendants, textOf, hasClass, isElement, idFor, closest, renderStep } = require('./wizard_harness.cjs');
 
 const defaults = loadWizard();
 
@@ -48,6 +48,8 @@ test('the counter, step name, YAML preview and saved state track every step (#87
     assert.equal(page.counterCurrent.textContent, String(index + 1), `${step.id}: counter`);
     assert.equal(page.stepName.textContent, step.nameKey, `${step.id}: step name`);
     assert.ok(page.pane.children.length > 0, `${step.id}: the pane rendered`);
+    assert.deepEqual(page.consoleErrors, [], `${step.id}: no render error`);
+    assert.equal(page.pane.querySelector('.wizard-error'), null, `${step.id}: no render error fallback`);
   }
   // Walk the steps with Next: each render refreshes the preview and saves the step it shows.
   const page = bootWizard(saved({ step: 0, modelPreset: 'custom', model: 'org/walked-model' }));
@@ -390,4 +392,121 @@ test('retention can be explicitly enabled with default horizons, saved and disab
   days.events.input();
   assert.equal(input.value, 'log_only');
   assert.ok(defaults.buildYaml(page.saved()).includes('staging_ttl_days: 0'));
+});
+
+test('a throwing step renderer shows a short translated fallback and still updates step chrome (#955)', () => {
+  const key = 'wizard.error.step_render';
+  const page = bootWizard(saved({ step: 0, detailsVisible: false, modelPreset: 'custom', model: 'org/guarded-model' }), { locale: 'en' });
+  const en = page.wizard.translations.en;
+  assert.equal(page.counterCurrent.textContent, '1');
+  assert.equal(page.prev.disabled, true);
+  assert.equal(page.detailToggle.hasAttribute('hidden'), true);
+  assert.equal(page.consoleErrors.length, 0);
+
+  page.yamlOutput.innerHTML = 'stale';
+  const boom = new Error('renderer exploded');
+  page.wizard.STEP_RENDERERS['use-case'] = pane => {
+    const partial = page.document.createElement('p');
+    partial.textContent = 'partial content';
+    pane.appendChild(partial);
+    throw boom;
+  };
+
+  assert.doesNotThrow(() => page.next.events.click());
+  assert.ok(!textOf(page.pane).includes('partial content'), 'partial render is cleared');
+  assert.equal(page.pane.children.length, 2, 'heading and fallback alert are shown');
+  const heading = page.byId('wizard-title');
+  assert.ok(heading, 'accessible dialog heading is preserved');
+  assert.equal(heading, page.pane.children[0]);
+  assert.equal(heading.tag, 'h2');
+  assert.ok(hasClass(heading, 'wizard-step-title'));
+  assert.equal(heading.textContent, en['wizard.step.usecase.title']);
+  const fallback = page.pane.children[1];
+  assert.ok(hasClass(fallback, 'wizard-error'));
+  assert.equal(fallback.getAttribute('role'), 'alert');
+  assert.equal(typeof en[key], 'string');
+  assert.ok(en[key].length > 0 && en[key] !== key);
+  assert.equal(fallback.textContent, en[key]);
+
+  assert.equal(page.consoleErrors.length, 1);
+  assert.ok(String(page.consoleErrors[0][0]).includes('use-case'));
+  assert.equal(page.consoleErrors[0][1], boom);
+
+  assert.equal(page.counterCurrent.textContent, '2');
+  assert.equal(page.progress.style.width, `${Math.round((2 / defaults.STEPS.length) * 100)}%`);
+  assert.equal(page.stepName.textContent, en['wizard.step.usecase.name']);
+  assert.equal(page.prev.disabled, false);
+  assert.equal(page.next.querySelector('span').textContent, en['wizard.nav.next']);
+  assert.equal(page.detailToggle.hasAttribute('hidden'), false);
+  assert.equal(hasClass(page.detailToggle, 'is-active'), false);
+  assert.equal(page.detailToggle.querySelector('span').textContent, en['wizard.detail.show']);
+  assert.notEqual(page.yamlOutput.innerHTML, 'stale');
+  assert.match(page.yamlOutput.innerHTML, /org\/guarded-model/);
+  assert.equal(page.saved().step, 1);
+
+  assert.doesNotThrow(() => page.detailToggle.events.click());
+  assert.equal(hasClass(page.detailToggle, 'is-active'), true);
+  assert.equal(page.detailToggle.querySelector('span').textContent, en['wizard.detail.hide']);
+  assert.equal(page.saved().detailsVisible, true);
+
+  page.prev.events.click();
+  assert.equal(page.counterCurrent.textContent, '1');
+  assert.equal(page.prev.disabled, true);
+  assert.equal(page.detailToggle.hasAttribute('hidden'), true);
+  assert.equal(page.pane.querySelector('.wizard-error'), null);
+
+  const lastIdx = defaults.STEPS.length - 1;
+  const reviewPage = bootWizard(saved({ step: lastIdx - 1, modelPreset: 'custom', model: 'org/review-model' }), { locale: 'en' });
+  const reviewBoom = new Error('review exploded');
+  reviewPage.wizard.STEP_RENDERERS.review = pane => {
+    const partial = reviewPage.document.createElement('p');
+    partial.textContent = 'partial review';
+    pane.appendChild(partial);
+    throw reviewBoom;
+  };
+  reviewPage.yamlOutput.innerHTML = 'stale';
+  assert.doesNotThrow(() => reviewPage.next.events.click());
+  assert.equal(reviewPage.pane.children.length, 2, 'review heading and fallback alert are shown');
+  const reviewHeading = reviewPage.byId('wizard-title');
+  assert.ok(reviewHeading, 'review accessible dialog heading is preserved');
+  assert.equal(reviewHeading.textContent, reviewPage.wizard.translations.en['wizard.step.review.title']);
+  assert.equal(reviewPage.counterCurrent.textContent, String(defaults.STEPS.length));
+  assert.equal(reviewPage.prev.disabled, false);
+  assert.equal(reviewPage.next.querySelector('span').textContent, reviewPage.wizard.translations.en['wizard.nav.done']);
+  assert.equal(reviewPage.detailToggle.hasAttribute('hidden'), true);
+  assert.notEqual(reviewPage.yamlOutput.innerHTML, 'stale');
+  assert.match(reviewPage.yamlOutput.innerHTML, /org\/review-model/);
+  assert.equal(reviewPage.consoleErrors.length, 1);
+
+  const direct = loadWizard();
+  direct.STEP_RENDERERS['use-case'] = () => { throw new Error('renderer exploded'); };
+  assert.throws(() => renderStep(direct, state(direct), 'use-case'), /renderer exploded/);
+});
+
+test('the step-render error message is translated in active locales and falls back to English in deferred locales (#955)', () => {
+  const key = 'wizard.error.step_render';
+  const { translations } = loadWizard();
+  const hasMarkupOrEntity = value => /&(?:[a-z]+|#\d+);|<\/?[a-z]/i.test(value);
+
+  assert.equal(typeof translations.en[key], 'string');
+  assert.equal(typeof translations.tr[key], 'string');
+  assert.ok(translations.en[key].trim().length > 0);
+  assert.ok(translations.tr[key].trim().length > 0);
+  assert.ok(!hasMarkupOrEntity(translations.en[key]));
+  assert.ok(!hasMarkupOrEntity(translations.tr[key]));
+  assert.notEqual(translations.tr[key], translations.en[key]);
+
+  for (const locale of ['de', 'fr', 'es', 'zh']) {
+    assert.equal(Object.hasOwn(translations[locale], key), false, `${locale}: deferred locale should omit ${key}`);
+  }
+
+  for (const locale of ['tr', 'de', 'fr', 'es', 'zh']) {
+    const page = bootWizard(saved({ step: 0 }), { locale });
+    page.wizard.STEP_RENDERERS['use-case'] = () => { throw new Error(`boom-${locale}`); };
+    assert.doesNotThrow(() => page.next.events.click(), `${locale}: render catches error`);
+    const fallback = page.pane.querySelector('.wizard-error');
+    assert.ok(fallback, `${locale}: fallback rendered`);
+    const expected = locale === 'tr' ? translations.tr[key] : translations.en[key];
+    assert.equal(fallback.textContent, expected, `${locale}: fallback copy`);
+  }
 });
