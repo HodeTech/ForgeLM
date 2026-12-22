@@ -33,6 +33,8 @@ All notable changes to ForgeLM are documented here.
 
 - Browser wizard step renderer failures now show a translated error message and keep step navigation and the live YAML preview working instead of leaving an empty step (#955).
 
+- Browser wizard toggle switches and range sliders now remain visible in CSS forced-colors mode using system colors, keeping checked, unchecked, disabled/locked, and keyboard focus states distinct (#956).
+
 - Dataset audits now log one installation hint when language detection needs the missing `langdetect` dependency.
   Per-split `unknown` counts are unchanged (#398, CR-A11-027).
 

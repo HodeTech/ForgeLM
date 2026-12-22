@@ -2509,6 +2509,81 @@ section { padding: 5rem 0; }
   color: var(--text);
 }
 
+/* Custom-painted wizard sliders and toggles strip native chrome with
+   ``appearance: none`` and rely on theme backgrounds, which forced-colors
+   mode collapses to Canvas. Paint them with CSS system colors so track,
+   thumb/knob, checked, disabled/locked, and focus states stay visible and
+   distinct without opting out of the user's palette. */
+@media (forced-colors: active) {
+  .wizard-slider {
+    background-color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+  .wizard-slider:focus-visible,
+  [data-theme="light"] .wizard-slider:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 4px;
+  }
+  .wizard-slider::-webkit-slider-thumb {
+    box-sizing: border-box;
+    background-color: Highlight;
+    border: 2px solid ButtonText;
+  }
+  .wizard-slider::-moz-range-thumb {
+    box-sizing: border-box;
+    background-color: Highlight;
+    border: 2px solid ButtonText;
+  }
+  .wizard-slider:disabled {
+    background-color: GrayText;
+    border-color: GrayText;
+  }
+  .wizard-slider:disabled::-webkit-slider-thumb {
+    background-color: Canvas;
+    border-color: GrayText;
+  }
+  .wizard-slider:disabled::-moz-range-thumb {
+    background-color: Canvas;
+    border-color: GrayText;
+  }
+
+  .wizard-toggle input[type="checkbox"] {
+    background-color: Canvas;
+    border: 2px solid ButtonText;
+  }
+  .wizard-toggle input[type="checkbox"]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .wizard-toggle input[type="checkbox"]::after {
+    width: 12px;
+    height: 12px;
+    background-color: ButtonText;
+  }
+  .wizard-toggle input[type="checkbox"]:checked {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+  .wizard-toggle input[type="checkbox"]:checked::after {
+    background-color: HighlightText;
+  }
+  .wizard-toggle input[type="checkbox"]:disabled {
+    opacity: 1;
+    background-color: Canvas;
+    border-color: GrayText;
+  }
+  .wizard-toggle input[type="checkbox"]:disabled::after {
+    background-color: GrayText;
+  }
+  .wizard-toggle input[type="checkbox"]:disabled:checked {
+    background-color: GrayText;
+    border-color: GrayText;
+  }
+  .wizard-toggle input[type="checkbox"]:disabled:checked::after {
+    background-color: Canvas;
+  }
+}
+
 /* High-risk callout banner shown on Step 6 when EU AI Act risk =
    high-risk. Pinks the page so the user can't miss the obligation
    shift. */
