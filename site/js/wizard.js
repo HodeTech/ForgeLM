@@ -1192,7 +1192,28 @@
       var stepDef = STEPS[idx];
       pane.innerHTML = '';
       var renderer = STEP_RENDERERS[stepDef.id];
-      if (renderer) renderer(pane, state, render, persist);
+      var renderFailed = false;
+      if (renderer) {
+        try {
+          renderer(pane, state, render, persist);
+        } catch (err) {
+          renderFailed = true;
+          if (window.console && typeof window.console.error === 'function') {
+            window.console.error('[forgelm-wizard] step render failed (' + stepDef.id + '):', err);
+          }
+          pane.innerHTML = '';
+          pane.appendChild(el('h2', {
+            class: 'wizard-step-title',
+            id: 'wizard-title',
+            text: tr(stepDef.titleKey)
+          }));
+          pane.appendChild(el('div', {
+            class: 'wizard-error',
+            role: 'alert',
+            text: tr('wizard.error.step_render')
+          }));
+        }
+      }
       var refocus = focusedId ? document.getElementById(focusedId) : null;
       if (refocus && pane.contains(refocus)) {
         // The control is where the operator left it: do not scroll to it.
@@ -1241,7 +1262,9 @@
       var yamlText = buildYaml(state);
       if (yamlOutput) yamlOutput.innerHTML = tintYaml(yamlText);
 
-      persist();
+      // A sibling tab's storage event may still be queued. Leave its save
+      // intact for the handler to adopt instead of writing stale answers.
+      if (!renderFailed || savedText() === synced) persist();
     }
 
     // Map an invalid field name back to the accordion that hosts it.
