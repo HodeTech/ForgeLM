@@ -1192,10 +1192,12 @@
       var stepDef = STEPS[idx];
       pane.innerHTML = '';
       var renderer = STEP_RENDERERS[stepDef.id];
+      var renderFailed = false;
       if (renderer) {
         try {
           renderer(pane, state, render, persist);
         } catch (err) {
+          renderFailed = true;
           if (window.console && typeof window.console.error === 'function') {
             window.console.error('[forgelm-wizard] step render failed (' + stepDef.id + '):', err);
           }
@@ -1260,7 +1262,9 @@
       var yamlText = buildYaml(state);
       if (yamlOutput) yamlOutput.innerHTML = tintYaml(yamlText);
 
-      persist();
+      // A sibling tab's storage event may still be queued. Leave its save
+      // intact for the handler to adopt instead of writing stale answers.
+      if (!renderFailed || savedText() === synced) persist();
     }
 
     // Map an invalid field name back to the accordion that hosts it.

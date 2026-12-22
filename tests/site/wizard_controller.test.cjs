@@ -483,6 +483,41 @@ test('a throwing step renderer shows a short translated fallback and still updat
   assert.throws(() => renderStep(direct, state(direct), 'use-case'), /renderer exploded/);
 });
 
+test('a failed Details render preserves a newer answer until its storage event arrives (#955)', () => {
+  const key = 'forgelm.wizard.state';
+  const page = bootWizard(saved({ step: 3, modelPreset: 'custom', model: 'org/older' }));
+  page.wizard.STEP_RENDERERS.model = () => { throw new Error('model failed'); };
+
+  // The other tab has written, but this tab has not handled the event yet.
+  const newer = JSON.stringify({ ...page.saved(), model: 'org/newer' });
+  page.storage.set(key, newer);
+  page.detailToggle.events.click();
+  assert.equal(page.pane.querySelector('.wizard-error').getAttribute('role'), 'alert');
+  assert.equal(page.saved().model, 'org/newer');
+
+  page.listeners.storage({ key, newValue: newer });
+  assert.ok(page.yamlOutput.innerHTML.includes('org/newer'));
+  page.prev.events.click();
+  assert.equal(page.saved().model, 'org/newer');
+});
+
+test('a failed step still requires a model and explains how to leave (#955)', () => {
+  for (const locale of ['en', 'tr']) {
+    const page = bootWizard(saved({ step: 3, modelPreset: 'custom', model: '' }), { locale });
+    page.wizard.STEP_RENDERERS.model = () => { throw new Error('model failed'); };
+    page.detailToggle.events.click();
+    page.next.events.click();
+    assert.equal(page.counterCurrent.textContent, '4');
+    assert.equal(page.saved().step, 3);
+    const message = page.pane.querySelector('.wizard-error').textContent;
+    const strings = page.wizard.translations[locale];
+    assert.ok(message.includes(strings['wizard.nav.prev']));
+    assert.ok(message.includes(strings['wizard.close.aria']));
+    page.prev.events.click();
+    assert.equal(page.saved().step, 2);
+  }
+});
+
 test('the step-render error message is translated in active locales and falls back to English in deferred locales (#955)', () => {
   const key = 'wizard.error.step_render';
   const { translations } = loadWizard();
