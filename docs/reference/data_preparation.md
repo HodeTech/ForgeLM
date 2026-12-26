@@ -23,11 +23,19 @@ ForgeLM's data processor expects an **Instruction/Response** structured dataset.
 If loading via the Hugging Face Hub (e.g., `dataset_name_or_path: "HuggingFaceH4/ultrachat_200k"`), or via a local JSONL file, ForgeLM attempts to parse the rows looking for conversational columns.
 
 ### Implicit Schema Support
-The processor will attempt to map the following columns respectively:
 
-- **System Context (Optional)**: If your dataset has a `System` column, it will be injected. Otherwise, it is left blank.
-- **User Prompt (Required)**: Looked for in the `User`, `instruction`, or `text` column.
-- **Assistant Response (Required)**: Looked for in the `Assistant`, `output`, or `response` column.
+For SFT data with separate prompts and responses, use these columns in the legacy format.
+
+| Field | Required | Column names in order of preference |
+| --- | --- | --- |
+| System context | No | `System` |
+| User prompt | Yes | `User`, `instruction` |
+| Assistant response | Yes | `Assistant`, `output`, `response` |
+
+If the dataset has a `text` column and neither `User` nor `messages`, ForgeLM treats `text` as the complete,
+preformatted training example. It ignores all other columns, including `instruction`, `output` and `response`.
+
+For a two-column dataset with prompts in `text` and answers in `response`, rename `text` to `instruction` to keep both.
 
 ## Example JSONL Structure (Local File)
 

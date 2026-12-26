@@ -31,6 +31,9 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- The data preparation guide explains when ForgeLM uses only the `text` column and how to keep separate
+  prompts and responses in SFT training data (#151).
+
 - Browser wizard toggle switches and range sliders now remain visible in CSS forced-colors mode using system colors, keeping checked, unchecked, disabled/locked, and keyboard focus states distinct (#956).
 
 - Dataset audits now log one installation hint when language detection needs the missing `langdetect` dependency.
