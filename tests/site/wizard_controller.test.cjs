@@ -483,23 +483,31 @@ test('a throwing step renderer shows a short translated fallback and still updat
   assert.throws(() => renderStep(direct, state(direct), 'use-case'), /renderer exploded/);
 });
 
-test('a failed Details render preserves a newer answer until its storage event arrives (#955)', () => {
+test('a failed Details render preserves a newer answer through recovery navigation (#955)', () => {
   const key = 'forgelm.wizard.state';
-  const page = bootWizard(saved({ step: 3, modelPreset: 'custom', model: 'org/older' }));
-  page.wizard.STEP_RENDERERS.model = () => { throw new Error('model failed'); };
+  for (const direction of ['prev', 'next']) {
+    const page = bootWizard(saved({ step: 3, modelPreset: 'custom', model: 'org/older' }));
+    page.wizard.STEP_RENDERERS.model = () => { throw new Error('model failed'); };
 
-  // The other tab has written, but this tab has not handled the event yet.
-  const newer = JSON.stringify({ ...page.saved(), model: 'org/newer' });
-  page.storage.set(key, newer);
-  page.detailToggle.events.click();
-  assert.equal(page.pane.querySelector('.wizard-error').getAttribute('role'), 'alert');
-  assert.equal(page.saved().model, 'org/newer');
+    // The other tab has written, but this tab has not handled the event yet.
+    const newer = JSON.stringify({ ...page.saved(), model: 'org/newer' });
+    page.storage.set(key, newer);
+    page.detailToggle.events.click();
+    assert.equal(page.pane.querySelector('.wizard-error').getAttribute('role'), 'alert');
+    assert.equal(page.storage.get(key), newer);
+    assert.equal(page.next.disabled, false);
 
-  page.listeners.storage({ key, newValue: newer });
-  assert.ok(page.yamlOutput.innerHTML.includes('org/newer'));
-  assert.equal(page.next.disabled, false);
-  page.prev.events.click();
-  assert.equal(page.saved().model, 'org/newer');
+    page[direction].events.click();
+    assert.equal(page.counterCurrent.textContent, direction === 'prev' ? '3' : '5');
+    assert.equal(page.storage.get(key), newer, direction);
+
+    page.listeners.storage({ key, newValue: newer });
+    assert.ok(page.yamlOutput.innerHTML.includes('org/newer'));
+    assert.equal(page.next.disabled, false);
+    page.prev.events.click();
+    assert.equal(page.saved().step, 2);
+    assert.equal(page.saved().model, 'org/newer');
+  }
 });
 
 test('a failed step still requires a model and explains how to leave (#955)', () => {

@@ -1150,8 +1150,13 @@
     // The stored text this tab is in step with: what it last saved, loaded or
     // adopted. Storage holding anything else means another tab saved since.
     var synced = savedText();
+    var recoveryPending = false;
 
     function persist() {
+      // A sibling tab's storage event may still be queued. Keep its save
+      // intact through recovery navigation until this tab adopts it.
+      if (recoveryPending && savedText() !== synced) return;
+      recoveryPending = false;
       var written = saveState(state);
       if (written !== null) synced = written;
     }
@@ -1279,9 +1284,8 @@
       var yamlText = buildYaml(state);
       if (yamlOutput) yamlOutput.innerHTML = tintYaml(yamlText);
 
-      // A sibling tab's storage event may still be queued. Leave its save
-      // intact for the handler to adopt instead of writing stale answers.
-      if (!renderFailed || savedText() === synced) persist();
+      if (renderFailed) recoveryPending = true;
+      persist();
     }
 
     // Map an invalid field name back to the accordion that hosts it.
