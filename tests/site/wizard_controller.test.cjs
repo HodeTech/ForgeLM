@@ -497,6 +497,7 @@ test('a failed Details render preserves a newer answer until its storage event a
 
   page.listeners.storage({ key, newValue: newer });
   assert.ok(page.yamlOutput.innerHTML.includes('org/newer'));
+  assert.equal(page.next.disabled, false);
   page.prev.events.click();
   assert.equal(page.saved().model, 'org/newer');
 });
@@ -504,9 +505,12 @@ test('a failed Details render preserves a newer answer until its storage event a
 test('a failed step still requires a model and explains how to leave (#955)', () => {
   for (const locale of ['en', 'tr']) {
     const page = bootWizard(saved({ step: 3, modelPreset: 'custom', model: '' }), { locale });
+    const renderModel = page.wizard.STEP_RENDERERS.model;
     page.wizard.STEP_RENDERERS.model = () => { throw new Error('model failed'); };
+    page.next.focus();
     page.detailToggle.events.click();
-    page.next.events.click();
+    assert.equal(page.next.disabled, true);
+    assert.equal(page.document.activeElement, page.prev);
     assert.equal(page.counterCurrent.textContent, '4');
     assert.equal(page.saved().step, 3);
     const message = page.pane.querySelector('.wizard-error').textContent;
@@ -515,7 +519,30 @@ test('a failed step still requires a model and explains how to leave (#955)', ()
     assert.ok(message.includes(strings['wizard.close.aria']));
     page.prev.events.click();
     assert.equal(page.saved().step, 2);
+    assert.equal(page.next.disabled, false);
+    page.wizard.STEP_RENDERERS.model = renderModel;
+    page.next.events.click();
+    assert.equal(page.next.disabled, false);
+    assert.ok(page.byId(idFor('model')));
+    page.next.events.click();
+    assert.equal(page.saved().step, 3);
+    assert.equal(page.document.activeElement, page.byId(idFor('model')));
   }
+});
+
+test('a validation error during render recovery still leaves a way back (#955)', () => {
+  const page = bootWizard(saved({ step: 3, modelPreset: 'custom', model: 42 }), { locale: 'en' });
+  page.wizard.STEP_RENDERERS.model = () => { throw new Error('model failed'); };
+  page.yamlOutput.innerHTML = 'stale';
+  page.detailToggle.events.click();
+  assert.equal(page.next.disabled, true);
+  assert.equal(page.pane.querySelector('.wizard-error').getAttribute('role'), 'alert');
+  assert.notEqual(page.yamlOutput.innerHTML, 'stale');
+  assert.equal(page.consoleErrors.length, 2);
+  assert.match(page.consoleErrors[1][0], /step validation failed/);
+  page.prev.events.click();
+  assert.equal(page.saved().step, 2);
+  assert.equal(page.next.disabled, false);
 });
 
 test('the step-render error message is translated in active locales and falls back to English in deferred locales (#955)', () => {

@@ -1234,6 +1234,23 @@
 
       // Prev / Next
       prevBtn.disabled = idx === 0;
+      // A failed renderer leaves no fields to correct. Keep validation in
+      // place and move focus before disabling the button that led here.
+      var blocked = false;
+      if (renderFailed) {
+        try {
+          blocked = validateStep(state, stepDef.id).length > 0;
+        } catch (err) {
+          // Malformed saved answers can also break validation. Leave the
+          // recovery controls usable and prevent advancing on an unknown result.
+          blocked = true;
+          if (window.console && typeof window.console.error === 'function') {
+            window.console.error('[forgelm-wizard] step validation failed (' + stepDef.id + '):', err);
+          }
+        }
+      }
+      if (blocked && document.activeElement === nextBtn) prevBtn.focus({ preventScroll: true });
+      nextBtn.disabled = blocked;
       var isLast = idx === STEPS.length - 1;
       var nextLabel = nextBtn.querySelector('span');
       if (nextLabel) {
