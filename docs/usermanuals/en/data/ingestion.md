@@ -80,7 +80,7 @@ avoid runtime crashes.
 `forgelm ingest` emits raw chunks (`{"text": "..."}` JSONL). There is no `--format` flag in v0.7.0 — the only choice is `--output-format {text,json}` for the **summary report** (chunk count, format breakdown, dropped-row reasons), not for the chunk records themselves, which are always raw `text` JSONL. Operators that want synthetic-prompt or Q&A datasets layer that as a downstream step (see [Synthetic Data](#/data/synthetic-data)) against the raw JSONL this command produces:
 
 ```json
-{"text": "Section 4.2: All payment processing must comply with PCI-DSS standards…", "metadata": {"source": "policy.pdf", "chunk": 17}}
+{"text": "Section 4.2: All payment processing must comply with PCI-DSS standards…"}
 ```
 
 ## CLI flags
