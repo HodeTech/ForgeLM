@@ -24,11 +24,21 @@ ForgeLM'in veri işlemcisi (data processor), sistemde **Talimat/Yanıt (Instruct
 Eğer verileri Hugging Face Hub üzerinden yüklüyorsanız (örn. `dataset_name_or_path: "HuggingFaceH4/ultrachat_200k"`), veya `.jsonl` formatında yerel bir (local) test dosyası veriyorsanız, ForgeLM bu diyalogsal/konuşmaya dönük (conversational) sütunları (satır arama işlemi) tarayıp eşlemeye çalışır.
 
 ### Algılama Üzerine Şema Desteği (Implicit Schema Support)
-ForgeLM sırasıyla kendi içerisinde eşleştirme yapabileceği sütun başlıkları arar:
 
-- **Sistem Bağlamı (System Context) (İsteğe Bağlı - Optional)**: Eğer veri setinizde `System` (Sistem) isimli bir sütun (column) varsa bu birleşim için derlenecektir. Yoksa boş (kullanılmadan) bırakılır.
-- **Kullanıcı Kullanım İstemleri (User Prompt) (Zorunlu)**: Veri tablosunda `User`, `instruction` ya da `text` olan ilk yeri arar.
-- **Asistan Yanıtları (Assistant Response) (Zorunlu)**: Veri tablosunda `Assistant`, `output` ya da `response` adındaki sütunlara (column) odaklanır.
+İstem ve yanıtları ayrı sütunlarda tutan SFT verileri için eski formatta şu sütunları kullanın.
+
+| Alan | Zorunlu mu? | Öncelik sırasına göre sütun adları |
+| --- | --- | --- |
+| Sistem bağlamı | Hayır | `System` |
+| Kullanıcı istemi | Evet | `User`, `instruction` |
+| Asistan yanıtı | Evet | `Assistant`, `output`, `response` |
+
+Veri setinde `text` sütunu varsa ve `User` ile `messages` sütunlarının ikisi de yoksa ForgeLM, `text` içeriğini
+önceden biçimlendirilmiş eksiksiz bir eğitim örneği olarak kabul eder. `instruction`, `output` ve `response`
+dahil diğer tüm sütunları yok sayar.
+
+Veri setinizde yalnızca `text` (istem) ve `response` (yanıt) sütunları varsa her ikisini de eğitime dahil etmek
+için `text` sütununun adını `instruction` olarak değiştirin.
 
 ## Örnek JSONL Yapısı (Yerel Veri)
 
