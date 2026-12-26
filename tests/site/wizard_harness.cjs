@@ -38,6 +38,8 @@ function element(tag) {
     },
     setAttribute(key, value) { this.attrs[key] = String(value); },
     getAttribute(key) { return Object.hasOwn(this.attrs, key) ? this.attrs[key] : null; },
+    hasAttribute(key) { return Object.hasOwn(this.attrs, key); },
+    removeAttribute(key) { delete this.attrs[key]; },
     addEventListener(key, handler) { this.events[key] = handler; },
     remove() { this.parent.children = this.parent.children.filter(child => child !== this); this.parent = null; },
     // The wizard only looks elements up by class (`.wizard-error`, `.wizard-input.is-invalid`).
@@ -74,8 +76,9 @@ function isElement(node) {
 }
 
 // Run the site scripts in *context* and return the wizard's closure functions.
-function runWizard(context) {
-  for (const file of ['wizard_defaults.js', 'translations.js']) {
+function runWizard(context, { withShared = false } = {}) {
+  const files = withShared ? ['_shared.js', 'wizard_defaults.js', 'translations.js'] : ['wizard_defaults.js', 'translations.js'];
+  for (const file of files) {
     vm.runInContext(fs.readFileSync(path.join(root, 'site/js', file), 'utf8'), context);
   }
   const marker = '  /* ── Boot ─';
@@ -111,7 +114,7 @@ function loadWizard(locale) {
 // The controller: the real initWizard() against the modal skeleton it looks up, with
 // focus, getElementById and an in-memory localStorage, so render()'s bookkeeping and
 // focus restoration, goNext() and the cross-tab `storage` handler run as on the page.
-function bootWizard(saved) {
+function bootWizard(saved, { locale } = {}) {
   let active = null;
   const make = tag => {
     const node = element(tag);
@@ -126,7 +129,8 @@ function bootWizard(saved) {
     yamlPane: '[data-wizard-yaml-pane]', yamlToggle: '[data-wizard-yaml-toggle]', yamlCopy: '[data-wizard-yaml-copy]',
     progress: '[data-wizard-progress]', counterCurrent: '[data-wizard-counter-current]',
     counterTotal: '[data-wizard-counter-total]', stepName: '[data-wizard-step-name]',
-    prev: '[data-wizard-prev]', next: '[data-wizard-next]'
+    prev: '[data-wizard-prev]', next: '[data-wizard-next]',
+    detailToggle: '[data-wizard-detail-toggle]'
   };
   const modal = make('div');
   const parts = {};
@@ -134,6 +138,9 @@ function bootWizard(saved) {
   parts.progress.style = {};
   const nextLabel = parts.next.appendChild(make('span'));
   parts.next.querySelector = () => nextLabel;
+  parts.detailToggle.setAttribute('hidden', '');
+  const detailLabel = parts.detailToggle.appendChild(make('span'));
+  parts.detailToggle.querySelector = () => detailLabel;
   Object.defineProperty(parts.pane, 'innerHTML', {
     set(value) {
       assert.equal(value, '');
@@ -145,9 +152,7 @@ function bootWizard(saved) {
   // The page ships the dialog hidden; openModal() and closeModal() toggle the attribute.
   const closeButton = modal.appendChild(make('button'));
   Object.assign(modal, {
-    querySelectorAll: selector => (selector === '[data-wizard-close]' ? [closeButton] : []),
-    hasAttribute: key => Object.hasOwn(modal.attrs, key),
-    removeAttribute: key => { delete modal.attrs[key]; }
+    querySelectorAll: selector => (selector === '[data-wizard-close]' ? [closeButton] : [])
   });
   modal.setAttribute('hidden', '');
   modal.dataset = {};
@@ -156,6 +161,7 @@ function bootWizard(saved) {
   const opener = make('button');
   const document = {
     readyState: 'loading', addEventListener() {}, body, createTextNode: text => ({ text }),
+    documentElement: { lang: locale || 'en' },
     createElement: make, createElementNS: (_, tag) => make(tag),
     get activeElement() { return active || body; },
     getElementById: id => descendants(modal).find(node => isElement(node) && node.getAttribute('id') === id) || null,
@@ -165,7 +171,10 @@ function bootWizard(saved) {
   };
   const storage = new Map(saved ? [['forgelm.wizard.state', JSON.stringify(saved)]] : []);
   const listeners = {};
+  const consoleErrors = [];
+  const vmConsole = { error: (...args) => consoleErrors.push(args), warn() {} };
   const window = {
+    console: vmConsole,
     localStorage: {
       getItem: key => (storage.has(key) ? storage.get(key) : null), setItem: (key, value) => storage.set(key, String(value)),
       removeItem: key => storage.delete(key)
@@ -174,12 +183,15 @@ function bootWizard(saved) {
     addEventListener: (type, handler) => { listeners[type] = handler; },
     confirm: () => true  // the review step's Reset asks first
   };
-  const wizard = runWizard(vm.createContext({ window, document, URL, URLSearchParams, setTimeout: () => 0 }));
+  const wizard = runWizard(
+    vm.createContext({ window, document, console: vmConsole, URL, URLSearchParams, setTimeout: () => 0 }),
+    { withShared: Boolean(locale) }
+  );
   wizard.initWizard();
   opener.events.click();
   const byId = id => document.getElementById(id);
   return {
-    ...parts, wizard, document, storage, listeners, byId, opener, closeButton, modal,
+    ...parts, wizard, document, storage, listeners, byId, opener, closeButton, modal, consoleErrors,
     saved: () => JSON.parse(storage.get('forgelm.wizard.state'))
   };
 }
