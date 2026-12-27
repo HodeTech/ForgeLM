@@ -25,6 +25,10 @@ Eğer verileri Hugging Face Hub üzerinden yüklüyorsanız (örn. `dataset_name
 
 ### Algılama Üzerine Şema Desteği (Implicit Schema Support)
 
+Bu kurallar yalnızca metin tabanlı SFT için geçerlidir. `model.multimodal.enabled` değeri `true` olduğunda
+`prepare_dataset` metni biçimlendirmez. Bu durumda yapılandırılan görüntü sütunu (varsayılan olarak `image`)
+zorunludur ve korunur.
+
 İstem ve yanıtları ayrı sütunlarda tutan SFT verileri için eski formatta şu sütunları kullanın.
 
 | Alan | Zorunlu mu? | Öncelik sırasına göre sütun adları |

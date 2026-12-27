@@ -24,6 +24,9 @@ If loading via the Hugging Face Hub (e.g., `dataset_name_or_path: "HuggingFaceH4
 
 ### Implicit Schema Support
 
+These rules apply to text-only SFT. When `model.multimodal.enabled` is `true`, `prepare_dataset` skips text
+formatting. The configured image column (`image` by default) is required and retained.
+
 For SFT data with separate prompts and responses, use these columns in the legacy format.
 
 | Field | Required | Column names in order of preference |
