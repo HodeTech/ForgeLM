@@ -83,6 +83,8 @@ CLI yüzeyinden gizlidir.
 {"text": "Bölüm 4.2: Tüm ödeme işlemleri PCI-DSS standartlarına uymalıdır..."}
 ```
 
+Her JSONL kaydı yalnızca `text` alanını içerir. ForgeLM kaynak dosya adını ve parça numarasını kayda eklemez.
+
 ## CLI bayrakları
 
 Yetkili liste için `forgelm ingest --help`. En sık görülenler:
