@@ -83,6 +83,8 @@ avoid runtime crashes.
 {"text": "Section 4.2: All payment processing must comply with PCI-DSS standards…"}
 ```
 
+Each JSONL record contains only `text`. ForgeLM omits the source file name and chunk number.
+
 ## CLI flags
 
 Run `forgelm ingest --help` for the authoritative list. The flags
