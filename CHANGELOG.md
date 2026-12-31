@@ -31,6 +31,8 @@ All notable changes to ForgeLM are documented here.
 
 ### Fixed
 
+- The light theme now uses higher-contrast focus indicators on the home slider and quickstart wizard link, with a light backing on focused arrows and stronger link text (#961).
+
 - Browser wizard step renderer failures now show a translated error message and keep step navigation and the live YAML preview working instead of leaving an empty step (#955).
 
 - Browser wizard toggle switches and range sliders now remain visible in CSS forced-colors mode using system colors, keeping checked, unchecked, disabled/locked, and keyboard focus states distinct (#956).

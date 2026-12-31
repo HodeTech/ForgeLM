@@ -1007,6 +1007,18 @@ section { padding: 5rem 0; }
   outline-offset: 2px;
 }
 
+/* The light-theme orange focus ring needs a light backing because the
+   next arrow can overlap the permanently dark terminal. The shadow fills
+   the outline's transparent offset and extends beyond the ring. */
+[data-theme="light"] .hero-slider-dot:focus-visible,
+[data-theme="light"] .hero-slider-arrow:focus-visible {
+  outline-color: var(--ember-deep);
+}
+[data-theme="light"] .hero-slider-arrow:focus-visible {
+  opacity: 1;
+  box-shadow: 0 0 0 6px var(--bg);
+}
+
 @media (max-width: 1100px) {
   .hero-slider-arrow.prev { left: -16px; }
   .hero-slider-arrow.next { right: -16px; }
@@ -1911,6 +1923,20 @@ section { padding: 5rem 0; }
   outline: 2px solid var(--ember-bright);
   outline-offset: 4px;
   border-radius: 2px;
+}
+
+/* Keep the inline action and its underline above text contrast on light. */
+[data-theme="light"] .link-cta {
+  color: var(--ember-deep);
+  text-decoration-color: currentColor;
+}
+[data-theme="light"] .link-cta:hover,
+[data-theme="light"] .link-cta:focus-visible {
+  color: #9a3412;
+  text-decoration-color: currentColor;
+}
+[data-theme="light"] .link-cta:focus-visible {
+  outline-color: var(--ember-deep);
 }
 
 /* ── Wizard modal ────────────────────────────────────────── */
